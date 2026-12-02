@@ -46,5 +46,6 @@
 
 ## 5. Integration
 
-- [ ] 5.1 On a test stack, run `lolloctl up` and check that cloudflared still connects, a search through `ddg-mcp` works, the vault unlocks and serves an approval, a Bitwarden import works, and an editor upload works. Then `docker inspect` the four helpers to verify NET_RAW is not in their effective capabilities.
+- [x] 5.1 On a test stack, run `lolloctl up` and check that cloudflared still connects, a search through `ddg-mcp` works, the vault unlocks and serves an approval, a Bitwarden import works, and an editor upload works. Then `docker inspect` the four helpers to verify NET_RAW is not in their effective capabilities.
+  Done on a throwaway stack and on the maintainer's stacks (see the PR's Tests); the vault's approval and a Bitwarden import were not tried after the upgrade on a live stack, and the import's 10 MiB cap was checked on the throwaway stack.
 - [ ] 5.2 Cut the next RC with the `release` skill, and verify that its release is published with all three assets and shows as immutable on GitHub.

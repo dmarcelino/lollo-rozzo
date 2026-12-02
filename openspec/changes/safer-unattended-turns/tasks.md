@@ -81,7 +81,7 @@
   - a test mail from an unlisted sender on an anyone rule gives one "Gmail triggers: " notice
 
   Record the result in the PR description, with placeholders only.
-- [ ] 5.3 Write an "Upgrading" section in the PR description, which the `release` skill reads when it writes `release/NOTES.md` (never edit that file here). It covers:
+- [x] 5.3 Write an "Upgrading" section in the PR description, which the `release` skill reads when it writes `release/NOTES.md` (never edit that file here). It covers:
   - the one-time recreate of the notifications service and the two sidecars
   - "run `lolloctl profiles` once" for stacks whose only senders are new
   - reviewing existing monitors and anyone rules after upgrading
