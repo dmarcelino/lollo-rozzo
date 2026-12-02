@@ -17,6 +17,11 @@ agent chose.
 
 Agents can reach the stack network themselves, so the address rule is not their
 boundary: it keeps a scheduled job from walking the stack's services or the host.
+- With the lollo-pipelock profile (NEWS_RADAR_PROXY), every request goes through
+  the agents' pipelock instead, so it leaves a receipt like the agents' own
+  traffic (ProxiedPublicTransport). The address is still resolved and checked
+  here first: that pipelock may reach the private destinations the operator
+  lists for agents, and News Radar stays public-only.
 """
 
 from __future__ import annotations
@@ -221,6 +226,56 @@ class PublicTransport(httpx.AsyncBaseTransport):
         await self._pool.aclose()
 
 
+class ProxiedPublicTransport(PublicTransport):
+    """httpx through an HTTP proxy (the agents' pipelock): CONNECT for https, the
+    absolute URL for http. Before each request the host is resolved here and
+    every address checked, as PublicOnlyBackend does, so a private one is
+    refused before anything reaches the proxy; the proxy then resolves the name
+    itself and refuses private addresses on its own (bar the operator's list,
+    reachable only through a name that changes between the two lookups)."""
+
+    def __init__(
+        self,
+        proxy: str,
+        resolver: Resolver = system_resolver,
+        network_backend: httpcore.AsyncNetworkBackend | None = None,
+    ):
+        self._resolve = resolver
+        self._pool = httpcore.AsyncHTTPProxy(
+            proxy_url=proxy,
+            ssl_context=ssl.create_default_context(),
+            max_connections=8,
+            keepalive_expiry=30.0,
+            retries=0,
+            network_backend=network_backend,
+        )
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        port = request.url.port or (443 if request.url.scheme == "https" else 80)
+        try:
+            addresses = await self._resolve(host, port)
+        except OSError as e:
+            raise UnknownHost(host) from e
+        if not addresses:
+            raise UnknownHost(host)
+        if not all(is_public(a) for a in addresses):
+            raise BlockedAddress(host)
+        try:
+            response = await super().handle_async_request(request)
+        except httpcore.ProxyError as e:
+            # The proxy refused an https destination's CONNECT (its blocklist, a
+            # private address).
+            raise httpx.ProxyError(str(e) or "refused by the proxy", request=request) from e
+        # For plain http the proxy answers in the site's place: its own refusal
+        # carries this header, and is not the site's error.
+        if "x-pipelock-block-reason" in response.headers:
+            reason = response.headers["x-pipelock-block-reason"]
+            await response.aclose()
+            raise httpx.ProxyError(f"refused by the proxy ({reason})", request=request)
+        return response
+
+
 @dataclass
 class Page:
     url: str
@@ -342,9 +397,12 @@ class Fetcher:
         sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
         spacing: float = HOST_SPACING,
         max_wait: float = MAX_CRAWL_DELAY,
+        proxy: str = "",
     ):
+        if transport is None:
+            transport = ProxiedPublicTransport(proxy) if proxy else PublicTransport()
         self._client = httpx.AsyncClient(
-            transport=transport or PublicTransport(),
+            transport=transport,
             timeout=httpx.Timeout(REQUEST_TIMEOUT),
             follow_redirects=False,
             trust_env=False,
@@ -496,6 +554,8 @@ class Fetcher:
                 raise FetchError("not a public address", code="refused_address") from e
             except UnknownHost as e:
                 raise FetchError(f"no such host: {e} (the name does not resolve; check the address)") from e
+            except httpx.ProxyError as e:
+                raise FetchError("refused by the stack's egress proxy") from e
             except httpx.TimeoutException as e:
                 raise FetchError("timed out", code="timeout") from e
             except httpx.HTTPError as e:

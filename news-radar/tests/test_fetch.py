@@ -402,3 +402,113 @@ async def test_a_host_out_of_reach_is_not_asked_for_the_feed(clock, sleeps):
         await fetcher.get("https://down.example.org/feed", feed=True)
     assert asked == ["https://down.example.org/robots.txt"]
     await fetcher.aclose()
+
+
+# With the lollo-pipelock profile (NEWS_RADAR_PROXY) every request goes through
+# the agents' pipelock, and the address is still checked here first: that
+# pipelock may reach the operator's private destinations, News Radar may not.
+async def test_proxied_transport_connects_only_to_the_proxy():
+    from lollo_news_radar.fetch import ProxiedPublicTransport
+
+    async def resolve(host, port):
+        return {"good.example.org": ["93.184.216.34"]}[host]
+
+    inner = FakeInner()
+    fetcher = Fetcher(transport=ProxiedPublicTransport("http://lollo-pipelock:8888", resolve, inner), spacing=0)
+    with pytest.raises(FetchError) as e:
+        await fetcher.get("https://good.example.org/feed.xml")
+    assert inner.connected == ["lollo-pipelock"]  # the proxy, never the site's address
+    assert e.value.code == "other"
+    await fetcher.aclose()
+
+
+async def test_proxied_transport_refuses_a_private_address_before_the_proxy():
+    from lollo_news_radar.fetch import ProxiedPublicTransport
+
+    async def resolve(host, port):
+        return {"inside.example.org": ["93.184.216.34", "192.168.1.20"], "lan.example.org": ["10.0.0.5"]}[host]
+
+    inner = FakeInner()
+    fetcher = Fetcher(transport=ProxiedPublicTransport("http://lollo-pipelock:8888", resolve, inner), spacing=0)
+    for url in ("https://inside.example.org/", "http://lan.example.org/feed.xml"):
+        with pytest.raises(FetchError, match="not a public address"):
+            await fetcher.get(url)
+    assert inner.connected == []  # nothing reached the proxy
+    await fetcher.aclose()
+
+
+async def test_proxied_transport_says_an_unknown_host():
+    from lollo_news_radar.fetch import ProxiedPublicTransport
+
+    async def resolve(host, port):
+        raise OSError("no such name")
+
+    inner = FakeInner()
+    fetcher = Fetcher(transport=ProxiedPublicTransport("http://lollo-pipelock:8888", resolve, inner), spacing=0)
+    with pytest.raises(FetchError, match="no such host"):
+        await fetcher.get("https://gone.example.org/")
+    assert inner.connected == []
+    await fetcher.aclose()
+
+
+async def test_fetcher_picks_its_transport_from_the_proxy_setting():
+    from lollo_news_radar.fetch import ProxiedPublicTransport, PublicTransport
+
+    direct, proxied = Fetcher(), Fetcher(proxy="http://lollo-pipelock:8888")
+    assert type(direct._client._transport) is PublicTransport
+    assert type(proxied._client._transport) is ProxiedPublicTransport
+    await direct.aclose()
+    await proxied.aclose()
+
+
+@pytest.mark.parametrize(
+    "value, ok",
+    [
+        ("", True),
+        ("http://lollo-pipelock:8888", True),
+        ("https://lollo-pipelock:8888", False),
+        ("http://lollo-pipelock", False),
+        ("http://user@lollo-pipelock:8888", False),
+        ("socks5://lollo-pipelock:1080", False),
+    ],
+)
+def test_settings_take_only_an_http_proxy(value, ok):
+    from lollo_news_radar.config import ConfigError, Settings
+
+    env = {
+        "CF_ACCESS_TEAM_DOMAIN": "team1",
+        "CF_ACCESS_AUD": "aud1",
+        "ALLOWED_USERS": "alfred@gmail.com",
+        "PUBLIC_ORIGIN": "https://alfred-lollo.example.com",
+        "LOLLO_EXECUTOR_TOKEN": "0" * 64,
+        "NEWS_RADAR_PROXY": value,
+    }
+    if ok:
+        assert Settings.from_env(env).proxy == value
+    else:
+        with pytest.raises(ConfigError, match="NEWS_RADAR_PROXY"):
+            Settings.from_env(env)
+
+
+async def test_proxied_transport_takes_a_pipelock_refusal_for_what_it_is():
+    """For plain http, pipelock answers a refused request itself, with a 403
+    carrying X-Pipelock-Block-Reason: that is the proxy, not the site."""
+    from lollo_news_radar.fetch import ProxiedPublicTransport
+
+    async def resolve(host, port):
+        return ["93.184.216.34"]
+
+    transport = ProxiedPublicTransport("http://lollo-pipelock:8888", resolve)
+
+    class Refusing:
+        async def handle_async_request(self, request):
+            return httpcore.Response(403, headers=[(b"X-Pipelock-Block-Reason", b"domain_blocklist")], content=b"blocked")
+
+        async def aclose(self):
+            pass
+
+    transport._pool = Refusing()
+    fetcher = Fetcher(transport=transport, spacing=0)
+    with pytest.raises(FetchError, match="refused by the stack's egress proxy"):
+        await fetcher.get("http://paste.example.org/raw/abc", feed=True)
+    await fetcher.aclose()

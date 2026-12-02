@@ -159,7 +159,7 @@ The fetcher is the most exposed code: it reads hostile content from URLs an agen
   - no source fetched more often than the admin's minimum interval.
 - **Bounded:** 20 s per request, 5 MiB per response, 10 pages and 20 follows per run.
 - **Challenge pages are failures, not content.** A 403, 429 or 503, a challenge page served with 200, or HTML where JSON was expected marks the run failed and never yields items.
-- **Not through pipelock.** It is advisory and optional; the service carries its own address checks. `lollo-watchlist` goes in `NO_PROXY`, since agents call its MCP and the executor its API (and `check_pipelock` requires it there, so pipelock never sees the executor's token).
+- **Through pipelock only with its profile.** The service carries its own address checks either way; with `lollo-pipelock` it fetches through it (`NEWS_RADAR_PROXY`, agents-leave-only-through-pipelock), so its requests get receipts like the agents' own. `lollo-watchlist` goes in `NO_PROXY`, since agents call its MCP and the executor its API (and `check_pipelock` requires it there, so pipelock never sees the executor's token).
 
 ## New, changed and delivered
 

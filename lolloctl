@@ -63,8 +63,9 @@ Operation (<target> is a stack name or "all")
                                 line in ~/.config/lolloctl/toolbox (--no-credentials: none for this run);
                                 --tools: the agents' installed tools, read-only (--tools=rw: writable);
                                 --trust-workspace: start although the workspace holds configuration that runs code
-  receipts <name> [<file.html>] verify pipelock's signed receipts and list its sessions, or write one session's
-           [<session>]          report (default: the newest) to <file.html>
+  receipts <name> [--browser]   verify the agents' pipelock's signed receipts (--browser: the browser's pipelock's)
+           [<file.html>]        and list its sessions, or write one session's report (default: the newest)
+           [<session>]          to <file.html>
 EOF
 }
 
@@ -1147,6 +1148,9 @@ cmd_remove() {
   if has_receipts "$name"; then
     info "Its pipelock receipts and their signing key are deleted too; keep a backup if you need them."
   fi
+  if has_browser_receipts "$name"; then
+    info "Its browser's pipelock receipts and their signing key are deleted too; keep a backup if you need them."
+  fi
   if has_news_radar "$name"; then
     info "Its monitors, their sources and what they found are deleted too: their volume goes with the stack."
   fi
@@ -1496,8 +1500,23 @@ cmd_status() {
   while read -r n; do
     printf '== %s  https://%s\n' "$n" "$(env_get "$(stack_env "$n")" LETTUCE_HOSTNAME)"
     compose "$n" ps --format 'table {{.Service}}\t{{.Status}}'
+    egress_summary "$n"
     audit_summary "$n"
   done < <(list_stacks)
+}
+
+# egress_summary NAME -> with lollo-pipelock, says that the stack's agents leave
+# it only through pipelock, and warns when pipelock is not running: nothing
+# leaves the stack then, model calls included (agents-leave-only-through-pipelock).
+# Only reports, never stops status.
+egress_summary() {
+  local name=$1
+  has_profile "$(env_get "$(stack_env "$name")" COMPOSE_PROFILES)" lollo-pipelock || return 0
+  if compose "$name" ps --status running --services 2>/dev/null | grep -qx lollo-pipelock; then
+    info "$name: agents leave the stack only through pipelock (lolloctl receipts $name)"
+  else
+    warn "$name: lollo-pipelock is not running, so the agents reach nothing outside the stack, model providers included; start it with: lolloctl up $name"
+  fi
 }
 
 cmd_list() {
@@ -2823,6 +2842,7 @@ backup_prune() {
 BACKUP_VOLUMES=(
   "vault vault-data 10001:10001 700 always"
   "pipelock pipelock-data 65532:65532 700 always"
+  "browser-pipelock browser-pipelock-data 65532:65532 700 always"
   "news-radar news-radar-data 10002:10002 700 always"
   "notifications notifications-data 10005:10005 700 always"
   "google-policy google-policy 0:0 755 google"
@@ -3025,7 +3045,7 @@ receipts_verify() {
     fi
   done
   printf '%s\n' "$out" >&2
-  if compose "$name" ps --status running --services | grep -qx lollo-pipelock; then
+  if compose "$name" ps --status running --services | grep -qx "$RECEIPTS_SVC"; then
     die "$name: the receipts do not verify, but pipelock is running and may have written to them during each check; retry when the stack is quiet, or after: lolloctl down $name"
   fi
   die "$name: the receipts do not verify"
@@ -3287,9 +3307,19 @@ cmd_restore() {
 }
 
 cmd_receipts() {
-  local usage="usage: lolloctl receipts <name> [<file.html> [<session>]]"
-  local name=${1:-} report=${2:-} session=${3:-} sessions t s tmp
-  [[ -n $name && $# -le 3 ]] || die "$usage"
+  local usage="usage: lolloctl receipts <name> [--browser] [<file.html> [<session>]]"
+  local name=${1:-} report session sessions t s tmp
+  [[ -n $name ]] || die "$usage"
+  shift
+  # --browser: the browser's own pipelock (lollo-browser-pipelock), whose
+  # receipts are apart from the agents'.
+  if [[ ${1:-} == --browser ]]; then
+    RECEIPTS_VOL=browser-pipelock-data RECEIPTS_SVC=lollo-browser-pipelock
+    shift
+  fi
+  (($# <= 2)) || die "$usage"
+  report=${1:-} session=${2:-}
+  [[ $report != -* ]] || die "$usage"
   validate_name "$name"
   require_stack "$name"
   has_receipts "$name" || die "$name: no pipelock receipts (its volume $(receipts_volume "$name") does not exist)"

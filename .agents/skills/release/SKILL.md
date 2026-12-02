@@ -81,7 +81,7 @@ gh release view "$prev" --json body --jq .body   # the previous highlights, for 
   it. No test counts, file lists or review history from the PR bodies.
 - Use the names as they are in this release (commands, profiles, services).
 - Point to the PR (`#N`) instead of repeating long steps, such as a manual migration.
-- Follow AGENTS.md: never claim more than is true (pipelock is advisory, the vault's
+- Follow AGENTS.md: never claim more than is true (pipelock checks hosts only, the vault's
   placeholders are not a boundary); no real emails, names, domains, Cloudflare ids, IPs or
   `/home/<user>` paths, only the placeholders it lists.
 - The file holds only the highlights. `publish.yml` adds `## Release details` and the rest.

@@ -110,7 +110,7 @@ stdin_is_terminal() {
   [[ -t 0 ]] || { release_mode && [[ ${LOLLOCTL_STDIN_TTY:-} == 1 ]]; }
 }
 
-# published_images -> "<image> <context> <shared context or -> <service or ->" per
+# published_images -> "<image> <context> <shared context or -> <services or ->" per
 # image publish.yml publishes, from release/images
 published_images() { awk '!/^[[:space:]]*(#|$)/ { print $1, $2, $3, $4 }' "$LOLLO_HOME/release/images"; }
 
@@ -429,13 +429,21 @@ normalise_profiles() {
   printf '%s' "${out[*]}"
 }
 
+# The issue that tracks what lollo-pipelock's enforced way out cannot carry yet
+# (Telegram, the remote pi worker), named where they are refused or documented.
+EGRESS_GAPS_ISSUE=https://github.com/dmarcelino/lollo-rozzo/issues/111
+
 # profile_unmet "a,b,c" -> why a profile in the list cannot run without another
-# that is missing; nothing when every dependency is on
+# that is missing, or beside another; nothing when the list can run
 profile_unmet() {
   if has_profile "$1" lollo-gmail-triggers && ! has_profile "$1" google; then
     printf 'the lollo-gmail-triggers profile needs google (it uses the connection made in Settings -> Google)'
   elif has_profile "$1" lollo-browser && ! has_profile "$1" lollo-pipelock; then
-    printf "the lollo-browser profile needs lollo-pipelock (the browser's engine reaches the internet only through it)"
+    printf "the lollo-browser profile needs lollo-pipelock (agents that drive a browser holding sign-ins leave the stack only through pipelock)"
+  elif has_profile "$1" telegram && has_profile "$1" lollo-pipelock; then
+    # The Telegram channel's client (grammy, in channel-gateway) ignores the
+    # proxy variables, and with lollo-pipelock the namespace has no other way out.
+    printf 'the telegram profile cannot run with lollo-pipelock yet: the Telegram channel cannot reach Telegram through pipelock, the only way out of the app-server'"'"'s network namespace with that profile; drop one of the two (%s)' "$EGRESS_GAPS_ISSUE"
   fi
 }
 
@@ -494,24 +502,69 @@ expand_targets() {
 # --env-file stops Compose from reading any upstream/docker/.env.
 compose() { compose_env "$(stack_env "$1")" "$@"; }
 
-# pipelock_direct NAME ENV_FILE -> the hosts the app-server reaches without
-# pipelock beyond the stack's own services, which compose/pipelock-proxy.yml
-# appends to NO_PROXY: config.env's PIPELOCK_DIRECT for every stack, then the
-# stack's own (a model server on the LAN, which pipelock refuses as a private
-# address). Each entry is a host name or IP address with an optional port, or
-# a .domain suffix; dies on anything else (a *, a URL, a range).
+# direct_entry ENTRY -> ENTRY as pipelock's lists take it (lower case, its
+# port dropped), or fails when it is not a host name, a .domain suffix, an IPv4
+# or IPv6 address, or a CIDR range of one
+direct_entry() {
+  local h=${1,,} bits='' max o
+  if [[ $h =~ ^\[([0-9a-f:.]+)\](:[0-9]{1,5})?$ ]]; then
+    h=${BASH_REMATCH[1]} # [IPv6] or [IPv6]:port
+  elif [[ $h != *:*:* && $h =~ ^(.+):[0-9]{1,5}$ ]]; then
+    h=${BASH_REMATCH[1]} # host:port or IPv4:port
+  fi
+  if [[ $h == */* ]]; then
+    bits=${h##*/} h=${h%/*}
+    [[ $bits =~ ^[0-9]{1,3}$ ]] || return 1
+  fi
+  if [[ $h =~ ^[0-9.]+$ ]]; then
+    [[ $h =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+    local octets=("${BASH_REMATCH[@]:1}")
+    for o in "${octets[@]}"; do ((10#$o <= 255)) || return 1; done
+    # Without leading zeros, which pipelock's parser refuses (010.0.0.5).
+    h=$((10#${octets[0]})).$((10#${octets[1]})).$((10#${octets[2]})).$((10#${octets[3]}))
+    max=32
+  elif [[ $h == *:* ]]; then
+    # Hex groups of 1 to 4 digits; "::" at most once, standing for the rest.
+    [[ $h =~ ^[0-9a-f:]+$ && $h != *:::* ]] || return 1
+    o=${h//::/}
+    ((${#h} - ${#o} <= 2)) || return 1
+    if [[ $h == *::* ]]; then
+      [[ $h =~ ^(([0-9a-f]{1,4}:)*[0-9a-f]{1,4})?::(([0-9a-f]{1,4}:)*[0-9a-f]{1,4})?$ ]] || return 1
+    else
+      [[ $h =~ ^([0-9a-f]{1,4}:){7}[0-9a-f]{1,4}$ ]] || return 1
+    fi
+    max=128
+  else
+    [[ -z $bits && $h =~ ^\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$ ]] || return 1
+  fi
+  if [[ -n $bits ]]; then
+    ((10#$bits <= max)) || return 1
+    h+=/$((10#$bits))
+  fi
+  printf '%s' "$h"
+}
+
+# pipelock_direct NAME ENV_FILE -> the private destinations the agents'
+# pipelock may reach (agents-leave-only-through-pipelock), comma-separated,
+# without duplicates: host.docker.internal (a model server on the host), then
+# config.env's PIPELOCK_DIRECT for every stack, then the stack's own.
+# compose_env passes it as PIPELOCK_ALLOW_PRIVATE to lollo-pipelock only, never
+# to the browser's pipelock. Each entry goes through direct_entry: a port is
+# accepted and dropped, since pipelock's lists match hosts, not ports; dies on
+# anything else (a *, a URL, a bad range).
 pipelock_direct() {
-  local name=$1 env_file=$2 list h parts out=()
-  local re='^\.?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]{1,5})?$'
+  local name=$1 env_file=$2 list e h parts out=(host.docker.internal) o dup
   for list in "$(cfg PIPELOCK_DIRECT)" "$(env_get "$env_file" PIPELOCK_DIRECT)"; do
     [[ -n $list ]] || continue
     [[ $list != ,* && $list != *, && $list != *,,* ]] ||
-      die "$name: PIPELOCK_DIRECT has an empty entry: '$list'"
+      die "$name: PIPELOCK_DIRECT has an empty entry: '$(printable "$list")'"
     IFS=, read -ra parts <<<"$list"
-    for h in "${parts[@]}"; do
-      [[ $h =~ $re ]] ||
-        die "$name: PIPELOCK_DIRECT entries are host names or IP addresses with an optional port, or .domain suffixes; not '$h'"
-      out+=("$h")
+    for e in "${parts[@]}"; do
+      h=$(direct_entry "$e") ||
+        die "$name: PIPELOCK_DIRECT entries are host names, .domain suffixes, IP addresses or CIDR ranges, with an optional port; not '$(printable "$e")'"
+      dup=
+      for o in "${out[@]}"; do [[ $o != "$h" ]] || dup=1; done
+      [[ -n $dup ]] || out+=("$h")
     done
   done
   (IFS=, && printf '%s' "${out[*]}")
@@ -593,17 +646,20 @@ compose_env() {
       vars+=("$(release_key "$img")=$(image_name "$img")")
     done < <(published_images)
   fi
-  # Only with the profile: without it, the app-server has no doc-tools mount or
-  # network. The values are lolloctl's, never stack.env's.
-  if has_profile "$profiles" lollo-doc-tools; then
-    extra+=(-f "$LOLLO_HOME/compose/doc-tools.yml")
-    vars+=(DOC_TOOLS_NETWORK="$(doc_tools_network "$name")" DOC_TOOLS_VOLUME="$(doc_tools_volume)")
-  fi
-  # Only with the profile: without it, no container gets a proxy setting.
+  # Only with the profile: without it, no container gets a proxy setting. The
+  # private destinations only the agents' pipelock may reach, lolloctl's.
   if has_profile "$profiles" lollo-pipelock; then
     extra+=(-f "$LOLLO_HOME/compose/pipelock-proxy.yml")
     direct=$(pipelock_direct "$name" "$env_file") || exit 1
-    vars+=(PIPELOCK_DIRECT="$direct")
+    vars+=(PIPELOCK_ALLOW_PRIVATE="$direct")
+  fi
+  # Only with the profile: without it, the app-server has no doc-tools mount or
+  # network. After pipelock-proxy.yml, whose list of the app-server's networks
+  # replaces the others, so this one is added back. The values are lolloctl's,
+  # never stack.env's.
+  if has_profile "$profiles" lollo-doc-tools; then
+    extra+=(-f "$LOLLO_HOME/compose/doc-tools.yml")
+    vars+=(DOC_TOOLS_NETWORK="$(doc_tools_network "$name")" DOC_TOOLS_VOLUME="$(doc_tools_volume)")
   fi
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} "${vars[@]}" \
     docker compose -p "lollo-$name" \
@@ -611,6 +667,7 @@ compose_env() {
     -f "$up/docker/compose.yml" \
     -f "$LOLLO_HOME/compose/hardening.yml" \
     -f "$LOLLO_HOME/compose/multi.yml" \
+    -f "$LOLLO_HOME/compose/networks.yml" \
     -f "$LOLLO_HOME/compose/vault.yml" \
     -f "$LOLLO_HOME/compose/gmail-triggers.yml" \
     -f "$LOLLO_HOME/compose/news-radar.yml" \
@@ -683,10 +740,17 @@ has_volume() { host_docker volume inspect "$(stack_volume "$1" "$2")" >/dev/null
 vault_volume() { stack_volume "$1" vault-data; }
 has_vault() { has_volume "$1" vault-data; }
 
+# Whose receipts `receipts` reads: the agents' pipelock (pipelock-data) by
+# default, the browser's (browser-pipelock-data) with --browser.
+RECEIPTS_VOL=pipelock-data
+# shellcheck disable=SC2034 # read by lolloctl's receipts_verify
+RECEIPTS_SVC="lollo-pipelock"
+
 # receipts_volume NAME -> the Docker volume holding the stack's pipelock receipts
 # and their signing key
-receipts_volume() { stack_volume "$1" pipelock-data; }
-has_receipts() { has_volume "$1" pipelock-data; }
+receipts_volume() { stack_volume "$1" "$RECEIPTS_VOL"; }
+has_receipts() { has_volume "$1" "$RECEIPTS_VOL"; }
+has_browser_receipts() { has_volume "$1" browser-pipelock-data; }
 
 # news_radar_volume NAME -> the Docker volume holding the stack's monitors, sources and items
 news_radar_volume() { stack_volume "$1" news-radar-data; }
@@ -979,10 +1043,10 @@ check_stack() {
   # volumes_from would hand another service every mount of the one it names.
   k=$(jq -r '([.services | to_entries[]
       | select([(.value.volumes // [])[] | select(.source == "google-creds" or .source == "vault-data"
-        or .source == "pipelock-data" or .source == "code-server-data" or .source == "code-exec-keys"
+        or .source == "pipelock-data" or .source == "browser-pipelock-data" or .source == "code-server-data" or .source == "code-exec-keys"
         or .source == "code-server-sock" or .source == "news-radar-data" or .source == "browser-data"
         or .source == "notifications-data")] | length > 0)
-      | .key] + ["lollo-gmail-triggers", "lollo-vault", "lollo-pipelock", "lollo-news-radar", "lollo-code-server", "lollo-code-server-editor", "lollo-code-server-exec", "lollo-browser", "lollo-notifications"]) as $held
+      | .key] + ["lollo-gmail-triggers", "lollo-vault", "lollo-pipelock", "lollo-browser-pipelock", "lollo-news-radar", "lollo-code-server", "lollo-code-server-editor", "lollo-code-server-exec", "lollo-browser", "lollo-notifications"]) as $held
     | [.services | to_entries[] | .key as $k | (.value.volumes_from // [])[]
       | sub("^service:"; "") | sub(":(ro|rw)$"; "") | select(. as $t | $held | index($t)) | "\($k) from \(.)"]
     | join(", ")' <<<"$rendered")
@@ -992,6 +1056,8 @@ check_stack() {
   [[ -z $k ]] || die "$name: $k mount(s) the vault's volume; only the vault service may"
   k=$(volume_users "$rendered" pipelock-data lollo-pipelock)
   [[ -z $k ]] || die "$name: $k mount(s) pipelock's volume (its signing key and receipts); only lollo-pipelock may"
+  k=$(volume_users "$rendered" browser-pipelock-data lollo-browser-pipelock)
+  [[ -z $k ]] || die "$name: $k mount(s) the browser's pipelock's volume (its signing key and receipts); only lollo-browser-pipelock may"
   k=$(volume_users "$rendered" news-radar-data lollo-news-radar)
   [[ -z $k ]] || die "$name: $k mount(s) News Radar's volume; only lollo-news-radar may"
   k=$(volume_users "$rendered" browser-data lollo-browser)
@@ -1009,19 +1075,20 @@ check_stack() {
       | select($m | test("^service:lollo-code-server(-editor|-exec)?$") or (startswith("container:") and contains("code-server")))
       | "\(.key) shares the network namespace of the code editor (\($m))"] | join("; ")' <<<"$rendered")
   [[ -z $k ]] || die "$name: $k"
-  # The browser's engine loads hostile pages; its network leads only to
-  # pipelock. Whatever the profiles, since lollo-pipelock joins it either way;
-  # so sharing pipelock's namespace would put a service on that network too.
+  # The browser's engine loads hostile pages; its network leads only to the
+  # browser's own pipelock. Sharing its namespace, or lollo-pipelock's (the
+  # agents' only way out, which may reach the operator's private destinations),
+  # would put a service on that network, or beside those destinations.
   k=$(jq -r '[.services | to_entries[] | (.value.network_mode // "") as $m
       | select($m | test("^service:lollo-browser(-engine)?$") or (startswith("container:") and contains("lollo-browser")))
       | "\(.key) shares the network namespace of the browser (\($m))"] | join("; ")' <<<"$rendered")
   [[ -z $k ]] || die "$name: $k"
   k=$(jq -r '[.services | to_entries[] | (.value.network_mode // "") as $m
-      | select($m == "service:lollo-pipelock" or ($m | startswith("container:") and contains("lollo-pipelock")))
-      | "\(.key) shares the network namespace of lollo-pipelock (\($m)), which is on the browser'"'"'s network"] | join("; ")' <<<"$rendered")
+      | select($m | test("^service:lollo-(browser-)?pipelock$") or (startswith("container:") and contains("pipelock")))
+      | "\(.key) shares the network namespace of a pipelock (\($m))"] | join("; ")' <<<"$rendered")
   [[ -z $k ]] || die "$name: $k"
-  k=$(browser_network_members "$name" "$rendered" | awk '!/^lollo-(browser(-engine)?|pipelock)$/' | paste -sd, - | sed 's/,/, /g')
-  [[ -z $k ]] || die "$name: $k join(s) the browser's network; only lollo-browser-engine, lollo-browser and lollo-pipelock may (compose/browser.yml)"
+  k=$(browser_network_members "$name" "$rendered" | awk '!/^lollo-browser(-engine|-pipelock)?$/' | paste -sd, - | sed 's/,/, /g')
+  [[ -z $k ]] || die "$name: $k join(s) the browser's network; only lollo-browser-engine, lollo-browser and lollo-browser-pipelock may (compose/browser.yml)"
   check_images "$name" "$rendered"
   # Whatever the profiles: the tokens are made either way, and a sender turned
   # on later must find its own the only one it holds.
@@ -1030,7 +1097,7 @@ check_stack() {
     check_sidecar "$name" "$rendered" lollo-vault lollo-vault compose/vault.yml
   fi
   if has_profile "$profiles" lollo-pipelock; then
-    check_pipelock "$name" "$rendered"
+    check_pipelock "$name" "$rendered" "$profiles"
   fi
   if has_profile "$profiles" lollo-code-server; then
     check_code_server "$name" "$rendered" "$(env_get "$f" LETTA_STATE_DIR)"
@@ -1069,16 +1136,18 @@ check_stack() {
     | .key] | join(", ")' <<<"$rendered")
   [[ -z $k ]] || die "$name: $k mount(s) an image or the document tools; only the app-server may (compose/doc-tools.yml)"
   if has_profile "$profiles" lollo-doc-tools; then
-    check_doc_tools "$name" "$rendered"
+    check_doc_tools "$name" "$rendered" "$profiles"
   fi
 }
 
-# check_doc_tools NAME RENDERED -> the app-server keeps what compose/doc-tools.yml
-# gives it and nothing more: the tools' volume of this tree, read-only, at
-# /opt/lollo-doc-tools; its default network beside the stack's internal one
-# to Gotenberg, which no other service joins.
+# check_doc_tools NAME RENDERED PROFILES -> the app-server keeps what
+# compose/doc-tools.yml gives it and nothing more: the tools' volume of this
+# tree, read-only, at /opt/lollo-doc-tools; the stack's internal network to
+# Gotenberg, which no other service joins, beside its default network, or,
+# with lollo-pipelock, beside the internal ones only (check_pipelock holds
+# those).
 check_doc_tools() {
-  local name=$1 rendered=$2 vol net k
+  local name=$1 rendered=$2 profiles=$3 vol net k
   vol=$(doc_tools_volume)
   net=$(doc_tools_network "$name")
   jq -e --arg t "$DOC_TOOLS_TARGET" '[.services["app-server"].volumes // [] | .[] | select(.target == $t)]
@@ -1086,8 +1155,12 @@ check_doc_tools() {
     die "$name: the app-server must mount the volume $vol read-only at /opt/lollo-doc-tools, and nothing else there (compose/doc-tools.yml)"
   jq -e --arg v "$vol" '.volumes["doc-tools"] | .external == true and .name == $v' <<<"$rendered" >/dev/null ||
     die "$name: the doc-tools volume must be the external $vol (compose/doc-tools.yml)"
-  jq -e '.services["app-server"].networks // {} | has("default") and has("doc-tools")' <<<"$rendered" >/dev/null ||
-    die "$name: the app-server must be on its default network and doc-tools; without default it loses the rest of the stack (compose/doc-tools.yml)"
+  jq -e '.services["app-server"].networks // {} | has("doc-tools")' <<<"$rendered" >/dev/null ||
+    die "$name: the app-server must be on the doc-tools network (compose/doc-tools.yml)"
+  if ! has_profile "$profiles" lollo-pipelock; then
+    jq -e '.services["app-server"].networks // {} | has("default")' <<<"$rendered" >/dev/null ||
+      die "$name: the app-server must be on its default network beside doc-tools; without default it loses the rest of the stack (compose/doc-tools.yml)"
+  fi
   k=$(jq -r '[.services | to_entries[] | select(.key != "app-server") | select(.value.networks // {} | has("doc-tools")) | .key] | join(", ")' <<<"$rendered")
   [[ -z $k ]] || die "$name: $k join(s) the doc-tools network; only the app-server may (compose/doc-tools.yml)"
   jq -e --arg n "$net" '.networks["doc-tools"] | .external == true and .name == $n' <<<"$rendered" >/dev/null ||
@@ -1154,14 +1227,17 @@ volume_users() {
 # app-server's image as the render names it (app_server_image follows upstream's
 # naming, an upstream seam)
 check_images() {
-  local name=$1 rendered=$2 img svc want got
+  local name=$1 rendered=$2 img svc svcs want got
   if release_mode; then
-    while read -r img _ _ svc; do
-      [[ $svc != - ]] || continue
-      got=$(jq -r --arg s "$svc" '.services[$s].image // empty' <<<"$rendered")
-      [[ -z $got ]] && continue
+    while read -r img _ _ svcs; do
+      [[ $svcs != - ]] || continue
       want=$(image_name "$img")
-      [[ $got == "$want" ]] || die "$name: $svc runs $got, not the release's $want"
+      # One image can run as several services (the two pipelocks).
+      for svc in ${svcs//,/ }; do
+        got=$(jq -r --arg s "$svc" '.services[$s].image // empty' <<<"$rendered")
+        [[ -z $got ]] && continue
+        [[ $got == "$want" ]] || die "$name: $svc runs $got, not the release's $want"
+      done
     done < <(published_images)
   fi
   if jq -e '.services["lollo-code-server-exec"]' <<<"$rendered" >/dev/null; then
@@ -1205,15 +1281,56 @@ check_sidecar() {
     die "$name: $s must not mount host paths"
 }
 
-# check_pipelock NAME RENDERED -> the pipelock service keeps what
-# compose/pipelock.yml gives it (check_sidecar), and the app-server uses it
-# (compose/pipelock-proxy.yml) for everything but stack-internal traffic:
-# pipelock must never see the vault's values or the executor's token (which
-# goes to gmail-triggers, news-radar and landing), nor the vault values agents
-# type through the browser (lollo-browser).
+# The services agents, the BFF and the lollo executor call inside the stack,
+# which compose/networks.yml puts on the internal `agents` network beside the
+# app-server; with lollo-pipelock the agents' pipelock joins them.
+AGENTS_NETWORK_MEMBERS=" app-server lollo-pipelock lollo-vault lollo-gmail-triggers lollo-news-radar lollo-browser landing searxng ddg-mcp google-mcp "
+# The SSH drop-in compose/pipelock-proxy.yml copies into the app-server and the
+# BFF: every SSH connection through a CONNECT tunnel to lollo-pipelock.
+SSH_DROPIN_TARGET=/etc/ssh/ssh_config.d/lollo-egress.conf
+SSH_DROPIN_LINES=$'Host *\n  ProxyCommand nc -X connect -x lollo-pipelock:8888 %h %p'
+
+# check_pipelock NAME RENDERED PROFILES -> with lollo-pipelock, pipelock is the
+# only way out of the app-server's network namespace
+# (agents-leave-only-through-pipelock, compose/pipelock-proxy.yml):
+# - lollo-pipelock keeps what compose/pipelock.yml gives it (check_sidecar),
+#   PIPELOCK_ROLE=agents, and the `agents` and `default` networks only;
+# - the app-server is on `agents` and `lettuce-ingress` only (plus the
+#   doc-tools network with that profile), both internal, so the namespace has
+#   no route out but pipelock; `lettuce-ingress` holds only cloudflared and the
+#   app-server, `agents` only AGENTS_NETWORK_MEMBERS;
+# - the app-server, the BFF and channel-gateway (when rendered) have the proxy
+#   variables, the BFF and channel-gateway the app-server's very values, and
+#   `NO_PROXY` keeps the services that must never pass pipelock: the vault's
+#   values, the executor's token (gmail-triggers, news-radar, landing), the
+#   vault values agents type through the browser (lollo-browser);
+# - the app-server and the BFF carry the SSH drop-in, routing to pipelock.
 check_pipelock() {
-  local name=$1 rendered=$2 k v
+  local name=$1 rendered=$2 profiles=${3:-} k v s want got
   check_sidecar "$name" "$rendered" lollo-pipelock lollo-pipelock compose/pipelock.yml
+  jq -e '.services["lollo-pipelock"].environment.PIPELOCK_ROLE == "agents"' <<<"$rendered" >/dev/null ||
+    die "$name: lollo-pipelock must run with PIPELOCK_ROLE=agents (compose/pipelock.yml)"
+  # The BFF leaves through it and fetches the Access team domain's keys to
+  # check every Lettuce sign-in: the browser's deny list would break sign-in.
+  jq -e '.services["lollo-pipelock"].environment | has("LOLLO_DENY_HOSTS") | not' <<<"$rendered" >/dev/null ||
+    die "$name: lollo-pipelock must not get LOLLO_DENY_HOSTS: the BFF checks every Lettuce sign-in against the Access team domain through it (compose/pipelock.yml)"
+  jq -e '(.services["lollo-pipelock"].networks // {} | keys) == ["agents", "default"]' <<<"$rendered" >/dev/null ||
+    die "$name: lollo-pipelock must be on the agents and default networks only: the agents' way out, never on the browser's network (compose/pipelock.yml)"
+  want='["agents","lettuce-ingress"]'
+  has_profile "$profiles" lollo-doc-tools && want='["agents","doc-tools","lettuce-ingress"]'
+  got=$(jq -c '.services["app-server"].networks // {"default": null} | keys' <<<"$rendered")
+  [[ $got == "$want" ]] ||
+    die "$name: the app-server must be on the internal networks $want only, so its only way out is pipelock (found: $got; compose/pipelock-proxy.yml)"
+  for k in agents lettuce-ingress; do
+    jq -e --arg k "$k" '.networks[$k].internal == true' <<<"$rendered" >/dev/null ||
+      die "$name: the $k network must be internal, or the app-server's namespace has a way out around pipelock (compose/networks.yml)"
+  done
+  k=$(jq -r '[.services | to_entries[] | select(.value.networks // {} | has("lettuce-ingress")) | .key
+    | select(. != "app-server" and . != "cloudflared")] | join(", ")' <<<"$rendered")
+  [[ -z $k ]] || die "$name: $k join(s) lettuce-ingress; only cloudflared and the app-server may (compose/networks.yml)"
+  k=$(jq -r --arg m "$AGENTS_NETWORK_MEMBERS" '[.services | to_entries[] | select(.value.networks // {} | has("agents")) | .key
+    | select(. as $s | $m | contains(" " + $s + " ") | not)] | join(", ")' <<<"$rendered")
+  [[ -z $k ]] || die "$name: $k join(s) the agents network; only the services agents call and lollo-pipelock may (compose/networks.yml)"
   for k in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy; do
     v=$(jq -r --arg k "$k" '.services["app-server"].environment[$k] // ""' <<<"$rendered")
     [[ $v == http://lollo-pipelock:8888 ]] ||
@@ -1225,6 +1342,23 @@ check_pipelock() {
         die "$name: the app-server's $k must list $v; pipelock must not see its traffic (compose/pipelock-proxy.yml)"
     done
   done
+  # The BFF and channel-gateway share the namespace: their own calls (Google,
+  # push services, Telegram) go through pipelock with the same settings.
+  for s in bff channel-gateway; do
+    jq -e --arg s "$s" '.services[$s]' <<<"$rendered" >/dev/null || continue
+    for k in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy; do
+      jq -e --arg s "$s" --arg k "$k" '.services[$s].environment[$k] == .services["app-server"].environment[$k]' <<<"$rendered" >/dev/null ||
+        die "$name: $s's $k must be the app-server's; it shares its network namespace, whose only way out is pipelock (compose/pipelock-proxy.yml)"
+    done
+  done
+  for s in app-server bff; do
+    got=$(jq -r --arg s "$s" --arg t "$SSH_DROPIN_TARGET" '
+      [.services[$s].configs // [] | .[] | select(.target == $t) | .source] as $src
+      | if ($src | length) == 1 then (.configs[$src[0]].content // "") else "" end' <<<"$rendered" |
+      grep -v '^[[:space:]]*\(#\|$\)' || true)
+    [[ $got == "$SSH_DROPIN_LINES" ]] ||
+      die "$name: $s must carry the SSH drop-in $SSH_DROPIN_TARGET routing every SSH connection through lollo-pipelock (compose/pipelock-proxy.yml)"
+  done
 }
 
 # check_landing NAME RENDERED PROFILE -> the landing service (the landing page and
@@ -1235,8 +1369,9 @@ check_landing() {
   local name=$1 rendered=$2 svc
   check_sidecar "$name" "$rendered" "$3" landing compose/landing.yml
   svc=$(jq -c '.services.landing' <<<"$rendered")
-  jq -e '(.networks // {"default": null} | keys) == ["default"]' <<<"$svc" >/dev/null ||
-    die "$name: landing must be on the default network only"
+  # default: cloudflared; agents (compose/networks.yml): the lollo executor in the app-server.
+  jq -e '(.networks // {"default": null} | keys) == ["agents", "default"]' <<<"$svc" >/dev/null ||
+    die "$name: landing must be on the default and agents networks only (compose/networks.yml)"
   jq -e '(.volumes // []) | length == 0' <<<"$svc" >/dev/null ||
     die "$name: landing must not mount anything (compose/landing.yml)"
 }
@@ -1349,8 +1484,9 @@ check_news_radar() {
   local name=$1 rendered=$2 svc
   check_sidecar "$name" "$rendered" lollo-news-radar lollo-news-radar compose/news-radar.yml
   svc=$(jq -c '.services["lollo-news-radar"]' <<<"$rendered")
-  jq -e '(.networks // {"default": null} | keys) == ["default"]' <<<"$svc" >/dev/null ||
-    die "$name: lollo-news-radar must be on the default network only"
+  # default: cloudflared and its fetches; agents (compose/networks.yml): the app-server.
+  jq -e '(.networks // {"default": null} | keys) == ["agents", "default"]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-news-radar must be on the default and agents networks only (compose/networks.yml)"
   jq -e '[(.volumes // [])[] | select(.type != "tmpfs") | {type, source, target}]
     == [{"type": "volume", "source": "news-radar-data", "target": "/data"}]' <<<"$svc" >/dev/null ||
     die "$name: lollo-news-radar may mount only its volume news-radar-data, at /data (compose/news-radar.yml)"
@@ -1368,21 +1504,25 @@ browser_network_members() {
 # mode the lolloctl image carries it). Compose reads it and sends its JSON.
 BROWSER_SECCOMP=browser/engine/seccomp.json
 
-# check_browser NAME RENDERED -> the browser's two services keep what
+# check_browser NAME RENDERED -> the browser's three services keep what
 # compose/browser.yml gives them (browser/README.md, Rules):
-# - both: a hardened sidecar (check_sidecar) with no-new-privileges and memory
-#   and process limits;
+# - all three: a hardened sidecar (check_sidecar) with no-new-privileges and
+#   memory and process limits;
 # - the engine (lollo-browser-engine): no volume at all, the `browser` network
 #   only, our seccomp profile and no other, nothing unconfined, not root, and
 #   no switch that turns Chromium's sandbox off in its command, entrypoint or
 #   environment;
-# - lollo-browser: the default and `browser` networks, and only its volume,
-#   browser-data, at /data;
+# - lollo-browser: the default, agents and `browser` networks, and only its
+#   volume, browser-data, at /data;
+# - lollo-browser-pipelock, the engine's only way out: PIPELOCK_ROLE=browser,
+#   no PIPELOCK_ALLOW_PRIVATE, the default and `browser` networks, and only its
+#   volume, browser-pipelock-data, at /data;
 # and the `browser` network internal, with exactly the engine, lollo-browser
-# and lollo-pipelock on it.
+# and lollo-browser-pipelock on it; the engine and its pipelock refuse the
+# stack's own hosts.
 check_browser() {
   local name=$1 rendered=$2 engine svc s k members
-  for s in lollo-browser-engine lollo-browser; do
+  for s in lollo-browser-engine lollo-browser lollo-browser-pipelock; do
     check_sidecar "$name" "$rendered" lollo-browser "$s" compose/browser.yml
     svc=$(jq -c --arg s "$s" '.services[$s]' <<<"$rendered")
     jq -e '(.security_opt // []) | any(. == "no-new-privileges:true" or . == "no-new-privileges" or . == "no-new-privileges=true")' <<<"$svc" >/dev/null ||
@@ -1394,7 +1534,7 @@ check_browser() {
   jq -e '[(.volumes // [])[] | select(.type != "tmpfs")] | length == 0' <<<"$engine" >/dev/null ||
     die "$name: lollo-browser-engine must not mount anything; pages run there, so it holds no data (compose/browser.yml)"
   jq -e '(.networks // {"default": null} | keys) == ["browser"]' <<<"$engine" >/dev/null ||
-    die "$name: lollo-browser-engine must be on the browser network only; its only way out is lollo-pipelock (compose/browser.yml)"
+    die "$name: lollo-browser-engine must be on the browser network only; its only way out is lollo-browser-pipelock (compose/browser.yml)"
   jq -e --arg p "seccomp=$LOLLO_HOME/$BROWSER_SECCOMP" '[(.security_opt // [])[] | select(test("^seccomp[=:]"))] == [$p]' <<<"$engine" >/dev/null ||
     die "$name: lollo-browser-engine must run with seccomp=$LOLLO_HOME/$BROWSER_SECCOMP and no other seccomp profile; Chromium's sandbox needs it (compose/browser.yml)"
   [[ -f $LOLLO_HOME/$BROWSER_SECCOMP ]] || die "$name: the engine's seccomp profile $LOLLO_HOME/$BROWSER_SECCOMP is missing"
@@ -1407,16 +1547,27 @@ check_browser() {
     | select(test("no[-_]?sandbox|disable[-_][a-z_-]*sandbox|no-zygote|chromium_?sandbox"; "i"))] | join(", ")' <<<"$engine")
   [[ -z $k ]] || die "$name: lollo-browser-engine must not turn Chromium's sandbox off ($k); see browser/README.md"
   svc=$(jq -c '.services["lollo-browser"]' <<<"$rendered")
-  jq -e '(.networks // {} | keys) == ["browser", "default"]' <<<"$svc" >/dev/null ||
-    die "$name: lollo-browser must be on the default and browser networks only (compose/browser.yml)"
+  jq -e '(.networks // {} | keys) == ["agents", "browser", "default"]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-browser must be on the default, agents and browser networks only (compose/browser.yml, compose/networks.yml)"
   jq -e '[(.volumes // [])[] | select(.type != "tmpfs") | {type, source, target}]
     == [{"type": "volume", "source": "browser-data", "target": "/data"}]' <<<"$svc" >/dev/null ||
     die "$name: lollo-browser may mount only its volume browser-data, at /data (compose/browser.yml)"
+  # The browser's own pipelock: never a private destination, never on agents.
+  svc=$(jq -c '.services["lollo-browser-pipelock"]' <<<"$rendered")
+  jq -e '(.environment.PIPELOCK_ROLE // "") == "browser"' <<<"$svc" >/dev/null ||
+    die "$name: lollo-browser-pipelock must run with PIPELOCK_ROLE=browser (compose/browser.yml)"
+  jq -e '.environment | has("PIPELOCK_ALLOW_PRIVATE") | not' <<<"$svc" >/dev/null ||
+    die "$name: lollo-browser-pipelock must not get PIPELOCK_ALLOW_PRIVATE; pages must never reach a private destination (compose/browser.yml)"
+  jq -e '(.networks // {} | keys) == ["browser", "default"]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-browser-pipelock must be on the default and browser networks only (compose/browser.yml)"
+  jq -e '[(.volumes // [])[] | select(.type != "tmpfs") | {type, source, target}]
+    == [{"type": "volume", "source": "browser-pipelock-data", "target": "/data"}]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-browser-pipelock may mount only its volume browser-pipelock-data, at /data (compose/browser.yml)"
   members=$(browser_network_members "$name" "$rendered" | paste -sd, -)
-  [[ $members == lollo-browser,lollo-browser-engine,lollo-pipelock ]] ||
-    die "$name: only lollo-browser-engine, lollo-browser and lollo-pipelock may join the browser network, and all three must (found: ${members:-none})"
+  [[ $members == lollo-browser,lollo-browser-engine,lollo-browser-pipelock ]] ||
+    die "$name: only lollo-browser-engine, lollo-browser and lollo-browser-pipelock may join the browser network, and all three must (found: ${members:-none})"
   jq -e '.networks.browser.internal == true' <<<"$rendered" >/dev/null ||
-    die "$name: the browser network must be internal; the engine's only way out is lollo-pipelock (compose/browser.yml)"
+    die "$name: the browser network must be internal; the engine's only way out is lollo-browser-pipelock (compose/browser.yml)"
   # Both layers refuse the stack's own hosts and its Access team domain, or a
   # task holding the person's Google session could sign in to their pages.
   # Another stack's hosts may be missing until that stack's next `up`.
@@ -1426,14 +1577,14 @@ check_browser() {
     [[ $h =~ $DENY_HOST_RE ]] ||
       die "$name: '$(printable "$h")' is not a host name, so pipelock and the browser cannot refuse it; fix PUBLIC_ORIGIN, LOLLO_HOSTNAME or CF_ACCESS_TEAM_DOMAIN in its stack.env"
   done
-  for s in lollo-pipelock lollo-browser-engine; do
+  for s in lollo-browser-pipelock lollo-browser-engine; do
     list=$(jq -r --arg s "$s" '.services[$s].environment.LOLLO_DENY_HOSTS // ""' <<<"$rendered")
     missing=""
     for h in $own; do
       [[ ",$list," == *",$h,"* ]] || missing+=" $h"
     done
     [[ -z $missing ]] ||
-      die "$name: $s must have the stack's own hosts in LOLLO_DENY_HOSTS (missing:$missing); an agent's browser task could otherwise sign in to the person's pages (compose/pipelock.yml, compose/browser.yml)"
+      die "$name: $s must have the stack's own hosts in LOLLO_DENY_HOSTS (missing:$missing); an agent's browser task could otherwise sign in to the person's pages (compose/browser.yml)"
   done
 }
 

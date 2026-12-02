@@ -88,7 +88,7 @@ LOLLO_ENV='{"CF_ACCESS_AUD":"${CF_LOLLO_AUD}","PUBLIC_ORIGIN":"${LOLLO_ORIGIN}"}
 # the lollo executor
 landing_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
-  config_edit '.services.landing = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"networks":{"default":null},
+  config_edit '.services.landing = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"networks":{"agents":null,"default":null},
     "environment":('"$LOLLO_ENV"' + {"LETTUCE_ORIGIN":"${PUBLIC_ORIGIN}"})}'
   mkdir -p "$H/landing/executor/tests"
   printf '// executor\n' >"$H/landing/executor/run.mjs"
@@ -153,7 +153,7 @@ triggers_config() {
 news_radar_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-news-radar"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],
-      "environment":('"$LOLLO_ENV"' + {"NOTIFY_TOKEN":"${NOTIFY_TOKEN_NEWS_RADAR}"}),"networks":{"default":null},
+      "environment":('"$LOLLO_ENV"' + {"NOTIFY_TOKEN":"${NOTIFY_TOKEN_NEWS_RADAR}"}),"networks":{"agents":null,"default":null},
       "volumes":[{"type":"volume","source":"news-radar-data","target":"/data","volume":{}}]}'
   notifications_config
   landing_config
@@ -982,16 +982,27 @@ test_check_refuses_the_vault_profile_without_the_vault() {
 }
 
 # pipelock_config [PIPELOCK_JSON] -> the rendered config also holds this pipelock
-# (default: the hardened one compose/pipelock.yml renders) and the app-server's
-# proxy settings from compose/pipelock-proxy.yml
+# (default: the hardened one compose/pipelock.yml renders) and what
+# compose/pipelock-proxy.yml and networks.yml render with the profile: the
+# app-server on the internal agents and lettuce-ingress networks only, the
+# proxy settings on the app-server and the BFF, and the SSH drop-in on both
 pipelock_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
-  local svc=${1:-'{"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"environment":{"TZ":"UTC","LOLLO_DENY_HOSTS":"${LOLLO_DENY_HOSTS}"},"volumes":[{"type":"volume","source":"pipelock-data","target":"/data"}]}'}
-  local np=localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-browser,landing,searxng,ddg-mcp,google-mcp,host.docker.internal
+  local svc=${1:-'{"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"environment":{"TZ":"UTC","PIPELOCK_ROLE":"agents","PIPELOCK_ALLOW_PRIVATE":"${PIPELOCK_ALLOW_PRIVATE}"},"networks":{"agents":null,"default":null},"volumes":[{"type":"volume","source":"pipelock-data","target":"/data"}]}'}
+  local np=localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-browser,landing,searxng,ddg-mcp,google-mcp,gotenberg
+  local proxy='{"HTTPS_PROXY":"http://lollo-pipelock:8888","HTTP_PROXY":"http://lollo-pipelock:8888",
+      "https_proxy":"http://lollo-pipelock:8888","http_proxy":"http://lollo-pipelock:8888","NO_PROXY":"'"$np"'","no_proxy":"'"$np"'"}'
+  local ssh='[{"source":"lollo-egress-ssh","target":"/etc/ssh/ssh_config.d/lollo-egress.conf"}]'
   config_edit '.services["lollo-pipelock"] = '"$svc"'
-    | .services["app-server"].environment += {"HTTPS_PROXY":"http://lollo-pipelock:8888","HTTP_PROXY":"http://lollo-pipelock:8888",
-      "https_proxy":"http://lollo-pipelock:8888","http_proxy":"http://lollo-pipelock:8888","NO_PROXY":"'"$np"'","no_proxy":"'"$np"'",
-      "NODE_USE_ENV_PROXY":"1"}'
+    | .services["app-server"].environment += '"$proxy"' + {"NODE_USE_ENV_PROXY":"1"}
+    | .services["app-server"].networks = {"agents":null,"lettuce-ingress":null}
+    | .services["app-server"].configs = '"$ssh"'
+    | .services.bff.environment = ((.services.bff.environment // {}) + '"$proxy"')
+    | .services.bff.configs = '"$ssh"'
+    | .configs["lollo-egress-ssh"] = {"name":"lollo-alfred_lollo-egress-ssh",
+      "content":"# lolloctl'"'"'s (compose/pipelock-proxy.yml): SSH leaves the stack only\n# through lollo-pipelock, so every connection goes through it.\nHost *\n  ProxyCommand nc -X connect -x lollo-pipelock:8888 %h %p\n"}
+    | .networks.agents = {"name":"lollo-alfred_agents","ipam":{},"internal":true}
+    | .networks["lettuce-ingress"] = {"name":"lollo-alfred_lettuce-ingress","ipam":{},"internal":true}'
 }
 
 # with_pipelock [PIPELOCK_JSON] -> alfred runs the `lollo-pipelock` profile and the
@@ -1007,6 +1018,134 @@ test_check_accepts_the_hardened_pipelock() {
   with_pipelock
   ctl check alfred
   ok_rc
+}
+
+# With the profile, pipelock is the app-server's namespace's only way out
+# (agents-leave-only-through-pipelock): pipelock_refused JQ EXPECTED -> with
+# alfred's rendered config edited by JQ, `check` fails and says EXPECTED
+pipelock_refused() {
+  added
+  with_pipelock
+  config_edit "$1"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: $2"
+}
+AS='.services["app-server"]'
+PL='.services["lollo-pipelock"]'
+
+test_check_pipelock_refuses_the_app_server_on_a_network_with_a_way_out() {
+  pipelock_refused "$AS.networks.default = null" \
+    'the app-server must be on the internal networks ["agents","lettuce-ingress"] only'
+  teardown
+  setup
+  pipelock_refused "del($AS.networks)" 'the app-server must be on the internal networks'
+  teardown
+  setup
+  pipelock_refused "del($AS.networks[\"lettuce-ingress\"])" 'the app-server must be on the internal networks'
+}
+
+test_check_pipelock_refuses_a_network_that_is_not_internal() {
+  pipelock_refused '.networks.agents.internal = false' 'the agents network must be internal'
+  teardown
+  setup
+  pipelock_refused 'del(.networks["lettuce-ingress"].internal)' 'the lettuce-ingress network must be internal'
+}
+
+test_check_pipelock_refuses_another_service_on_lettuce_ingress() {
+  pipelock_refused '.services["lollo-vault"] = {"networks":{"default":null,"lettuce-ingress":null}}' \
+    'lollo-vault join(s) lettuce-ingress; only cloudflared and the app-server may'
+}
+
+test_check_pipelock_accepts_cloudflared_on_lettuce_ingress() {
+  added
+  with_pipelock
+  config_edit '.services.cloudflared = {"cap_drop":["NET_RAW"],"networks":{"default":null,"lettuce-ingress":null}}'
+  ctl check alfred
+  ok_rc
+}
+
+test_check_pipelock_refuses_another_service_on_the_agents_network() {
+  pipelock_refused '.services.cloudflared = {"cap_drop":["NET_RAW"],"networks":{"default":null,"agents":null}}' \
+    'cloudflared join(s) the agents network; only the services agents call and lollo-pipelock may'
+}
+
+test_check_pipelock_refuses_the_pipelock_in_another_role_or_place() {
+  pipelock_refused "del($PL.environment.PIPELOCK_ROLE)" 'lollo-pipelock must run with PIPELOCK_ROLE=agents'
+  teardown
+  setup
+  pipelock_refused "$PL.environment.PIPELOCK_ROLE = \"browser\"" 'lollo-pipelock must run with PIPELOCK_ROLE=agents'
+  teardown
+  setup
+  pipelock_refused "del($PL.networks.agents)" 'lollo-pipelock must be on the agents and default networks only'
+  teardown
+  setup
+  pipelock_refused "del($PL.networks.default)" 'lollo-pipelock must be on the agents and default networks only'
+}
+
+# The BFF checks Lettuce sign-ins against the Access team domain's keys, which
+# it fetches through the agents' pipelock: that one never gets the deny list.
+test_check_pipelock_refuses_the_deny_list_on_the_agents_pipelock() {
+  pipelock_refused "$PL.environment.LOLLO_DENY_HOSTS = \"team.cloudflareaccess.com\"" \
+    'lollo-pipelock must not get LOLLO_DENY_HOSTS'
+}
+
+test_check_pipelock_refuses_the_bff_without_the_proxy() {
+  pipelock_refused 'del(.services.bff.environment.HTTPS_PROXY)' "bff's HTTPS_PROXY must be the app-server's"
+  teardown
+  setup
+  pipelock_refused '.services.bff.environment.no_proxy = "*"' "bff's no_proxy must be the app-server's"
+}
+
+test_check_pipelock_holds_channel_gateway_to_the_proxy_when_rendered() {
+  pipelock_refused '.services["channel-gateway"] = {"network_mode":"service:app-server","cap_drop":["NET_RAW"],"environment":{"DISABLE_AUTOUPDATER":"1"}}' \
+    "channel-gateway's HTTPS_PROXY must be the app-server's"
+  teardown
+  setup
+  added
+  with_pipelock
+  config_edit '.services["channel-gateway"] = {"network_mode":"service:app-server","cap_drop":["NET_RAW"],
+    "environment":(.services["app-server"].environment | with_entries(select(.key | test("_PROXY$|_proxy$|^DISABLE_AUTOUPDATER$"; ""))))}'
+  ctl check alfred
+  ok_rc
+}
+
+test_check_pipelock_refuses_a_missing_or_changed_ssh_drop_in() {
+  pipelock_refused "del($AS.configs)" 'app-server must carry the SSH drop-in /etc/ssh/ssh_config.d/lollo-egress.conf'
+  teardown
+  setup
+  pipelock_refused 'del(.services.bff.configs)' 'bff must carry the SSH drop-in'
+  teardown
+  setup
+  pipelock_refused '.configs["lollo-egress-ssh"].content = "Host *\n  ProxyCommand none\n"' 'app-server must carry the SSH drop-in'
+  teardown
+  setup
+  pipelock_refused '.configs["lollo-egress-ssh"].content += "Host github.com\n  ProxyCommand none\n"' \
+    'app-server must carry the SSH drop-in'
+}
+
+# The doc-tools network adds to the app-server's list either way; `default`
+# is required only without lollo-pipelock (check_doc_tools).
+test_check_doc_tools_with_and_without_pipelock() {
+  added
+  with_profiles cloudflared,lollo-pipelock,lollo-doc-tools
+  docs_config
+  pipelock_config
+  config_edit "$AS.networks = {\"agents\":null,\"doc-tools\":null,\"lettuce-ingress\":null}"
+  ctl check alfred
+  ok_rc
+  config_edit "$AS.networks.default = null"
+  ctl check alfred
+  bad_rc
+  out_has 'the app-server must be on the internal networks ["agents","doc-tools","lettuce-ingress"] only'
+  teardown
+  setup
+  added
+  with_docs
+  config_edit "$AS.networks = {\"doc-tools\":null}"
+  ctl check alfred
+  bad_rc
+  out_has "the app-server must be on its default network beside doc-tools"
 }
 
 test_check_refuses_a_pipelock_that_is_not_hardened() {
@@ -1435,7 +1574,10 @@ test_check_refuses_a_news_radar_that_loses_its_isolation() {
   news_radar_refused "$MS.network_mode = \"service:app-server\"" "lollo-news-radar must not set network_mode"
   news_radar_refused "$MS.volumes += [{\"type\":\"bind\",\"source\":\"/srv\",\"target\":\"/srv\"}]" "lollo-news-radar must not mount host paths"
   news_radar_refused "$MS.volumes += [{\"type\":\"volume\",\"source\":\"scratch\",\"target\":\"/scratch\"}]" "lollo-news-radar may mount only its volume news-radar-data"
-  news_radar_refused "$MS.networks = {\"default\":null,\"code-egress\":null}" "lollo-news-radar must be on the default network only"
+  news_radar_refused "$MS.networks += {\"code-egress\":null}" "lollo-news-radar must be on the default and agents networks only"
+  teardown
+  setup
+  news_radar_refused "$MS.networks = {\"default\":null}" "lollo-news-radar must be on the default and agents networks only"
   news_radar_refused "$MS.environment.CF_ACCESS_AUD = \"\${CF_ACCESS_AUD}\"" "lollo-news-radar must accept only the lollo's Access application"
 }
 
@@ -1465,18 +1607,22 @@ browser_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-browser-engine"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"shm_size":"536870912",
       "command":null,"entrypoint":null,
-      "environment":{"BROWSER_ENGINE_SECRET":"${BROWSER_ENGINE_SECRET}","BROWSER_PROXY":"http://lollo-pipelock:8888",
+      "environment":{"BROWSER_ENGINE_SECRET":"${BROWSER_ENGINE_SECRET}","BROWSER_PROXY":"http://lollo-browser-pipelock:8888",
         "LOLLO_DENY_HOSTS":"${LOLLO_DENY_HOSTS}","TZ":"UTC"},
       "networks":{"browser":null},"mem_limit":"2147483648","pids_limit":512,
       "security_opt":["no-new-privileges:true","seccomp='"$H"'/browser/engine/seccomp.json"]}
     | .services["lollo-browser"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],
       "environment":('"$LOLLO_ENV"' + {"BROWSER_ENGINE_SECRET":"${BROWSER_ENGINE_SECRET}","BROWSER_ENGINE_URL":"ws://lollo-browser-engine:3000",
         "NOTIFY_TOKEN":"${NOTIFY_TOKEN_BROWSER}","LOLLO_DENY_HOSTS":"${LOLLO_DENY_HOSTS}"}),
-      "networks":{"browser":null,"default":null},"mem_limit":"536870912","pids_limit":128,
+      "networks":{"agents":null,"browser":null,"default":null},"mem_limit":"536870912","pids_limit":128,
       "security_opt":["no-new-privileges:true"],
       "volumes":[{"type":"volume","source":"browser-data","target":"/data","volume":{}}],
       "depends_on":{"lollo-browser-engine":{"condition":"service_healthy","required":true}}}
-    | .services["lollo-pipelock"].networks = {"browser":null,"default":null}
+    | .services["lollo-browser-pipelock"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],
+      "environment":{"TZ":"UTC","PIPELOCK_ROLE":"browser","LOLLO_DENY_HOSTS":"${LOLLO_DENY_HOSTS}"},
+      "networks":{"browser":null,"default":null},"mem_limit":"268435456","pids_limit":256,
+      "security_opt":["no-new-privileges:true"],
+      "volumes":[{"type":"volume","source":"browser-pipelock-data","target":"/data","volume":{}}]}
     | .networks.browser = {"name":"lollo-alfred_browser","ipam":{},"internal":true}'
   notifications_config
   landing_config
@@ -1519,8 +1665,8 @@ test_check_browser_needs_deny_hosts() {
     "lollo-browser-engine must have the stack's own hosts in LOLLO_DENY_HOSTS (missing: $all)"
   teardown
   setup
-  browser_refused ".services[\"lollo-pipelock\"].environment.LOLLO_DENY_HOSTS = \"\"" \
-    "lollo-pipelock must have the stack's own hosts in LOLLO_DENY_HOSTS (missing: $all)"
+  browser_refused ".services[\"lollo-browser-pipelock\"].environment.LOLLO_DENY_HOSTS = \"\"" \
+    "lollo-browser-pipelock must have the stack's own hosts in LOLLO_DENY_HOSTS (missing: $all)"
   teardown
   setup
   browser_refused "$BE.environment.LOLLO_DENY_HOSTS = \"alfred.example.org,hal.example.org,team.cloudflareaccess.com\"" \
@@ -1654,10 +1800,54 @@ test_check_browser_refuses_no_sandbox() {
 }
 
 test_check_browser_refuses_lollo_browser_off_its_networks() {
-  browser_refused "$BS.networks = {\"default\":null}" "lollo-browser must be on the default and browser networks only"
+  browser_refused "$BS.networks = {\"default\":null,\"agents\":null}" "lollo-browser must be on the default, agents and browser networks only"
   teardown
   setup
-  browser_refused "$BS.networks += {\"code-egress\":null}" "lollo-browser must be on the default and browser networks only"
+  browser_refused "$BS.networks += {\"code-egress\":null}" "lollo-browser must be on the default, agents and browser networks only"
+}
+
+# The engine's only way out is its own pipelock, in its browser role: never a
+# private destination, never on agents, only its own volume.
+BP='.services["lollo-browser-pipelock"]'
+test_check_browser_refuses_its_pipelock_with_private_destinations() {
+  browser_refused "$BP.environment.PIPELOCK_ALLOW_PRIVATE = \"host.docker.internal\"" \
+    "lollo-browser-pipelock must not get PIPELOCK_ALLOW_PRIVATE"
+  teardown
+  setup
+  browser_refused "$BP.environment.PIPELOCK_ALLOW_PRIVATE = \"\"" "lollo-browser-pipelock must not get PIPELOCK_ALLOW_PRIVATE"
+}
+
+test_check_browser_refuses_its_pipelock_in_another_role() {
+  browser_refused "$BP.environment.PIPELOCK_ROLE = \"agents\"" "lollo-browser-pipelock must run with PIPELOCK_ROLE=browser"
+  teardown
+  setup
+  browser_refused "del($BP.environment.PIPELOCK_ROLE)" "lollo-browser-pipelock must run with PIPELOCK_ROLE=browser"
+}
+
+test_check_browser_refuses_its_pipelock_off_its_networks() {
+  browser_refused "$BP.networks += {\"code-egress\":null}" "lollo-browser-pipelock must be on the default and browser networks only"
+  teardown
+  setup
+  # On agents it would sit beside the app-server's namespace: refused first by
+  # check_pipelock's membership rule.
+  browser_refused "$BP.networks += {\"agents\":null}" "lollo-browser-pipelock join(s) the agents network"
+}
+
+test_check_browser_refuses_its_pipelock_unhardened_or_on_another_volume() {
+  browser_refused "$BP.cap_drop = []" "lollo-browser-pipelock"
+  teardown
+  setup
+  browser_refused "$BP.volumes = [{\"type\":\"volume\",\"source\":\"pipelock-data\",\"target\":\"/data\"}]" \
+    "lollo-browser-pipelock mount(s) pipelock's volume"
+}
+
+test_check_refuses_another_service_on_the_browser_pipelocks_volume() {
+  added
+  with_browser
+  config_edit '.services.bff.volumes = [{"type":"volume","source":"browser-pipelock-data","target":"/x"}]'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: bff mount(s) the browser's pipelock's volume"
 }
 
 test_check_browser_refuses_lollo_browser_on_another_volume() {
@@ -1668,7 +1858,7 @@ test_check_browser_refuses_lollo_browser_on_another_volume() {
 }
 
 test_check_browser_refuses_the_network_without_pipelock() {
-  browser_refused "del(.services[\"lollo-pipelock\"].networks.browser)" "only lollo-browser-engine, lollo-browser and lollo-pipelock may join the browser network, and all three must (found: lollo-browser,lollo-browser-engine)"
+  browser_refused "del($BP.networks.browser)" "lollo-browser-pipelock must be on the default and browser networks only"
 }
 
 test_check_browser_refuses_another_service_on_its_network() {
@@ -1752,14 +1942,16 @@ test_check_refuses_sharing_the_browsers_network_namespace_whatever_the_profiles(
 # leads to the engine's ports as well.
 test_check_refuses_sharing_pipelocks_network_namespace_whatever_the_profiles() {
   local m
-  for m in service:lollo-pipelock container:lollo-alfred-lollo-pipelock-1; do
+  for m in service:lollo-pipelock container:lollo-alfred-lollo-pipelock-1 service:lollo-browser-pipelock \
+    container:lollo-alfred-lollo-browser-pipelock-1; do
     teardown
     setup
     added
     config_edit ".services.searxng.cap_drop = [\"NET_RAW\"] | .services.searxng.network_mode = \"$m\""
     ctl check alfred
     bad_rc
-    out_has "alfred: searxng shares the network namespace of lollo-pipelock ($m), which is on the browser's network"
+    out_has "alfred: searxng shares the network namespace of "
+    out_has "($m)"
   done
 }
 
@@ -1769,7 +1961,11 @@ test_check_refuses_sharing_pipelocks_network_namespace_with_the_browser_on() {
   config_edit '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.network_mode = "service:lollo-pipelock"'
   ctl check alfred
   bad_rc
-  out_has "alfred: searxng shares the network namespace of lollo-pipelock (service:lollo-pipelock), which is on the browser's network"
+  out_has "alfred: searxng shares the network namespace of a pipelock (service:lollo-pipelock)"
+  config_edit '.services.searxng.network_mode = "service:lollo-browser-pipelock"'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: searxng shares the network namespace of a pipelock (service:lollo-browser-pipelock)"
 }
 
 test_check_refuses_another_service_on_the_browser_network_whatever_the_profiles() {
@@ -1777,16 +1973,18 @@ test_check_refuses_another_service_on_the_browser_network_whatever_the_profiles(
   config_edit '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.networks = {"default":null,"browser":null} | .networks.browser = {"internal":true}'
   ctl check alfred
   bad_rc
-  out_has "alfred: searxng join(s) the browser's network; only lollo-browser-engine, lollo-browser and lollo-pipelock may"
+  out_has "alfred: searxng join(s) the browser's network; only lollo-browser-engine, lollo-browser and lollo-browser-pipelock may"
 }
 
-test_check_accepts_pipelock_alone_on_the_browser_network() {
-  # compose/browser.yml puts pipelock on the network whatever the profiles.
+# The agents' pipelock may reach the operator's private destinations, so it
+# never shares the browser's network (agents-leave-only-through-pipelock).
+test_check_refuses_the_agents_pipelock_on_the_browser_network() {
   added
   with_pipelock
   config_edit '.services["lollo-pipelock"].networks = {"browser":null,"default":null} | .networks.browser = {"internal":true}'
   ctl check alfred
-  ok_rc
+  bad_rc
+  out_has "alfred: lollo-pipelock join(s) the browser's network; only lollo-browser-engine, lollo-browser and lollo-browser-pipelock may"
 }
 
 test_check_pipelock_requires_the_browser_in_no_proxy() {
@@ -1811,10 +2009,43 @@ test_profiles_refuses_the_browser_without_pipelock() {
   ctl profiles cloudflared,lollo-browser
   bad_rc
   out_has "the lollo-browser profile needs lollo-pipelock"
+  out_has "leave the stack only through pipelock"
   eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
   eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
   log_lacks "curl PUT"
   log_lacks "up -d"
+}
+
+# The Telegram channel's client ignores the proxy, and with lollo-pipelock the
+# app-server's namespace has no other way out: refused together, before
+# anything is written or started (agents-leave-only-through-pipelock).
+test_profiles_refuses_telegram_with_pipelock() {
+  added
+  ctl profiles cloudflared,telegram,lollo-pipelock
+  bad_rc
+  out_has "the telegram profile cannot run with lollo-pipelock yet"
+  out_has "github.com/"
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  log_lacks "curl PUT"
+  log_lacks "up -d"
+}
+
+test_up_refuses_a_stack_with_telegram_and_pipelock() {
+  added
+  with_profiles cloudflared,telegram,lollo-pipelock
+  pipelock_config
+  ctl up alfred
+  bad_rc
+  out_has "alfred: the telegram profile cannot run with lollo-pipelock yet"
+  log_lacks "up -d"
+}
+
+test_profiles_takes_telegram_without_pipelock() {
+  added
+  ctl profiles cloudflared,telegram
+  ok_rc
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,telegram
 }
 
 test_check_refuses_the_browser_without_pipelock() {
@@ -2031,7 +2262,7 @@ test_remove_says_nothing_of_browser_data_that_does_not_exist() {
   stub STUB_VOLUMES_MISSING=lollo-alfred_browser-data
   ctl remove alfred <<<"alfred"
   ok_rc
-  out_lacks "Its browser's"
+  out_lacks "Its browser's kept sign-ins"
 }
 
 test_backup_never_copies_the_browser_data() {
@@ -2039,15 +2270,15 @@ test_backup_never_copies_the_browser_data() {
   with_browser
   ctl backup alfred "$B"
   ok_rc
-  log_lacks "browser-data"
-  log_lacks "/src/browser"
+  log_lacks "_browser-data"
+  log_lacks "/src/browser:"
 }
 
 test_the_browser_volume_is_not_in_backup_volumes() {
   local vols
   vols=$(sed -n '/^BACKUP_VOLUMES=(/,/^)/p' "$ROOT/lolloctl")
   [[ -n $vols ]] || fail "no BACKUP_VOLUMES"
-  [[ $vols != *browser* ]] || fail "BACKUP_VOLUMES has the browser's volume"
+  [[ $vols != *" browser-data "* ]] || fail "BACKUP_VOLUMES has the browser's volume"
 }
 
 # ── notifications ───────────────────────────────────────────────────────────
@@ -2706,7 +2937,7 @@ test_compose_ignores_the_callers_environment() {
   PUBLIC_ORIGIN=https://evil.example ctl up alfred
   ok_rc
   log_lacks "PUBLIC_ORIGIN=https://evil.example"
-  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
   log_lacks "pipelock-proxy.yml"
 }
 
@@ -2718,41 +2949,92 @@ test_compose_adds_the_proxy_overlay_only_with_pipelock() {
   log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
 }
 
-# PIPELOCK_DIRECT: hosts an install reaches without pipelock (a model server on
-# the LAN), from config.env for every stack plus stack.env for one, appended to
-# NO_PROXY by the overlay. Always passed with the profile, so Compose never
-# warns about an unset variable; never without it.
-test_compose_passes_pipelock_direct_from_config_and_stack() {
+# The proxy overlay replaces the app-server's networks (agents and
+# lettuce-ingress only), so doc-tools.yml comes after it and adds its own back;
+# the always-merged networks.yml comes before every overlay that names a network.
+test_compose_merges_doc_tools_after_the_proxy_overlay() {
+  added
+  with_profiles cloudflared,lollo-pipelock,lollo-doc-tools
+  ctl compose alfred ps
+  ok_rc
+  log_has "-f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml"
+  log_has "-f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
+}
+
+# PIPELOCK_DIRECT: private destinations the agents' pipelock may reach (a model
+# server or a machine on the LAN), from config.env for every stack plus
+# stack.env for one, after host.docker.internal, passed as
+# PIPELOCK_ALLOW_PRIVATE (agents-leave-only-through-pipelock). Always passed
+# with the profile, never without it, and never taken from stack.env.
+test_pipelock_direct_passes_config_and_stack_entries() {
   added
   with_pipelock
   echo PIPELOCK_DIRECT=models.lan,.internal.example.com >>"$D/config.env"
   echo PIPELOCK_DIRECT=10.0.0.5:11434 >>"$D/stacks/alfred/stack.env"
   ctl up alfred
   ok_rc
-  log_has "docker-env PIPELOCK_DIRECT=models.lan,.internal.example.com,10.0.0.5:11434"
+  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal,models.lan,.internal.example.com,10.0.0.5"
 }
 
-test_compose_passes_an_empty_pipelock_direct_with_the_profile() {
+test_pipelock_direct_takes_ranges_and_ipv6_and_drops_ports() {
+  added
+  with_pipelock
+  echo 'PIPELOCK_DIRECT=192.168.1.0/24,fd12:3456::/48,[fd12::7]:22,NAS.lan:8443,host.docker.internal,nas.lan' >>"$D/config.env"
+  ctl up alfred
+  ok_rc
+  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal,192.168.1.0/24,fd12:3456::/48,fd12::7,nas.lan"
+}
+
+# What pipelock's own parser would refuse at start, cutting every agent off,
+# is normalised or refused here first.
+test_pipelock_direct_normalises_addresses_pipelock_would_refuse() {
+  added
+  with_pipelock
+  echo 'PIPELOCK_DIRECT=010.0.0.5,192.168.001.0/24' >>"$D/config.env"
+  ctl up alfred
+  ok_rc
+  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal,10.0.0.5,192.168.1.0/24"
+  for v in 'fe80::1::2' ':::' '1:2:3' '256.1.1.1'; do
+    sed -i '/^PIPELOCK_DIRECT=/d' "$D/config.env"
+    echo "PIPELOCK_DIRECT=$v" >>"$D/config.env"
+    ctl up alfred
+    bad_rc
+    out_has "PIPELOCK_DIRECT entries are"
+  done
+}
+
+test_pipelock_direct_is_host_docker_internal_when_empty() {
   added
   with_pipelock
   ctl up alfred
   ok_rc
-  grep -qx 'docker-env PIPELOCK_DIRECT=' "$T/calls.log" || fail "PIPELOCK_DIRECT not passed empty"
+  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal' "$T/calls.log" ||
+    fail "PIPELOCK_ALLOW_PRIVATE is not host.docker.internal alone"
 }
 
-test_compose_passes_no_pipelock_direct_without_the_profile() {
+test_pipelock_direct_is_not_passed_without_the_profile() {
   added
   echo PIPELOCK_DIRECT=models.lan >>"$D/config.env"
   ctl up alfred
   ok_rc
-  log_lacks "PIPELOCK_DIRECT"
+  log_lacks "PIPELOCK_ALLOW_PRIVATE"
 }
 
-test_up_refuses_a_malformed_pipelock_direct() {
+test_pipelock_direct_ignores_the_variable_in_stack_env() {
+  added
+  with_pipelock
+  echo PIPELOCK_ALLOW_PRIVATE=0.0.0.0/0 >>"$D/stacks/alfred/stack.env"
+  ctl up alfred
+  ok_rc
+  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal' "$T/calls.log" ||
+    fail "stack.env's PIPELOCK_ALLOW_PRIVATE reached Compose"
+}
+
+test_pipelock_direct_refuses_malformed_entries() {
   local v
   added
   with_pipelock
-  for v in '*' 'http://models.lan' 'a,,b' 'models.lan;true' '10.0.0.0/8'; do
+  for v in '*' 'http://models.lan' 'a,,b' 'models.lan;true' '10.0.0.0/33' '300.1.1.1' 'fd12::/129' 'models.lan/24'; do
     sed -i '/^PIPELOCK_DIRECT=/d' "$D/config.env"
     echo "PIPELOCK_DIRECT=$v" >>"$D/config.env"
     : >"$T/calls.log"
@@ -3024,9 +3306,23 @@ test_remove_says_the_receipts_go_too() {
   log_has "volume inspect lollo-alfred_pipelock-data"
 }
 
+test_remove_says_the_browsers_receipts_go_too() {
+  added
+  ctl remove alfred <<<"alfred"
+  ok_rc
+  out_has "Its browser's pipelock receipts and their signing key are deleted too"
+  teardown
+  setup
+  added
+  stub STUB_VOLUMES_MISSING=lollo-alfred_browser-pipelock-data
+  ctl remove alfred <<<"alfred"
+  ok_rc
+  out_lacks "browser's pipelock"
+}
+
 test_remove_says_nothing_of_receipts_never_written() {
   added
-  stub STUB_VOLUMES_MISSING=lollo-alfred_pipelock-data
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_pipelock-data lollo-alfred_browser-pipelock-data'"
   ctl remove alfred <<<"alfred"
   ok_rc
   out_lacks "pipelock"
@@ -4656,6 +4952,44 @@ test_receipts_needs_the_volume() {
   log_lacks "docker run"
 }
 
+# --browser reads the browser's own pipelock's receipts, apart from the agents'.
+test_receipts_reads_the_browsers_pipelock_with_browser() {
+  added
+  receipt_files
+  ctl receipts alfred --browser
+  ok_rc
+  log_has "--label lolloctl.receipts=alfred -v lollo-alfred_browser-pipelock-data:/data:ro --entrypoint pipelock lollo-pipelock:local verify-receipt"
+  log_lacks "lollo-alfred_pipelock-data:/data"
+  ctl receipts alfred --browser "$T/report.html"
+  ok_rc
+  out_has "alfred: session proxy.run.b -> $T/report.html"
+}
+
+test_receipts_browser_needs_its_volume() {
+  added
+  stub STUB_VOLUMES_MISSING=lollo-alfred_browser-pipelock-data
+  ctl receipts alfred --browser
+  bad_rc
+  out_has "no pipelock receipts (its volume lollo-alfred_browser-pipelock-data does not exist)"
+}
+
+test_receipts_says_when_the_browsers_pipelock_was_writing() {
+  added
+  receipt_files
+  containers alfred app-server lollo-browser-pipelock
+  stub STUB_RUN_FAIL=verify-receipt
+  ctl receipts alfred --browser
+  bad_rc
+  out_has "pipelock is running"
+}
+
+test_receipts_refuses_an_unknown_option() {
+  added
+  ctl receipts alfred --agents
+  bad_rc
+  out_has "usage: lolloctl receipts <name> [--browser]"
+}
+
 test_receipts_says_when_there_are_none_yet() {
   added
   ctl receipts alfred
@@ -5093,6 +5427,31 @@ test_skills_audits_before_installing() {
   (($(line_of "lolloctl.audit=alfred") < $(line_of "exec -T app-server sh -c"))) || fail "audited after the install"
 }
 
+# With lollo-pipelock nothing leaves the stack but through pipelock, so status
+# says so, and warns when pipelock is down (agents-leave-only-through-pipelock).
+test_status_says_how_agents_leave_the_stack() {
+  added
+  with_pipelock
+  containers alfred app-server lollo-pipelock
+  ctl status
+  ok_rc
+  out_has "alfred: agents leave the stack only through pipelock"
+  out_lacks "is not running"
+  : >"$T/containers.txt"
+  containers alfred app-server
+  ctl status
+  ok_rc
+  out_has "alfred: lollo-pipelock is not running, so the agents reach nothing outside the stack, model providers included"
+}
+
+test_status_says_nothing_of_pipelock_without_the_profile() {
+  added
+  containers alfred app-server
+  ctl status
+  ok_rc
+  out_lacks "pipelock"
+}
+
 test_status_prints_the_audit_summary() {
   audited
   ctl status
@@ -5292,7 +5651,7 @@ test_backup_skips_a_vault_that_does_not_exist() {
 
 test_backup_includes_the_receipts() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "docker volume inspect lollo-alfred_pipelock-data"
@@ -5300,9 +5659,18 @@ test_backup_includes_the_receipts() {
   log_lacks "/src/vault"
 }
 
+# The browser's own pipelock keeps its receipts on a volume of its own.
+test_backup_includes_the_browsers_receipts() {
+  backed
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  ctl backup alfred "$B"
+  ok_rc
+  log_has "-v lollo-alfred_browser-pipelock-data:/src/browser-pipelock:ro -v $B/alfred/.partial-"
+}
+
 test_backup_skips_receipts_that_do_not_exist() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_pipelock-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "-v lollo-alfred_vault-data:/src/vault:ro -v $B/alfred/.partial-"
@@ -5584,6 +5952,17 @@ test_restore_rejects_bad_arguments() {
   bad_rc
   out_has "usage:"
   log_lacks "docker run"
+}
+
+# The browser's pipelock's receipts come back to their own volume, owned by
+# pipelock's user like the agents' (agents-leave-only-through-pipelock).
+test_restore_puts_the_browsers_receipts_back() {
+  a_snapshot pipelock browser-pipelock
+  a_new_host
+  ctl restore alfred "$S"
+  ok_rc
+  log_has "-v lollo-alfred_pipelock-data:/r/pipelock -v lollo-alfred_browser-pipelock-data:/r/browser-pipelock lollo-backup:local sh -c"
+  log_has "pipelock 65532:65532 65532:65532 700 browser-pipelock 65532:65532 65532:65532 700"
 }
 
 test_restore_puts_a_snapshot_back_on_a_new_host() {
@@ -6007,7 +6386,7 @@ test_up_with_doc_tools_builds_creates_and_connects_before_reporting() {
   log_has "docker network create --internal --label lollo.doc-tools.stack=alfred lollo-doc-tools-alfred"
   log_has "docker network connect --alias gotenberg lollo-doc-tools-alfred gotenberg-id"
   # The network exists before the app-server joins it, and Gotenberg joins after.
-  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
+  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
     fail "the network was created after compose up"
   (($(line_of "-p lollo_shared") > $(line_of "up -d --no-build --pull missing --remove-orphans"))) || fail "gotenberg started before the stack"
 }
@@ -7236,8 +7615,9 @@ test_check_refuses_a_landing_that_is_not_hardened() {
 }
 
 test_check_refuses_a_landing_on_another_network_or_with_mounts() {
-  lollo_refused "$GS.networks.other = null" "landing must be on the default network only"
-  lollo_refused "$GS.networks = {\"backend\": null}" "landing must be on the default network only"
+  lollo_refused "$GS.networks.other = null" "landing must be on the default and agents networks only"
+  lollo_refused "$GS.networks = {\"backend\": null}" "landing must be on the default and agents networks only"
+  lollo_refused "$GS.networks = {\"default\": null}" "landing must be on the default and agents networks only"
   lollo_refused "$GS.volumes = [{\"type\":\"bind\",\"source\":\"/srv\",\"target\":\"/srv\"}]" "landing must not mount host paths"
   lollo_refused "$GS.volumes = [{\"type\":\"volume\",\"source\":\"bff-auth\",\"target\":\"/x\"}]" "landing must not mount anything"
 }
@@ -7450,6 +7830,32 @@ test_release_mode_builds_only_the_shell() {
   log_lacks "build lollo-vault"
   log_lacks "build app-server"
   log_has "up -d --no-build --pull missing --remove-orphans"
+}
+
+# One published image runs as both pipelocks (release/images lists both
+# services), so neither is built on the host and both must run the release's.
+pipelock_image() { printf 'ghcr.io/example/lollo-pipelock:c0ffee@sha256:%064d' 0; }
+test_release_mode_builds_neither_pipelock() {
+  added
+  release_on
+  with_browser
+  config_edit '.services["lollo-pipelock"] += {"build":{"context":"x"},"image":"'"$(pipelock_image)"'"}
+    | .services["lollo-browser-pipelock"] += {"build":{"context":"x"},"image":"'"$(pipelock_image)"'"}'
+  ctl up alfred
+  ok_rc
+  grep ' build ' "$T/calls.log" | grep -q pipelock && fail "up built a pipelock in release mode"
+  true
+}
+
+test_release_mode_refuses_another_image_on_the_browsers_pipelock() {
+  added
+  release_on
+  with_browser
+  config_edit '.services["lollo-pipelock"].image = "'"$(pipelock_image)"'"
+    | .services["lollo-browser-pipelock"].image = "lollo-pipelock:local"'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: lollo-browser-pipelock runs lollo-pipelock:local, not the release's $(pipelock_image)"
 }
 
 test_release_mode_builds_upstreams_images_where_none_are_published() {

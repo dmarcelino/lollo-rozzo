@@ -270,7 +270,7 @@ say so, as they do for pipelock.
 | Agent memory | Not mounted | It's Lettuce's ("don't write into what Lettuce manages"); `shell` stays the way in for it |
 | Port preview | Off (`--disable-proxy`) | Its routes would serve anything a terminal process listens on, on Lettuce's origin; the shell isn't reachable from the editor's proxy anyway |
 | Resources | Editor: `mem_limit` 2g and `pids_limit` 512 (language servers only; not measured on a real stack yet). Shell: like `toolbox` (8g, 4096). Gate: like gmail-triggers | Builds run in the shell |
-| Egress | The shell connects directly through `code-egress`, also with the `pipelock` profile; the editor has none | pipelock is on `default`, which neither may join; pipelock is advisory anyway (docs/egress-firewall.md) |
+| Egress | The shell connects directly through `code-egress`, also with the `pipelock` profile; the editor has none | the agents' pipelock is on `agents` and `default`, which neither may join; the shell is the person's own, with Docker's default capabilities, so it keeps a direct way out (docs/egress-firewall.md) |
 
 ## This repo's rules, checked
 

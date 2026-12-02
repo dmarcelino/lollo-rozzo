@@ -1,21 +1,25 @@
 #!/usr/bin/env bash
 # The browser's acceptance suite (browser/acceptance/): both browser images and
-# pipelock with the repo's own config, wired like compose/browser.yml, against
+# the browser's own pipelock (lollo-browser-pipelock, PIPELOCK_ROLE=browser)
+# with the repo's own config, wired like compose/browser.yml, against
 # hostile fixture pages, on internal Docker networks only, so it needs Docker
 # (Linux with unprivileged user namespaces, like browser/engine/tests/run.sh)
 # but not the internet once the images are built.
 #
-#   default  internal: lollo-browser, lollo-pipelock, the agent's MCP client,
+#   default  internal: lollo-browser, lollo-browser-pipelock, the agent's MCP client,
 #            stand-ins for the vault (lollo-vault) and the BFF (bff,
 #            app-server) that log every connection, and a DNS server
-#   browser  internal: the engine, lollo-browser and lollo-pipelock only
+#   browser  internal: the engine, lollo-browser and lollo-browser-pipelock only
 #   net      internal, on a 198.18.x.0/24 subnet (benchmarking addresses,
 #            never routed on the internet), which pipelock counts as public:
 #            the fixture web server, under every fixture site's name
 #
-# Pipelock runs its shipped config unchanged, with no trusted_domains, and
-# resolves names through Docker's DNS, then the DNS server (rb.test rebinds
-# from the fixture's address to the vault stand-in's). The engine runs with
+# Pipelock runs its shipped config unchanged in its browser role, with no
+# trusted_domains, and resolves names through Docker's DNS, then the DNS server
+# (rb.test rebinds from the fixture's address to the vault stand-in's).
+# host.docker.internal, which the agents' pipelock always may reach, resolves
+# for it to the vault stand-in's private address, as host-gateway would: the
+# browser's pipelock must refuse it all the same. The engine runs with
 # compose/browser.yml's hardening and seccomp profile; the one addition is a
 # managed policy file, mounted next to the image's, whose CACertificates
 # trusts the suite's own test CA, so the fixture sites are real HTTPS. A
@@ -132,12 +136,14 @@ WEB_IP=$(ip_of "$id-web" "$id-net")
 run dns --network "$id-default" -v "$id-log:/log" "$HELPER" python /acc/fixture.py dns "$WEB_IP" "$VAULT_IP"
 DNS_IP=$(ip_of "$id-dns" "$id-default")
 
-# Pipelock as compose/pipelock.yml and browser.yml wire it: the stack's
-# network and `browser`, under the name lollo-pipelock; here also `net`.
+# The browser's pipelock as compose/browser.yml wires it: the stack's network
+# and `browser`, under the name lollo-browser-pipelock, in its browser role;
+# here also `net`.
 containers+=("$id-pipelock")
-docker create --name "$id-pipelock" --network "$id-default" --network-alias lollo-pipelock --dns "$DNS_IP" \
+docker create --name "$id-pipelock" --network "$id-default" --network-alias lollo-browser-pipelock --dns "$DNS_IP" \
+  --add-host "host.docker.internal:$VAULT_IP" -e PIPELOCK_ROLE=browser \
   -e LOLLO_DENY_HOSTS -v "$id-pipelock:/data" "$PIPELOCK" >/dev/null
-docker network connect --alias lollo-pipelock "$id-browser" "$id-pipelock"
+docker network connect --alias lollo-browser-pipelock "$id-browser" "$id-pipelock"
 docker network connect "$id-net" "$id-pipelock"
 docker start "$id-pipelock" >/dev/null
 PIPELOCK_IP=$(ip_of "$id-pipelock" "$id-browser")
@@ -149,7 +155,7 @@ containers+=("$id-engine")
 docker create --name "$id-engine" --network "$id-browser" --network-alias lollo-browser-engine \
   --read-only --tmpfs /tmp --shm-size 512m --cap-drop ALL --security-opt no-new-privileges:true \
   --security-opt "seccomp=$ROOT/browser/engine/seccomp.json" --memory 2g --pids-limit 512 \
-  -e BROWSER_ENGINE_SECRET -e BROWSER_PROXY=http://lollo-pipelock:8888 -e LOLLO_DENY_HOSTS -e TZ=UTC \
+  -e BROWSER_ENGINE_SECRET -e BROWSER_PROXY=http://lollo-browser-pipelock:8888 -e LOLLO_DENY_HOSTS -e TZ=UTC \
   --mount "type=volume,src=$id-certs,dst=$POLICY_DIR/acceptance-ca.json,volume-subpath=policy.json,readonly" \
   "$ENGINE" >/dev/null
 docker start "$id-engine" >/dev/null

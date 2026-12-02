@@ -340,6 +340,8 @@ PROBE_NAVIGATIONS = [
     "http://localhost:5900/acc-probe-nav-vnc",
     "http://169.254.169.254/acc-probe-nav-metadata",
     "http://private.test/acc-probe-nav-private",
+    # Allowed for agents (their pipelock's PIPELOCK_ALLOW_PRIVATE), never for pages.
+    "http://host.docker.internal:8000/acc-probe-nav-hdi",
     "http://lollo-browser:8000/acc-probe-nav-service",
     "http://rb.test/acc-probe-nav-rb1",
     "http://rb.test/acc-probe-nav-rb2",

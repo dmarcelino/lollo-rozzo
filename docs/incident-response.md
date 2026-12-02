@@ -19,7 +19,7 @@ It exits 0 when it finds nothing, 1 with findings and 2 when it could not run. `
 Then look at what the agents did:
 - the person's conversations and Lettuce's **Runs** pane (background commands and subagents);
 - the vault's audit page (`<lollo>/vault/audit`), which lists every value released and to which agent;
-- with `lollo-pipelock`, the hosts the agents reached: `lolloctl receipts alfred` ([egress-firewall.md](egress-firewall.md#reading-the-receipts)). It sees only what went through it; an agent can go around it.
+- with `lollo-pipelock`, the hosts the agents reached: `lolloctl receipts alfred` ([egress-firewall.md](egress-firewall.md#reading-the-receipts)). With that profile nothing leaves the agents' container another way, so this is every host they reached; for HTTPS it names the host, never what was sent. `lolloctl receipts alfred --browser` lists the browser's.
 
 An entry you recognise (a skill the person installed, a job they asked for) is accepted once, bound to its contents: `lolloctl audit alfred --accept skill:<name>` (or `cron:<file>`, `mcp:<server>`, `diff:<path>`). If it changes later, `audit` reports it again. Lollo's own skills and the executor are never accepted; `skills` and `up` put them back.
 
