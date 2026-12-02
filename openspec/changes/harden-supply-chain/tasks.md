@@ -37,7 +37,7 @@
 - [x] 4.2 Add `scripts/check-github-settings.sh [owner/repo]`, which compares live rulesets and `immutable-releases` (through `gh api`) with the recorded file, prints each difference and exits 1 on any. Verify with `test_github_settings_*` cases in `tests/run.sh` using the `gh` stub (match; required checks are the old ten; no tag ruleset; immutability off), and that it passes `shellcheck`. Add the script to CLAUDE.md's and CONTRIBUTING.md's shellcheck command lines and to `ci.yml`'s shellcheck job.
 - [x] 4.3 Add a `test_publish_creates_the_release_with_its_assets_in_one_call` case that `publish.yml` has a single `gh release create` naming `dist/lolloctl dist/RELEASE dist/SHA256SUMS`, without `--draft`, and no `gh release upload`, `edit` or `delete`. Verify with `tests/run.sh test_publish_`.
 - [x] 4.4 Have the `release` skill (`.agents/skills/release/SKILL.md`) run `scripts/check-github-settings.sh` before tagging and stop on a difference. Document the rulesets, immutable releases and "a broken RC takes the next number" in `release/README.md`, and correct CONTRIBUTING.md's sentence about the ruleset. Verify with `tests/run.sh test_ci_gate_` and `node scripts/check-doc-links.mjs`.
-- [ ] 4.5 With the maintainer's confirmation, apply the settings:
+- [x] 4.5 With the maintainer's confirmation, apply the settings:
   - `gh api -X PUT repos/<repo>/rulesets/27127070` with `ci-passed` only.
   - `gh api -X POST repos/<repo>/rulesets` for the tag ruleset and for the hotfix ruleset.
   - `gh api -X PUT repos/<repo>/immutable-releases`.

@@ -38,7 +38,7 @@
 
 ## 7. Integration
 
-- [ ] 7.1 Add cases to `tests/run-browser-acceptance.sh` with a stand-in denied host on the internal network: a direct navigation, a 302 chain, an iframe, a service worker's fetch, a percent-encoded host and a trailing dot, each refused with a block receipt, and an allowed host still loading; verify by running `tests/run-browser-acceptance.sh`
+- [x] 7.1 Add cases to `tests/run-browser-acceptance.sh` with a stand-in denied host on the internal network: a direct navigation, a 302 chain, an iframe, a service worker's fetch, a percent-encoded host and a trailing dot, each refused with a block receipt, and an allowed host still loading; verify by running `tests/run-browser-acceptance.sh`
 - [x] 7.2 Update the browser line of `CLAUDE.md`'s directives (the engine never reaches any stack's hosts or the Access team domain) and `ARCHITECTURE.md`'s browser row if its wording changes; run `tests/run.sh`, the shellcheck command, `tests/run-sidecar.sh browser`, `tests/run-sidecar.sh vault` and `node scripts/check-doc-links.mjs`, all passing
 
 ## Workflow follow-up
