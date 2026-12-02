@@ -17,7 +17,7 @@ The agents' browser (the `lollo-browser` profile, which needs this one) has a pi
 own, so the pages it loads never get the exceptions you make for agents (see "The browser's
 engine").
 
-![What goes through pipelock, what it records, and what goes around it](diagrams/egress-proxy-flow.svg)
+![Pipelock as the agents' only way out: what it allows, refuses and records](diagrams/egress-proxy-flow.svg)
 
 An interactive version, [egress-proxy-flow.html](diagrams/egress-proxy-flow.html), opens in a browser from a clone of this repo.
 

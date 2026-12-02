@@ -21,8 +21,8 @@
 # restricting it: a named exception in compose/README.md ("Rules"). It
 # replaces nothing.
 # `lolloctl check` refuses a stack where the mount is not this read-only
-# volume, where another service mounts it or joins the network, or where the
-# app-server loses `default`.
+# volume, where another service mounts it or joins the network, or (without
+# lollo-pipelock) where the app-server loses `default`.
 services:
   app-server:
     volumes:

@@ -8,7 +8,7 @@ Each checks destinations, reads pages fetched through its `/fetch` endpoint, and
 
 For users and admins (what it does and does not do, running it, reading the receipts): [docs/egress-firewall.md](../docs/egress-firewall.md).
 
-![What passes pipelock, and what does not](../docs/diagrams/egress-firewall-architecture.svg)
+![Pipelock as the agents' only way out, and what it checks](../docs/diagrams/egress-firewall-architecture.svg)
 
 An interactive version, [egress-firewall-architecture.html](../docs/diagrams/egress-firewall-architecture.html), opens in a browser from a clone of this repo.
 
