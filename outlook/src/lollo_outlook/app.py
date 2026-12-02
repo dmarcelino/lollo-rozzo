@@ -13,10 +13,12 @@ from importlib import resources
 from typing import Any
 
 from lollo_common.auth import COOP, FETCH, FORM, PAGE, Authenticator, AuthError, admit
+from lollo_common.limits import BodyLimit
 from lollo_common.lollo import stylesheet
 from jinja2 import Environment, PackageLoader, select_autoescape
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request as HttpRequest
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
@@ -194,6 +196,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             Mount("/", app=mcp_app),
         ],
         lifespan=lifespan,
+        middleware=[Middleware(BodyLimit)],
     )
 
 

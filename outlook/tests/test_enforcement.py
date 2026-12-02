@@ -147,3 +147,10 @@ def test_mail_body_not_logged(client, caplog):
     # The agent receives the body, but the server never logs it.
     assert "CANARY_OUTLOOK_5521_DO_NOT_LEAK" in out.get("body", "")
     assert "CANARY_OUTLOOK_5521_DO_NOT_LEAK" not in caplog.text
+
+
+def test_mcp_refuses_a_large_body(client):
+    c, _ = client
+    big = b"{" + b" " * (2 * 1024 * 1024) + b"}"
+    headers = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
+    assert c.post(MCP, content=big, headers=headers).status_code == 413
