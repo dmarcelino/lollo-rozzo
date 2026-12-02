@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "55339f6690baf6425b2687fc0aac98856aabb304"
+      "revision": "b0f842cc9665016b342316664e76531869a9bb5c"
     }
   },
   "participants": [
@@ -24,7 +24,7 @@
         {
           "path": "docs/news-radar.md",
           "line": 12,
-          "end_line": 16,
+          "end_line": 17,
           "label": "using it"
         }
       ]
@@ -37,7 +37,7 @@
       "sources": [
         {
           "path": "agent-skills/news-radar-sources/SKILL.md",
-          "line": 39,
+          "line": 44,
           "label": "setting one up"
         }
       ]
@@ -50,7 +50,7 @@
       "sources": [
         {
           "path": "docs/news-radar.md",
-          "line": 56,
+          "line": 61,
           "label": "no model in the service"
         }
       ]
@@ -63,7 +63,7 @@
       "sources": [
         {
           "path": "docs/news-radar.md",
-          "line": 55,
+          "line": 60,
           "label": "public addresses only"
         }
       ]
@@ -76,7 +76,7 @@
       "sources": [
         {
           "path": "docs/news-radar.md",
-          "line": 52,
+          "line": 57,
           "label": "monitors start agent turns"
         }
       ]
@@ -89,7 +89,7 @@
       "sources": [
         {
           "path": "docs/news-radar.md",
-          "line": 14,
+          "line": 15,
           "label": "News Radar: <schedule>"
         }
       ]
@@ -149,7 +149,7 @@
       "to": "web",
       "y": 390,
       "label": "fetch each source",
-      "note": "public addresses, robots.txt honoured but for feeds"
+      "note": "public addresses only, via pipelock if on"
     },
     {
       "id": "items",

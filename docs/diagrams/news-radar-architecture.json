@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "55339f6690baf6425b2687fc0aac98856aabb304"
+      "revision": "b0f842cc9665016b342316664e76531869a9bb5c"
     }
   },
   "components": [
@@ -30,7 +30,7 @@
       "sources": [
         {
           "path": "docs/news-radar.md",
-          "line": 16,
+          "line": 17,
           "label": "the page"
         }
       ]
@@ -74,7 +74,7 @@
         {
           "path": "lib/cloudflare.sh",
           "line": 118,
-          "end_line": 124,
+          "end_line": 125,
           "label": "PROFILE_ROUTES"
         }
       ]
@@ -95,7 +95,7 @@
       "sources": [
         {
           "path": "AGENTS.md",
-          "line": 40,
+          "line": 43,
           "label": "no second way into an agent"
         }
       ]
@@ -139,18 +139,18 @@
         {
           "path": "compose/news-radar.yml",
           "line": 21,
-          "end_line": 54,
+          "end_line": 57,
           "label": "service and hardening"
         },
         {
           "path": "news-radar/src/lollo_news_radar/app.py",
-          "line": 349,
-          "end_line": 355,
+          "line": 465,
+          "end_line": 471,
           "label": "page, executor routes, /mcp"
         },
         {
           "path": "news-radar/src/lollo_news_radar/service.py",
-          "line": 670,
+          "line": 942,
           "label": "fire: a report only when something is new"
         }
       ]
@@ -177,7 +177,7 @@
         },
         {
           "path": "lolloctl",
-          "line": 283,
+          "line": 299,
           "label": "executor_cron"
         }
       ]
@@ -204,7 +204,7 @@
         },
         {
           "path": "lib/common.sh",
-          "line": 787,
+          "line": 1061,
           "label": "mounted by lollo-news-radar only"
         }
       ]
@@ -225,8 +225,13 @@
       "sources": [
         {
           "path": "news-radar/src/lollo_news_radar/fetch.py",
-          "line": 105,
+          "line": 136,
           "label": "PublicOnlyBackend"
+        },
+        {
+          "path": "news-radar/src/lollo_news_radar/fetch.py",
+          "line": 229,
+          "label": "ProxiedPublicTransport: through pipelock"
         }
       ]
     }
@@ -294,7 +299,7 @@
       "id": "fetch-web",
       "from": "news-radar",
       "to": "web",
-      "label": "public only",
+      "label": "public only, via pipelock if on",
       "variant": "dashed"
     }
   ],
@@ -327,7 +332,7 @@
       "items": [
         "Page at /news-radar/ on the lollo host: an Access JWT of the lollo's own application, Fetch Metadata, CSRF and Origin on every POST",
         "/mcp for agents: the host lollo-news-radar only, no Origin; the tunnel never routes it",
-        "Fetches public addresses only, honours robots.txt (a feed's own URL excepted), runs no script; no model",
+        "Fetches public addresses only, through lollo-pipelock with that profile; honours robots.txt (a feed's own URL excepted), runs no script; no model",
         "Never connects to the app-server; uid 10002, read-only, no capabilities"
       ]
     },

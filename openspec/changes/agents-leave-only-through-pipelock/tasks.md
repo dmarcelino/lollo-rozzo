@@ -100,7 +100,7 @@
 
 ## 11. Architecture docs and directives
 
-- [ ] 11.1 Rewrite `docs/egress-firewall.md` and its diagram: what is enforced, recorded and host-level; `PIPELOCK_DIRECT`; SSH; Telegram and the remote pi worker; a stopped pipelock stops everything; non-HTTP, non-SSH clients. Update `ARCHITECTURE.md` (containers, networks, who calls whom), `docs/architecture.md` and the `lollo-rozzo-overview` diagram, and regenerate every diagram whose JSON source changed (`compose-up-workflow` from 3.4 included) to its HTML and SVG. Verify with `node scripts/check-doc-links.mjs`.
+- [x] 11.1 Rewrite `docs/egress-firewall.md` and its diagram: what is enforced, recorded and host-level; `PIPELOCK_DIRECT`; SSH; Telegram and the remote pi worker; a stopped pipelock stops everything; non-HTTP, non-SSH clients. Update `ARCHITECTURE.md` (containers, networks, who calls whom), `docs/architecture.md` and the `lollo-rozzo-overview` diagram, and regenerate every diagram whose JSON source changed (`compose-up-workflow` from 3.4 included) to its HTML and SVG. Verify with `node scripts/check-doc-links.mjs`.
 - [x] 11.2 Add to CONTRIBUTING's upstream seams and Lettuce upgrade checklist:
   - OpenBSD `nc -X` in the app-server;
   - the `ssh_config.d` `Include` in the app-server and BFF;
