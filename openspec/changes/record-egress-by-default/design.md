@@ -10,6 +10,10 @@ See `proposal.md` for the motivation. What shapes the approach:
 - The project's rules that apply: profiles change only through `lolloctl profiles`, for every stack at once; `apply` never changes a profile; a new safety rule goes into `check_stack` with a `test_check_*` test; docs never claim more than is true about pipelock (it records, it does not stop data to a public site).
 - The fixture in `tests/run.sh` writes its own `PROFILES=cloudflared,search`, so no existing test reads the example's value.
 - Lollo Rozzo must not offer less than Lettuce: a stack that needs Telegram has to keep working.
+- `pipelock_direct NAME ENV_FILE` (in `lib/common.sh`) builds the agents' pipelock's private destinations for every Compose call: `host.docker.internal` always first, then `config.env`'s and the stack's `PIPELOCK_DIRECT`. `direct_entry` accepts an entry with a port and drops the port, since pipelock's lists match hosts. `compose/pipelock.yml` maps `host.docker.internal` to the host's gateway for pipelock alone.
+- `env_has FILE KEY` tells a missing key from an empty one. `lolloctl init` stops after copying the example, so a `config.env` written from the new example always has every new key.
+- `cmd__after_upgrade` (a release's self-upgrade) ends in `cmd_up all`; from a clone, operators run `lolloctl up` after pulling.
+- `version_ge` compares versions; `host_docker version --format` reads the engine's. The fix for CVE-2024-29018 is in 23.0.11, 25.0.5 and 26.0.0; no 24.x release has it.
 
 ## Goals / Non-Goals
 
@@ -23,7 +27,7 @@ See `proposal.md` for the motivation. What shapes the approach:
 
 - Narrowing what a triggered turn can do. That needs a permission mode in letta-code; this change limits and records where the turn's traffic goes.
 - Requiring `lollo-pipelock` for any profile.
-- Solving the Telegram conflict, limiting `host.docker.internal` to a port, or closing the other routes out (the code editor's shell, `google-mcp`, News Radar's own DNS lookups).
+- Solving the Telegram conflict, enforcing a port for any private destination, or closing the other routes out (the code editor's shell, `google-mcp`, News Radar's own DNS lookups).
 - A way to silence the warning.
 
 ## Decisions
@@ -90,23 +94,52 @@ The guide's file name `docs/egress-firewall.md` is cited, so it must not be rena
 
 - `README.md`, setup step: the example's list now includes `lollo-pipelock`; one sentence on what it gives and that a LAN model server goes in `PIPELOCK_DIRECT`.
 - `config.env.example`: the comment above `PROFILES`.
-- `docs/egress-firewall.md`: "Turning it on" becomes "on by default for new installs" plus how an existing install turns it on; the costs of the default in one place (first `up` from a clone builds the image, LAN destinations need listing, pipelock down stops model calls); `host.docker.internal` is reachable on every port; `lolloctl skills all` installs the `fetching-web-pages` skill, which the default does not do on its own.
+- `docs/egress-firewall.md`: "Turning it on" becomes "on by default for new installs" plus how an existing install turns it on; the costs of the default in one place (first `up` from a clone builds the image, LAN destinations need listing, a model server on the Docker host needs `PIPELOCK_HOST=yes`, pipelock down stops model calls); `PIPELOCK_HOST` (what `yes` opens, every port of the host; that existing installs got `yes`), ports in `PIPELOCK_DIRECT` not enforced, and the engine version the DNS isolation needs; `lolloctl skills all` installs the `fetching-web-pages` skill, which the default does not do on its own.
 - `docs/operations.md`: the profile table row and the new warning under `status`.
 - `docs/gmail-triggers.md` and `docs/news-radar.md`, security notes: a triggered turn runs with the agent's full tool set; with `lollo-pipelock` its connections are recorded and the host's network is refused; without it neither holds.
 - `lib/README.md`: only if it describes `egress_summary` or `status`' output.
 
 No diagram changes: no container, network, volume or route is added or removed.
 
+### 7. `host.docker.internal` is opted into with `PIPELOCK_HOST`
+
+`pipelock_direct` starts from an empty list and adds `host.docker.internal` first when `config.env`'s `PIPELOCK_HOST` is `yes`, or when the key is missing (an install from before this change). `no` leaves it out. Any other value dies with a message naming the two values, as a bad `PIPELOCK_DIRECT` entry does. `compose/pipelock.yml` keeps its `extra_hosts` line: with `no`, the name resolves to the gateway and pipelock refuses it as a private address, which leaves a receipt.
+
+`config.env.example` gets `PIPELOCK_HOST=no` with a comment (a model server on the Docker host; every port of the host is then reachable through pipelock; a single stack can allow it instead with `host.docker.internal` in its own `PIPELOCK_DIRECT`). The `PIPELOCK_DIRECT` comment loses "host.docker.internal is always allowed".
+
+`cmd_up`, before its targets, writes `PIPELOCK_HOST=yes` with `env_set` when `config.env` lacks the key, and prints once: `config.env: PIPELOCK_HOST=yes keeps host.docker.internal reachable through pipelock, as before; set it to no if no model server runs on this host (docs/egress-firewall.md)`. `cmd__after_upgrade` reaches it through `cmd_up`.
+
+*Why a key of its own, not an entry in `PIPELOCK_DIRECT`:* the missing key is how an install from before is told apart from a new one, without guessing from the operator's lists; and `yes`/`no` reads plainly in `config.env`.
+
+*Why not detect a local model provider (the audit's proposal):* the providers are kept by Lettuce in the stack's state, in a format lolloctl does not read; a wrong guess would cut existing installs off their model server. Writing `yes` keeps every existing install working; new installs start closed.
+
+*Why write it rather than only treat the missing key as `yes`:* the operator then sees the choice in `config.env` and the line tells them about it once.
+
+### 8. A port in `PIPELOCK_DIRECT` is named, not refused
+
+`egress_summary` (with the profile) prints one `info` line per stack when an entry of `config.env`'s or the stack's `PIPELOCK_DIRECT` has a port: the host is reachable on every port; ports are not enforced. `direct_entry` is unchanged.
+
+*Why not refuse (the audit's proposal):* existing configs with a port would stop starting, for a limit that is not enforced either way.
+
+### 9. Old engines get a warning, never a refusal
+
+`engine_dns_fixed VERSION` is true for 23.0.11 ≤ v < 24, 25.0.5 ≤ v < 26, or v ≥ 26.0.0, on the version's leading `major.minor.patch`. `lolloctl init` (when `PROFILES` has `lollo-pipelock`), `up`, `check` and `status` (when any target stack has it) read `host_docker version --format '{{.Server.Version}}'` once per command and warn when it is false: `Docker Engine <v> predates the fix for CVE-2024-29018: agents on lollo-pipelock's internal networks may reach outside DNS; upgrade to 26.0.0 or later (unless your distribution backported the fix)`. An unreadable version prints nothing.
+
+*Why not refuse `lollo-pipelock` (the audit's proposal):* the stack would then run with no pipelock at all, which is worse on every count than pipelock with a DNS side channel.
+
 ## Risks / Trade-offs
 
 - **A new operator's LAN model server is refused** → the README step and the egress guide say to list it in `PIPELOCK_DIRECT` before the first `up`; pipelock's refusal already names the host in its receipt.
 - **Slower first `up` from a clone** (the vault and pipelock images are built, pipelock from source) → stated in the guide; a release pulls the image.
 - **Pipelock becomes a single point of failure on default installs** → `status` already warns when it is not running, and Docker restarts it.
-- **The default makes `host.docker.internal` reachable on every port through pipelock** → without the profile the host is reachable anyway, so this is not worse; the guide says so. Limiting it is SEC-114, out of scope.
+- **A new operator's model server on the Docker host is refused** → the README step, the comment beside `PIPELOCK_HOST` and the egress guide say to set it to `yes`; pipelock's refusal names the host in its receipt.
+- **`PIPELOCK_HOST=yes` makes every port of the host reachable through pipelock** → stated beside the setting and in the guide; enforcing a port is a later change.
+- **Existing installs keep the host open** → by design, so nothing breaks; the one-time line tells the operator they can close it.
+- **The engine warning on a distribution package that backported the fix** → the message says so; it is one line and stops nothing.
 - **Operators read the default as protection against exfiltration** → every changed text says "recorded", and the spec holds the wording.
 - **The warning cannot be silenced on a stack that needs Telegram** → it is one line and names the reason. Accepted until the Telegram conflict is solved.
 - **Two changes introduce the `stack/agent-egress` capability** → `agents-leave-only-through-pipelock` should be archived first; this change's delta only adds requirements, so the order affects only which Purpose text creates the main spec, and both are the same.
 
 ## Migration Plan
 
-Nothing to migrate. Existing installs keep their lists and gain a warning. To act on it: list LAN destinations in `PIPELOCK_DIRECT`, run `lolloctl profiles <current list>,lollo-pipelock`, then `lolloctl skills all`. To go back: `lolloctl profiles` with the list without it; the receipts stay on their volume.
+The first `lolloctl up` writes `PIPELOCK_HOST=yes` into an existing `config.env`, which keeps today's behaviour. Nothing else to migrate. Existing installs keep their lists and gain a warning. To act on it: list LAN destinations in `PIPELOCK_DIRECT`, run `lolloctl profiles <current list>,lollo-pipelock`, then `lolloctl skills all`. To go back: `lolloctl profiles` with the list without it; the receipts stay on their volume.

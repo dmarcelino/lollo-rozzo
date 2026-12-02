@@ -87,3 +87,59 @@ Every guide and message that this default or this warning adds or changes SHALL 
 #### Scenario: The warning's wording
 - **WHEN** the missing-pipelock warning is printed
 - **THEN** it speaks of connections that are "not recorded", and does not say that data is protected or blocked with the profile on
+
+### Requirement: The Docker host is a private destination the operator chooses
+The agents' pipelock SHALL reach `host.docker.internal` only when `config.env`'s `PIPELOCK_HOST` is `yes`, when the setting is missing, or when a stack's own `PIPELOCK_DIRECT` lists it. A new install SHALL start with `PIPELOCK_HOST=no`. Any value other than `yes` or `no` SHALL be refused with a message naming both.
+
+#### Scenario: A new install
+- **WHEN** an operator creates stacks with `lollo-pipelock` from a fresh `config.env`, and an agent connects to `http://host.docker.internal:8000/`
+- **THEN** pipelock refuses it as a private address and leaves a receipt
+
+#### Scenario: A model server on the host
+- **WHEN** the operator sets `PIPELOCK_HOST=yes` and runs `lolloctl up`
+- **THEN** agents reach `host.docker.internal` through pipelock
+
+#### Scenario: One stack only
+- **WHEN** `PIPELOCK_HOST=no` and alfred's `stack.env` has `PIPELOCK_DIRECT=host.docker.internal`
+- **THEN** alfred's agents reach the host and hal's do not
+
+#### Scenario: A mistyped value
+- **WHEN** `config.env` has `PIPELOCK_HOST=true`
+- **THEN** `lolloctl up` refuses, naming `yes` and `no`
+
+### Requirement: Existing installs keep reaching the Docker host
+When `config.env` has no `PIPELOCK_HOST`, `lolloctl up` SHALL write `PIPELOCK_HOST=yes` into it once, and say once that this keeps `host.docker.internal` reachable as before and how to turn it off. It SHALL never change a `PIPELOCK_HOST` already set.
+
+#### Scenario: Upgrading an install from before
+- **WHEN** an install whose `config.env` has no `PIPELOCK_HOST` upgrades and `lolloctl up all` runs
+- **THEN** `config.env` gets `PIPELOCK_HOST=yes`, one line explains it, and a model server on the host stays reachable
+
+#### Scenario: Running up again
+- **WHEN** the operator runs `lolloctl up` a second time
+- **THEN** `PIPELOCK_HOST` is unchanged and the line is not printed
+
+#### Scenario: An operator who closed it
+- **WHEN** `config.env` has `PIPELOCK_HOST=no` and the operator runs `lolloctl up`
+- **THEN** it stays `no`
+
+### Requirement: Unenforced ports are named
+An entry of `PIPELOCK_DIRECT` with a port SHALL still be accepted. With `lollo-pipelock`, `lolloctl status`, `up` and `check` SHALL say once per stack that such a port is not enforced and the host is reachable on every port.
+
+#### Scenario: A NAS with a port
+- **WHEN** alfred has `lollo-pipelock` and `PIPELOCK_DIRECT=nas.lan:8443`, and the operator runs `lolloctl status`
+- **THEN** alfred starts as before and the output says the port of `nas.lan` is not enforced
+
+### Requirement: An engine without the DNS fix is named
+When a stack uses `lollo-pipelock` and the Docker Engine's version is older than the fix for CVE-2024-29018 (23.0.11 on 23.x, 25.0.5 on 25.x, 26.0.0 after; no 24.x), `lolloctl init`, `up`, `check` and `status` SHALL warn once per command that agents may reach outside DNS from the internal networks. The warning SHALL never stop a command or change its exit status.
+
+#### Scenario: An old engine
+- **WHEN** the engine reports version `24.0.9` and alfred has `lollo-pipelock`
+- **THEN** `lolloctl status` prints the warning once, and `lolloctl check alfred` still exits 0
+
+#### Scenario: A current engine
+- **WHEN** the engine reports version `27.3.1`
+- **THEN** no warning is printed
+
+#### Scenario: No stack with pipelock
+- **WHEN** no target stack has `lollo-pipelock`
+- **THEN** no engine warning is printed, whatever the version
