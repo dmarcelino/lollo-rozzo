@@ -74,7 +74,7 @@ After `add` and `users`, `apply` computes for each existing stack its resolved l
 `doc_tools_wanted` is true when any stack's `stack.env` list holds `lollo-doc-tools`; it replaces `has_profile "$(cfg PROFILES)" lollo-doc-tools` in `sync_doc_tools`' gate and its kept volume. `cmd_init`'s engine DNS warning runs when the default or any stack holds `lollo-pipelock`. `cmd_mcp all` registers each stack's own groups and refuses only when no target stack has any group.
 
 ### The upstream dependency becomes a seam
-A row in CONTRIBUTING's [Upstream seams](../../../CONTRIBUTING.md#upstream-seams): "the app-server image does not depend on `COMPOSE_PROFILES`; `codex` and `claude` are BFF flags only". The upgrade checklist gains the matching step: read the app-server's `build` and `image` in upstream's `compose.yml` and confirm no profile changes them.
+A row in CONTRIBUTING's [Upstream seams](../../../../CONTRIBUTING.md#upstream-seams): "the app-server image does not depend on `COMPOSE_PROFILES`; `codex` and `claude` are BFF flags only". The upgrade checklist gains the matching step: read the app-server's `build` and `image` in upstream's `compose.yml` and confirm no profile changes them.
 - *Alternative:* render each stack and compare the app-server's `build`/`image` across stacks at `up`. Rejected for now: one more render per stack per `up` for a seam that changes only on an upgrade, which a person already reviews.
 
 ## Risks / Trade-offs
