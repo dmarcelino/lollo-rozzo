@@ -28,20 +28,20 @@ An interactive version, [outlook-architecture.html](../docs/diagrams/outlook-arc
 | `tests/` | pytest: the policy model, the allowed recipients, free/busy, the session and its seal, the client, and the tools through the real app |
 
 ## How it plugs in
-- **Overlay:** [compose/outlook.yml](../compose/outlook.yml) defines `lollo-outlook` (image `${LOLLO_IMAGE_OUTLOOK:-lollo-outlook:local}`, built from this directory with the `lollo-common` build context from a clone, published for a release: `release/images`): read-only root, `/tmp` as tmpfs, `cap_drop: [ALL]`, `no-new-privileges`, 256 MB, no ports, on the stack's default network.
+- **Overlay:** [compose/outlook.yml](../compose/outlook.yml) defines `lollo-outlook` (image `${LOLLO_IMAGE_OUTLOOK:-lollo-outlook:local}`, built from this directory with the `lollo-common` build context from a clone, published for a release: `release/images`): read-only root, `/tmp` as tmpfs, `cap_drop: [ALL]`, `no-new-privileges`, 256 MB, no ports, on the stack's default network (Microsoft, directly) and the internal `agents` network (`compose/networks.yml`, where the app-server reaches it).
 - **Mounts:** only its named volume `outlook-data` at `/data`: the sealed session, its salt and the policy. No host path.
 - **Environment:** `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` (set from `CF_LOLLO_AUD`), `CF_ACCESS_ISSUER`, `ALLOWED_USERS`, `PUBLIC_ORIGIN` (set from `LOLLO_ORIGIN`), `OUTLOOK_SECRET`, `TZ`. `ensure_outlook_secret` generates `OUTLOOK_SECRET` once per stack, on every `up` and `profiles` run, whatever the profiles.
 - **Tunnel:** the `PROFILE_ROUTES` row in [lib/cloudflare.sh](../lib/cloudflare.sh) sends `^/outlook(/|$)` on the lollo host to `http://lollo-outlook:8000`. `/mcp` and `/healthz` are outside that prefix, so the tunnel answers them with 404.
 - **Requests checked in the app:** the page goes through `lollo_common.auth` (Access JWT, Fetch Metadata, Origin and CSRF, COOP; [lollo-common](../lollo-common/README.md)). `/mcp` accepts only the host `lollo-outlook` and refuses any `Origin` (the MCP SDK's transport security), as the vault's does.
 - **Settings -> MCP:** `lolloctl mcp` registers `{"name": "outlook", "transport": "http", "url": "http://lollo-outlook:8000/mcp"}` (the `outlook` group of `lib/mcp-servers.mjs`, marker `OUTLOOK_MCP_REGISTERED`); its rule is in [lib/README.md](../lib/README.md#mcp-registers-the-document-tools-the-vault-news-radar-outlook-and-the-browser-once-per-stack-and-only-those).
 - **Pipelock:** `lollo-outlook` is in the app-server's `NO_PROXY`, so agents' calls to it never pass pipelock, and the service itself calls Microsoft directly.
-- **`check_stack`:** with the profile, `check_outlook` (hardened, the default network only, its own volume as its one mount, an `OUTLOOK_SECRET` of at least 32 characters); whatever the profiles, `outlook-data` mounted only by `lollo-outlook` and no `volumes_from` reaching it; `check_lollo_audience`; with pipelock, `NO_PROXY` listing `lollo-outlook`. The details are under [Rules](#rules); every `check_stack` rule: [CONTRIBUTING.md](../CONTRIBUTING.md#what-check_stack-enforces).
+- **`check_stack`:** with the profile, `check_outlook` (hardened, the `default` and `agents` networks only, its own volume as its one mount, an `OUTLOOK_SECRET` of at least 32 characters); whatever the profiles, `outlook-data` mounted only by `lollo-outlook` and no `volumes_from` reaching it; `check_lollo_audience`; with pipelock, `NO_PROXY` listing `lollo-outlook` and `lollo-outlook` allowed on `agents`. The details are under [Rules](#rules); every `check_stack` rule: [CONTRIBUTING.md](../CONTRIBUTING.md#what-check_stack-enforces).
 
 ## Rules
 The guarantees and limits people see are in [docs/outlook.md](../docs/outlook.md#security-model); these are the rules that keep them.
 
 ### The policy is enforced in the sidecar, at execution
-Agents reach `/mcp` over the stack network, so the tool list is not the control: every tool checks the stored policy when it runs (the level per service, the allowed recipients, `self-events` refusing attendees, shared mailboxes read-only). An agent calling the endpoint directly gains nothing a lower level would not give it. Never add a tool that changes the policy, the allowed recipients or the shared mailboxes, or that returns the token: those are set only on the page, under the lollo's own Access application (`check_lollo_audience`), which agents cannot forge.
+Agents reach `/mcp` over the `agents` network, so the tool list is not the control: every tool checks the stored policy when it runs (the level per service, the allowed recipients, `self-events` refusing attendees, shared mailboxes read-only). An agent calling the endpoint directly gains nothing a lower level would not give it. Never add a tool that changes the policy, the allowed recipients or the shared mailboxes, or that returns the token: those are set only on the page, under the lollo's own Access application (`check_lollo_audience`), which agents cannot forge.
 
 ### The token stays in this container
 The session (bearer and refresh tokens) is sealed with `OUTLOOK_SECRET`, which lives only in this service's environment, on `outlook-data`, which nothing else mounts. Never log the tokens or write them unsealed, never pass the service a proxy (pipelock must never see the token), and never mount `outlook-data` elsewhere. `OUTLOOK_SECRET` is never rotated by lolloctl; replacing it makes the stored session unreadable, and the person reconnects.
@@ -52,7 +52,7 @@ A backup should not carry a live mail credential, and reconnecting is cheap. Kee
 ### What `check_outlook` refuses
 With the profile on, `check_outlook` refuses:
 - a `lollo-outlook` service that is missing, not hardened (`check_hardened`) or with a host mount (`check_sidecar`);
-- a `lollo-outlook` on a network other than `default`, or mounting anything but `outlook-data` at `/data` (its `/tmp` tmpfs aside);
+- a `lollo-outlook` on networks other than exactly `default` and `agents`, or mounting anything but `outlook-data` at `/data` (its `/tmp` tmpfs aside);
 - an `OUTLOOK_SECRET` shorter than 32 characters.
 
 Whatever the profiles, `outlook-data` may be mounted only by `lollo-outlook`, and no `volumes_from` may name `lollo-outlook` or a service that mounts `outlook-data`. With `lollo-pipelock`, the app-server's `NO_PROXY` and `no_proxy` must list `lollo-outlook` (`check_pipelock`).

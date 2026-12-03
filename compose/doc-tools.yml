@@ -21,8 +21,8 @@
 # restricting it: a named exception in compose/README.md ("Rules"). It
 # replaces nothing.
 # `lolloctl check` refuses a stack where the mount is not this read-only
-# volume, where another service mounts it or joins the network, or where the
-# app-server loses `default`.
+# volume, where another service mounts it or joins the network, or (without
+# lollo-pipelock) where the app-server loses `default`.
 services:
   app-server:
     volumes:
@@ -32,8 +32,10 @@ services:
         read_only: true
         volume:
           nocopy: true
+    # Only its own network: networks.yml names the app-server's others, and
+    # with lollo-pipelock pipelock-proxy.yml replaces them, so this file is
+    # merged after it and adds this one back on top of either list.
     networks:
-      - default
       - doc-tools
 
 networks:

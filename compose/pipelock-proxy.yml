@@ -1,19 +1,49 @@
-# Merged by lolloctl last, after every other compose file, only when the stack has the
-# `lollo-pipelock` profile (the `compose` wrapper in lib/common.sh), so without it no
-# container gets a proxy setting. Points the app-server at pipelock (letta-code
-# itself, its calls to the model provider included, and the agents' shells and
-# subagents), and ddg-mcp's searches and page fetches and searxng's queries to
-# its search engines.
+# Merged by lolloctl only when the stack has the `lollo-pipelock` profile (the
+# `compose` wrapper in lib/common.sh), after every other compose file but
+# doc-tools.yml, so without the profile no container gets a proxy setting and
+# the app-server keeps `default`. With it, lollo-pipelock is the only way out of
+# the app-server's network namespace (agents-leave-only-through-pipelock):
+#
+# - The app-server's networks become `agents` and `lettuce-ingress` only
+#   (networks.yml), both internal: `!override` drops `default`, whose route out
+#   any process could use. The BFF and channel-gateway share the namespace, so
+#   they leave it too. doc-tools.yml, merged after this file, adds its own
+#   network back. A process that ignores the proxy variables gets no route and
+#   no external DNS answer.
+# - The proxy variables go on the app-server (letta-code, its calls to the model
+#   provider included, and the agents' shells and subagents), the BFF (Google,
+#   push services, its model and image calls), channel-gateway, ddg-mcp (its
+#   searches and page fetches) and searxng (its queries to search engines).
+# - An SSH drop-in on the app-server and the BFF sends every SSH connection, git
+#   over SSH included, through a CONNECT tunnel with the app-server image's
+#   OpenBSD nc. It is a convenience, not the boundary: root in the container
+#   can add an earlier drop-in or pass -o ProxyCommand=none, and then simply has
+#   no route. The BFF's image has no nc yet, so its remote pi worker cannot
+#   connect until Lettuce ships one; the drop-in then works with no change here.
+#   Compose copies the content in at creation (outside Swarm, configs have no
+#   mode and are not mounts).
+# - News Radar's fetcher gets NEWS_RADAR_PROXY, so it fetches through pipelock
+#   too, keeping its own public-address check.
+#
+# All of this adds to upstream services instead of restricting them: a named
+# exception in compose/README.md ("Rules"). The variables change where traffic
+# goes, not what the services do.
+#
 # searxng documents only its own `outgoing.proxies` (in upstream's
 # settings.yml, which is not ours); it follows these variables because its
-# HTTP client (curl_cffi) does by default (an upstream seam listed in
-# CONTRIBUTING.md, to check on every upgrade).
+# HTTP client (curl_cffi) does by default. The BFF's Bun follows them for
+# fetch, node:https and web-push with no other setting. channel-gateway's
+# Telegram client (grammy) ignores them, which is why `telegram` and
+# `lollo-pipelock` are refused together (profile_unmet). Upstream seams listed
+# in CONTRIBUTING.md, to check on every upgrade.
 #
 # Both spellings: curl reads only the lowercase http_proxy, other tools only
 # the uppercase. NODE_USE_ENV_PROXY makes Node's fetch and https follow them
 # from Node 22.21; the app-server's Node is 22.23 since Lettuce v0.42.3, so
-# letta-code follows them too, and a model server on a private address other
-# than host.docker.internal is refused unless it is in PIPELOCK_DIRECT. Node
+# letta-code follows them too, and a model server on a private address is
+# reached only through pipelock, which allows host.docker.internal (with
+# PIPELOCK_HOST) and the operator's PIPELOCK_DIRECT entries
+# (PIPELOCK_ALLOW_PRIVATE). Node
 # warns that its proxy agent is experimental on stderr; that is left alone
 # (setting NODE_OPTIONS would replace upstream's own). The executor's cron
 # line unsets NODE_USE_ENV_PROXY.
@@ -22,24 +52,39 @@
 # addresses, and it must never see the vault's values (vault, and the browser,
 # lollo-browser, which agents pipe them into), the executor's token
 # (gmail-triggers, news-radar, landing), the Outlook tools' mail (outlook) or
-# the BFF and app-server on localhost. host.docker.internal is a local model
-# server, if any. `lolloctl check` refuses an app-server without the proxy or
-# without the vault, gmail-triggers, news-radar, outlook, the browser and
-# landing in NO_PROXY. A new service agents call inside the stack goes in this
-# list too, or pipelock refuses its private address.
-# PIPELOCK_DIRECT, which lolloctl always passes with the profile (never from
-# stack.env directly: pipelock_direct checks config.env's and the stack's own
-# lists), appends an install's hosts, such as a model server on the LAN.
+# the BFF and app-server on localhost.
+# Nothing outside the stack is in it: host.docker.internal and the operator's
+# private destinations are reachable only through pipelock. `lolloctl check`
+# refuses an app-server without the proxy or without the vault, gmail-triggers,
+# news-radar, outlook, the browser and landing in NO_PROXY. A new service agents call
+# inside the stack goes in this list and on the `agents` network, or the
+# namespace cannot reach it.
 x-proxy: &proxy
   HTTPS_PROXY: http://lollo-pipelock:8888
   HTTP_PROXY: http://lollo-pipelock:8888
   https_proxy: http://lollo-pipelock:8888
   http_proxy: http://lollo-pipelock:8888
-  NO_PROXY: localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-outlook,lollo-browser,landing,searxng,ddg-mcp,google-mcp,gotenberg,host.docker.internal${PIPELOCK_DIRECT:+,${PIPELOCK_DIRECT}}
-  no_proxy: localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-outlook,lollo-browser,landing,searxng,ddg-mcp,google-mcp,gotenberg,host.docker.internal${PIPELOCK_DIRECT:+,${PIPELOCK_DIRECT}}
+  NO_PROXY: localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-outlook,lollo-browser,landing,searxng,ddg-mcp,google-mcp,gotenberg
+  no_proxy: localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-outlook,lollo-browser,landing,searxng,ddg-mcp,google-mcp,gotenberg
+
+x-ssh: &ssh
+  - source: lollo-egress-ssh
+    target: /etc/ssh/ssh_config.d/lollo-egress.conf
 
 services:
   app-server:
+    environment:
+      <<: *proxy
+      NODE_USE_ENV_PROXY: "1"
+    networks: !override
+      - agents
+      - lettuce-ingress
+    configs: *ssh
+  bff:
+    environment:
+      <<: *proxy
+    configs: *ssh
+  channel-gateway:
     environment:
       <<: *proxy
       NODE_USE_ENV_PROXY: "1"
@@ -49,3 +94,14 @@ services:
   searxng:
     environment:
       <<: *proxy
+  lollo-news-radar:
+    environment:
+      NEWS_RADAR_PROXY: http://lollo-pipelock:8888
+
+configs:
+  lollo-egress-ssh:
+    content: |
+      # lolloctl's (compose/pipelock-proxy.yml): SSH leaves the stack only
+      # through lollo-pipelock, so every connection goes through it.
+      Host *
+        ProxyCommand nc -X connect -x lollo-pipelock:8888 %h %p

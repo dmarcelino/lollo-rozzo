@@ -122,7 +122,12 @@ def build_server(service: BrowserService) -> MCPServer:
     async def navigate(task: str, tab: str, url: str) -> dict[str, Any]:
         return await service.navigate(task, tab, url)
 
-    @tool("Close a tab.", "Close a tab", open_world=False)
+    @tool(
+        "Close a tab. Closing the tab a checkout is held on withdraws that checkout: the user has nothing left to "
+        "approve.",
+        "Close a tab",
+        open_world=False,
+    )
     async def close_tab(task: str, tab: str) -> dict[str, Any]:
         return await service.close_tab(task, tab)
 
@@ -221,7 +226,8 @@ def build_server(service: BrowserService) -> MCPServer:
 
     @tool(
         f"Wait up to wait_seconds (0-{MAX_WAIT_SECONDS}) for the user's answer to a hand-off: pending, done, "
-        'declined or "no answer" (nobody answered in time). Call it again while pending.',
+        'declined, approved (a held checkout the browser placed), withdrawn (its tab was closed) or "no answer" '
+        "(nobody answered in time). Call it again while pending.",
         "Wait for a hand-off",
         read_only=True,
         open_world=False,

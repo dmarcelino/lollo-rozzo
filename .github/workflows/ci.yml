@@ -49,7 +49,7 @@ jobs:
           tar -xJf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/shellcheck-$SHELLCHECK_VERSION" >>"$GITHUB_PATH"
       - run: shellcheck --version
-      - run: shellcheck -x lolloctl lib/*.sh scripts/*.sh pipelock/entrypoint.sh tests/run.sh tests/run-sidecar.sh tests/run-pipelock.sh tests/run-browser-acceptance.sh tests/stubs/* doc-tools/bin/* doc-tools/lib/launch.sh code-server/editor/bin/* code-server/editor/entrypoint.sh code-server/editor/tests/test.sh release/content-tag release/dev-tag release/lolloctl-wrapper.sh
+      - run: shellcheck -x lolloctl lib/*.sh scripts/*.sh pipelock/entrypoint.sh tests/run.sh tests/run-sidecar.sh tests/run-pipelock.sh tests/run-browser-acceptance.sh tests/run-egress-acceptance.sh tests/stubs/* doc-tools/bin/* doc-tools/lib/launch.sh code-server/editor/bin/* code-server/editor/entrypoint.sh code-server/editor/tests/test.sh release/content-tag release/dev-tag release/lolloctl-wrapper.sh
 
   cli:
     runs-on: ubuntu-24.04
@@ -99,6 +99,19 @@ jobs:
           persist-credentials: false
       - run: tests/run-pipelock.sh
 
+  # The agents' way out with the lollo-pipelock profile: pipelock, upstream's
+  # app-server and BFF images and witnesses on internal networks, and a real
+  # render of the overlays (agents-leave-only-through-pipelock).
+  egress-acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - run: tests/run-egress-acceptance.sh
+
   # Both browser images, pipelock and hostile fixture pages on internal
   # networks (browser/acceptance/). A cold run builds the engine (Chromium)
   # and the service from scratch.
@@ -135,7 +148,7 @@ jobs:
   # when a job fails, and a skipped required check counts as passed.
   ci-passed:
     if: always()
-    needs: [shellcheck, cli, sidecar, doc-tools-arm64, pipelock, browser-acceptance, docs]
+    needs: [shellcheck, cli, sidecar, doc-tools-arm64, pipelock, egress-acceptance, browser-acceptance, docs]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

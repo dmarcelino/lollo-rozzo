@@ -9,7 +9,7 @@ An interactive version, [lollo-rozzo-overview.html](docs/diagrams/lollo-rozzo-ov
 ## Two hosts per stack
 | Host | Access application | Tunnel routes it to |
 |---|---|---|
-| `<name>.<domain>` | Lettuce's (`CF_ACCESS_AUD`) | `app-server:8080`, the BFF's port in the app-server's network namespace |
+| `<name>.<domain>` | Lettuce's (`CF_ACCESS_AUD`) | `app-server:8080`, the BFF's port in the app-server's network namespace, over `lettuce-ingress` |
 | `<name>-lollo.<domain>` | the lollo's (`CF_LOLLO_AUD`) | `^/vault(/\|$)` to `lollo-vault:8000`, `^/gmail-triggers(/\|$)` to `lollo-gmail-triggers:8000`, `^/news-radar(/\|$)` to `lollo-news-radar:8000`, `^/code-server(/\|$)` to `lollo-code-server:8000`, `^/outlook(/\|$)` to `lollo-outlook:8000`, `^/browser(/\|$)` to `lollo-browser:8000` (each only with its profile), `^/notifications(/\|$)` to `lollo-notifications:8000` (with `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers` or `lollo-news-radar`), `^/(assets/[^/]+)?$` to `landing:8000` (with any of them); anything else gets a 404 |
 
 Both applications share the stack's Access policy, so `lolloctl users` changes who may sign in to both. The lollo's services accept only the lollo's tokens, never Lettuce's, which agents could catch inside the app-server's namespace. The routes are written by `cf_tunnel_configure` ([lib/cloudflare.sh](lib/cloudflare.sh)) from `PROFILE_ROUTES`, on `add` and on every `profiles` run. `/executor/v1/` and `/healthz` are never routed.
@@ -17,23 +17,24 @@ Both applications share the stack's Access policy, so `lolloctl users` changes w
 ## Containers
 | Service | From | Profile | Networks | Mounts |
 |---|---|---|---|---|
-| `cloudflared` | upstream | `cloudflared` (required) | `default` | none |
-| `app-server` | upstream | always | `default`; `lollo-doc-tools-<name>` with `lollo-doc-tools` | `state/letta-home`, `letta-data`, `workspaces`, `tools`, `task-logs` (its `TMPDIR` since Lettuce v0.50.2: background commands' output and subagent runs' logs); the doc-tools volume read-only with `lollo-doc-tools` |
+| `cloudflared` | upstream | `cloudflared` (required) | `default`, `lettuce-ingress` | none |
+| `app-server` | upstream | always | `agents`, `lettuce-ingress`, and `default` unless `lollo-pipelock` (then pipelock is its only way out); `lollo-doc-tools-<name>` with `lollo-doc-tools` | `state/letta-home`, `letta-data`, `workspaces`, `tools`, `task-logs` (its `TMPDIR` since Lettuce v0.50.2: background commands' output and subagent runs' logs); the doc-tools volume read-only with `lollo-doc-tools` |
 | `bff` | upstream | always | the app-server's namespace | `google-policy`, `google-creds`, `bff-data`, `bff-auth`, `workspaces` (read-write since Lettuce v0.42, for the Files tab's delete), `task-logs` (read-write since Lettuce v0.50.2, for Runs -> subagent runs and its 14-day cleanup); `letta-home` and the memory files read-only |
 | `channel-gateway` | upstream | `telegram` | the app-server's namespace | `letta-home`, `letta-data`, `workspaces` |
-| `searxng`, `ddg-mcp` | upstream | `search` | `default` | none |
-| `google-mcp` | upstream | `google` | `default` | `google-policy` read-only, `google-creds` |
-| `landing` | [landing/](landing/README.md) | any lollo page profile | `default` | none |
-| `lollo-vault` | [vault/](vault/README.md) | `lollo-vault` | `default` | `vault-data` |
-| `lollo-gmail-triggers` | [gmail-triggers/](gmail-triggers/README.md) | `lollo-gmail-triggers` | `default` | `state/lollo/gmail-triggers`; `google-creds` and `google-policy` read-only |
-| `lollo-news-radar` | [news-radar/](news-radar/README.md) | `lollo-news-radar` | `default` | `news-radar-data` |
-| `lollo-pipelock` | [pipelock/](pipelock/README.md) | `lollo-pipelock` | `default`, `browser` | `pipelock-data` |
+| `searxng`, `ddg-mcp` | upstream | `search` | `default`, `agents` | none |
+| `google-mcp` | upstream | `google` | `default`, `agents` | `google-policy` read-only, `google-creds` |
+| `landing` | [landing/](landing/README.md) | any lollo page profile | `default`, `agents` | none |
+| `lollo-vault` | [vault/](vault/README.md) | `lollo-vault` | `default`, `agents` | `vault-data` |
+| `lollo-gmail-triggers` | [gmail-triggers/](gmail-triggers/README.md) | `lollo-gmail-triggers` | `default`, `agents` | `state/lollo/gmail-triggers`; `google-creds` and `google-policy` read-only |
+| `lollo-news-radar` | [news-radar/](news-radar/README.md) | `lollo-news-radar` | `default`, `agents` | `news-radar-data` |
+| `lollo-pipelock` | [pipelock/](pipelock/README.md) (`PIPELOCK_ROLE=agents`) | `lollo-pipelock` | `agents`, `default` | `pipelock-data` |
 | `lollo-code-server` (the gate) | [code-server/](code-server/README.md) | `lollo-code-server` | `default` | `code-server-sock` read-only |
 | `lollo-code-server-editor` | [code-server/editor/](code-server/README.md) | `lollo-code-server` | `code-exec` | `workspaces`, `code-server-data`, `code-exec-keys`, `code-server-sock` |
 | `lollo-code-server-exec` (the shell) | [code-server/exec/](code-server/README.md) | `lollo-code-server` | `code-exec`, `code-egress` | `workspaces`, `tools`, `code-exec-keys` read-only |
-| `lollo-outlook` | [outlook/](outlook/README.md) | `lollo-outlook` | `default` | `outlook-data` |
-| `lollo-browser` | [browser/service/](browser/README.md) | `lollo-browser` (needs `lollo-pipelock`) | `default`, `browser` | `browser-data` |
+| `lollo-outlook` | [outlook/](outlook/README.md) | `lollo-outlook` | `default`, `agents` | `outlook-data` |
+| `lollo-browser` | [browser/service/](browser/README.md) | `lollo-browser` (needs `lollo-pipelock`) | `default`, `agents`, `browser` | `browser-data` |
 | `lollo-browser-engine` | [browser/engine/](browser/README.md) | `lollo-browser` | `browser` | none (tmpfs `/tmp` only); our seccomp profile |
+| `lollo-browser-pipelock` | [pipelock/](pipelock/README.md) (`PIPELOCK_ROLE=browser`) | `lollo-browser` | `browser`, `default` | `browser-pipelock-data` |
 | `lollo-notifications` | [notifications/](notifications/README.md) | `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers` or `lollo-news-radar` (none of its own) | `default` | `notifications-data` |
 | `gotenberg` (project `lollo_shared`, one per host) | [compose/shared/](compose/README.md) | `lollo-doc-tools` | its own internal network and each stack's `lollo-doc-tools-<name>` | none |
 
@@ -42,8 +43,10 @@ Both applications share the stack's Access policy, so `lolloctl users` changes w
 ## Networks
 | Network | Internal | Members | Made by |
 |---|---|---|---|
-| `default` (one per stack) | no | every stack service but the editor, the shell and the browser's engine | Compose |
-| `browser` | yes | the browser's engine, `lollo-browser` and `lollo-pipelock`: the engine's only way out is pipelock, which refuses every stack's Lettuce and lollo hosts and the Access team domain (`LOLLO_DENY_HOSTS`); pipelock joins it whatever the profiles | Compose |
+| `default` (one per stack) | no | every stack service but the editor, the shell, the browser's engine and, with `lollo-pipelock`, the app-server's namespace | Compose |
+| `agents` | yes | the app-server's namespace and the services agents, the BFF and the executor call (`lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-outlook`, `lollo-browser`, `landing`, `searxng`, `ddg-mcp`, `google-mcp`), and `lollo-pipelock`: with that profile, the namespace's only way out ([pipelock/README.md](pipelock/README.md#pipelock-is-the-agents-only-way-out-and-checks-hosts-only)) | Compose (`compose/networks.yml`) |
+| `lettuce-ingress` | yes | `cloudflared` and the app-server only: the tunnel's way to the BFF | Compose (`compose/networks.yml`) |
+| `browser` | yes | the browser's engine, `lollo-browser` and `lollo-browser-pipelock`: the engine's only way out is its own pipelock, which never reaches a private address and refuses every stack's Lettuce and lollo hosts and the Access team domain (`LOLLO_DENY_HOSTS`) | Compose |
 | `code-exec` | yes | the editor and the shell | Compose |
 | `code-egress` | no | the shell: its only way out | Compose |
 | `lollo-doc-tools-<name>` | yes | the app-server and Gotenberg (alias `gotenberg`) | lolloctl (`sync_doc_tools`) |
@@ -57,7 +60,8 @@ Both applications share the stack's Access policy, so `lolloctl users` changes w
 | `outlook-data` | `lollo-outlook` | the sealed Outlook session and the policy; `backup` does not copy it |
 | `browser-data` | `lollo-browser` | kept sign-ins (per site), settings, hand-offs, audit log; never backed up, so sign-ins and settings are made again after a restore |
 | `notifications-data` | `lollo-notifications` | every device's push subscription for the lollo's notifications; `backup` copies it read-only, `restore` puts it back |
-| `pipelock-data` | `lollo-pipelock` | receipt signing key and receipts; `backup` and `receipts` read it read-only, `restore` puts it back |
+| `pipelock-data` | `lollo-pipelock` | the agents' pipelock's receipt signing key and receipts; `backup` and `receipts` read it read-only, `restore` puts it back |
+| `browser-pipelock-data` | `lollo-browser-pipelock` | the browser's pipelock's receipt signing key and receipts; `backup` and `receipts --browser` read it read-only, `restore` puts it back |
 | `google-creds`, `google-policy` | `bff`, `google-mcp`, `lollo-gmail-triggers` (read-only) | upstream's; never the app-server; `backup --with-google` copies them read-only, `restore` puts them back |
 | `bff-data`, `bff-auth` | `bff` | upstream's |
 | `code-server-data` | the editor | its settings and state |
@@ -77,15 +81,15 @@ Named volumes of a stack are deleted with it by `lolloctl remove` (`compose down
 | Agents | `lollo-news-radar` | MCP at `http://lollo-news-radar:8000/mcp` |
 | Agents | `lollo-outlook` | MCP at `http://lollo-outlook:8000/mcp`; tools only, never the token |
 | Agents | `lollo-browser` | MCP at `http://lollo-browser:8000/mcp`; vault values piped into its typing tool with `vault-run`/`vault-fill` (it never calls the vault) |
-| Agents | `lollo-pipelock` | `HTTPS_PROXY` (advisory) and `/fetch` for scanned pages |
+| The app-server's namespace (agents, the BFF, channel-gateway) | `lollo-pipelock` | `HTTPS_PROXY`, the SSH drop-in's CONNECT tunnels and `/fetch` for scanned pages: with that profile its only way out, every connection recorded |
 | Agents | Gotenberg | the PDF MCP, started per call from the doc-tools volume |
 | The lollo executor (cron in the app-server) | `landing`, `lollo-gmail-triggers`, `lollo-news-radar` | `/executor/v1/` with `LOLLO_EXECUTOR_TOKEN`: the agent list, and the requests of Gmail triggers and News Radar, which it runs as `letta cron add --once` ([landing/executor/README.md](landing/executor/README.md)) |
 | `lollo-gmail-triggers` | Gmail | read-only, with the token Settings -> Google stores |
 | `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers`, `lollo-news-radar` | `lollo-notifications` | `/notify/v1/send` with each sender's own token (`NOTIFY_TOKEN`), held only by it and the service, never by the app-server; the service then sends Web Push with the lollo's VAPID key ([notifications/README.md](notifications/README.md#rules)) |
 | `lollo-browser` | the browser's engine | Playwright's WebSocket at a path made from `BROWSER_ENGINE_SECRET`, and the display (VNC), which it relays to the person's page at `/browser/` |
-| The browser's engine | `lollo-pipelock` | every request Chromium makes, loopback included: its only way out, so pipelock refuses private addresses for it ([pipelock/README.md](pipelock/README.md#rules)) |
+| The browser's engine | `lollo-browser-pipelock` | every request Chromium makes, loopback included: its only way out, so its pipelock refuses private addresses for it ([pipelock/README.md](pipelock/README.md#rules)) |
 | `lollo-outlook` | `login.microsoftonline.com`, `graph.microsoft.com` | redeems and refreshes the token, then Microsoft Graph; directly, never through pipelock |
-| `lollo-news-radar` | public websites | the sources agents set up: public addresses only, robots.txt honoured (a feed's own URL excepted), not through pipelock |
+| `lollo-news-radar` | public websites | the sources agents set up: public addresses only, robots.txt honoured (a feed's own URL excepted); through `lollo-pipelock` with that profile (`NEWS_RADAR_PROXY`) |
 | The gate | the editor | the editor's Unix socket |
 | The editor | the shell | SSH, for terminals and every git call |
 
@@ -101,13 +105,14 @@ Each stack runs as Compose project `lollo-<name>` with `--env-file stacks/<name>
 | `.github/renovate.json5` | what Renovate updates and what merges on its own |
 | `compose/hardening.yml` | `no-new-privileges`, memory caps for every service, a pid cap on the app-server, no `NET_RAW` where agents run nor in the upstream helpers on the stack network, letta-code self-update off |
 | `compose/multi.yml` | drops all published ports, so stacks never collide |
+| `compose/networks.yml` | the internal `agents` and `lettuce-ingress` networks, which let the app-server's namespace leave `default` with `lollo-pipelock` |
 | `compose/vault.yml`, [`vault/`](vault/README.md) | the optional vault (`lollo-vault` profile) and its source |
 | `compose/gmail-triggers.yml`, [`gmail-triggers/`](gmail-triggers/README.md) | optional Gmail triggers (`lollo-gmail-triggers` profile) and their source |
 | `compose/news-radar.yml`, [`news-radar/`](news-radar/README.md) | the optional News Radar (`lollo-news-radar` profile) and its source |
-| `compose/pipelock.yml`, `compose/pipelock-proxy.yml`, [`pipelock/`](pipelock/README.md) | the optional egress proxy (`lollo-pipelock` profile), its proxy settings and its image |
+| `compose/pipelock.yml`, `compose/pipelock-proxy.yml`, [`pipelock/`](pipelock/README.md) | the agents' egress proxy (`lollo-pipelock` profile), which makes it their only way out: the app-server's networks, the proxy settings, the SSH drop-in; and the image both pipelocks run |
 | `compose/code-server.yml`, [`code-server/`](code-server/README.md) | the optional code editor (`lollo-code-server` profile): its gate, the editor's image and the shell's image |
 | `compose/outlook.yml`, [`outlook/`](outlook/README.md) | the optional Outlook sidecar (`lollo-outlook` profile) and its source |
-| `compose/browser.yml`, [`browser/`](browser/README.md) | the optional agents' browser (`lollo-browser` profile): the engine (Chromium and its display) and `lollo-browser` (the agents' tools and the person's page), their internal network and volume |
+| `compose/browser.yml`, [`browser/`](browser/README.md) | the optional agents' browser (`lollo-browser` profile): the engine (Chromium and its display), `lollo-browser` (the agents' tools and the person's page) and the browser's own pipelock, their internal network and volumes |
 | `compose/notifications.yml`, [`notifications/`](notifications/README.md) | the lollo's notifications service (on with `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers` or `lollo-news-radar`): the one sender of Web Push for them, and the page at `/notifications/` |
 | `compose/landing.yml`, [`landing/`](landing/README.md) | the lollo's landing page (on with `lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-code-server`, `lollo-outlook` or `lollo-browser`) and the lollo executor ([landing/executor/](landing/executor/README.md)), which runs the requests of Gmail triggers and News Radar and sends the landing page the agent list |
 | `compose/doc-tools.yml`, `compose/shared/gotenberg.yml`, [`doc-tools/`](doc-tools/README.md) | the optional Office and PDF tools (`lollo-doc-tools` profile): the app-server's mount and network, the host's shared Gotenberg, and the tools' image and PDF server |

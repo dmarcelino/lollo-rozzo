@@ -200,10 +200,14 @@ own app-server, and Gotenberg serves conversions one LibreOffice job at a time.
   hardening (read-only root, no capabilities, non-root user, `no-new-privileges`). lolloctl
   connects it only to internal networks it made for a stack, labelled with that stack's name. Each conversion is independent; simultaneous requests from
   different stacks get their own results.
-- **Gotenberg is the one container on every stack's network.** A conversion that compromised
-  LibreOffice or Chromium could reach the other stacks' app-server namespaces (the BFF and the
-  vault check Cloudflare Access tokens, which it does not have). If that risk matters more than
-  memory, run one Gotenberg per stack instead (a change to this design, not a setting).
+- **Gotenberg is the one container on every stack's network.** Each stack's document network
+  holds Gotenberg and that stack's app-server namespace (the app-server and the BFF), nothing
+  else: the vault and the other lollo services are not on it. A conversion that compromised
+  LibreOffice or Chromium could therefore reach every stack's app-server namespace, including any
+  server an agent starts there on all interfaces, which has no authentication in front of it,
+  and could read or change the documents every stack converts, since they all pass through it.
+  If that risk matters more than memory, run one Gotenberg per stack instead (a change to this
+  design, not a setting).
 - **Logs.** At its `warn` level, Gotenberg logs no document content, but it does log every URL
   an HTML file tried to load (with its query string) and any value a request was refused for.
   The log covers every stack. Never run it at `debug`, which logs file names. The PDF server

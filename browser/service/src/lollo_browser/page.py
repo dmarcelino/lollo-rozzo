@@ -38,7 +38,7 @@ from . import icons, vnc
 from .audit import AuditLog
 from .config import PREFIX, TICKET_TTL_SECONDS, PageSettings
 from .handoffs import HandoffError, Handoffs
-from .sessions import Sessions, SiteError, is_identity_provider
+from .sessions import IDENTITY_PROVIDER_SITES, Sessions, SiteError, is_identity_provider
 from .tasks import BrowserError, BrowserService
 
 log = logging.getLogger("lollo_browser.page")
@@ -123,6 +123,7 @@ def page_routes(
     env.filters["time"] = _fmt_time
     env.filters["age"] = _fmt_age
     env.globals["base"] = PREFIX
+    env.globals["identity_providers"] = IDENTITY_PROVIDER_SITES
     static = resources.files("lollo_browser") / "static"
     headers = security_headers(settings.public_origin)
     sessions: Sessions = service.sessions
@@ -342,23 +343,38 @@ def page_routes(
         if form.get("add") and (before.keep_signed_in or before.may_checkout or before.saved_at is not None):
             return error(f"{before.site} is already listed: change it in its own row on the Sites page.", 400, email)
         # Keeping the identity provider's site signs agents in to every site that
-        # uses it: the person confirms it first, and nothing is saved until then.
-        if (
-            keep
-            and not before.keep_signed_in
-            and is_identity_provider(before.site)
-            and form.get("confirm_identity_provider") != "on"
-        ):
-            confirm = {"site": before.site, "may_checkout": checkout_ok, "add": bool(form.get("add"))}
+        # uses it, and its whole account opens the person's mail and files: the
+        # person confirms each first, and nothing is saved until then.
+        idp = is_identity_provider(before.site)
+        whole = form.get("whole_account") == "on"
+        if whole and not idp:
+            return error(f"{before.site} has no whole-account setting: only an identity provider has one.", 400, email)
+        ask_keep = keep and not before.keep_signed_in and idp and form.get("confirm_identity_provider") != "on"
+        ask_whole = (
+            keep and whole and not before.whole_account and idp and form.get("confirm_whole_account") != "on"
+        )
+        if ask_keep or ask_whole:
+            confirm = {
+                "site": before.site,
+                "may_checkout": checkout_ok,
+                "add": bool(form.get("add")),
+                "whole_account": whole,
+                "ask_keep": ask_keep,
+                "ask_whole": ask_whole,
+                "kept_confirmed": not ask_keep and not before.keep_signed_in,
+            }
             return render("sites.html", email, sites=sessions.sites(), confirm_idp=confirm)
         sessions.set_may_checkout(site, checkout_ok)
         after = sessions.set_keep_signed_in(site, keep)
+        if idp and keep:
+            after = sessions.set_whole_account(site, whole)
         audit.record(
             "setting_changed",
             site=after.site,
             by=email,
             keep_signed_in=after.keep_signed_in,
             may_checkout=after.may_checkout,
+            whole_account=after.whole_account if idp else None,
         )
         if before.saved_at is not None and not keep:
             audit.record("signin_forgotten", site=after.site, by=email)

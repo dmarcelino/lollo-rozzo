@@ -44,9 +44,9 @@ An interactive version, [lollo-rozzo-overview.html](diagrams/lollo-rozzo-overvie
 | `lollo-gmail-triggers` | Gmail triggers | `lollo-gmail-triggers` |
 | `lollo-news-radar` | News Radar | `lollo-news-radar` |
 | `lollo-outlook` | one Outlook mailbox for the agents, under the person's policy | `lollo-outlook` |
-| `lollo-pipelock` | the egress proxy | `lollo-pipelock` |
+| `lollo-pipelock` | the agents' egress proxy, their only way out | `lollo-pipelock` |
 | `lollo-code-server`, `lollo-code-server-editor`, `lollo-code-server-exec` | the code editor's gate, the editor, and the shell its terminals run in | `lollo-code-server` |
-| `lollo-browser`, `lollo-browser-engine` | the agents' browser: the tools agents use and your page at `/browser/`, and the engine, where Chromium loads pages on a network whose only way out is pipelock | `lollo-browser` (needs `lollo-pipelock`) |
+| `lollo-browser`, `lollo-browser-engine` | the agents' browser: the tools agents use and your page at `/browser/`, and the engine, where Chromium loads pages on a network whose only way out is its own pipelock (`lollo-browser-pipelock`) | `lollo-browser` (needs `lollo-pipelock`) |
 | `lollo-notifications` | the lollo's notifications: it sends the vault's, the browser's, Gmail triggers' and News Radar's to every device enrolled on its page at `/notifications/`, and is the only service with the lollo's push key ([notifications.md](notifications.md)) | `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers` or `lollo-news-radar` (none of its own) |
 | `gotenberg` | document conversions, **one per host** for every stack (Compose project `lollo_shared`) | `lollo-doc-tools` |
 
@@ -67,6 +67,7 @@ Paths are in the data directory: `~/lollo-rozzo` for a release install, `data/` 
 | the installation's settings and cached Cloudflare ids | `config.env` | yes, in every stack's backup | never |
 | the vault, encrypted | Docker volume `lollo-<name>_vault-data` | yes, whenever it exists | `remove` |
 | pipelock's receipts and signing key | Docker volume `lollo-<name>_pipelock-data` | yes, whenever it exists | `remove` |
+| the browser's pipelock's receipts and signing key | Docker volume `lollo-<name>_browser-pipelock-data` | yes, whenever it exists | `remove` |
 | monitors, their sources and what they found | Docker volume `lollo-<name>_news-radar-data` | yes, whenever it exists | `remove` |
 | the Outlook connection (the Microsoft tokens, sealed) and its policy | Docker volume `lollo-<name>_outlook-data` | no; the person reconnects | `remove` |
 | the browser's kept sign-ins, per-site settings and audit log (hand-offs live in memory and end with their task) | Docker volume `lollo-<name>_browser-data` | no, on purpose: it holds live sign-ins; after a restore, people sign in to those sites and set the browser up again | `remove` |

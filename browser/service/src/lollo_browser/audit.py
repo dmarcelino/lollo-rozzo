@@ -35,6 +35,8 @@ EVENTS = (
     "checkout_submitted",
     "checkout_handed_off",
     "checkout_approved",
+    "checkout_withdrawn",
+    "identity_provider_limited",
     "taken_over",
     "given_back",
     "setting_changed",

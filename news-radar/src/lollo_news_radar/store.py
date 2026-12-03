@@ -27,7 +27,7 @@ from .config import (
     UNHEALTHY_FAILURES,
 )
 from .extract import Item
-from .sites import sites_of
+from .sites import sites_of, urls_of
 
 MONITOR_ID = re.compile(r"[0-9a-f]{16}")
 REPORT_ID = re.compile(r"[0-9a-f]{32}")
@@ -96,8 +96,9 @@ CREATE TABLE IF NOT EXISTS monitors (
   awaiting INTEGER NOT NULL DEFAULT 0,
   UNIQUE (agent_id, name)
 );
--- A source's new spec that would move it to a site the person has not
--- confirmed, while an active monitor uses it: applied only once they confirm.
+-- A source's new spec that would change the URL it reads (or move it to a site
+-- the person has not confirmed), while an active monitor uses it: applied only
+-- once they confirm.
 CREATE TABLE IF NOT EXISTS held_specs (
   name TEXT PRIMARY KEY,
   spec TEXT NOT NULL,
@@ -340,6 +341,26 @@ class Store:
                 self._db.executemany(
                     "INSERT OR IGNORE INTO confirmed_sites (site, at) VALUES (?, ?)", [(s, self.now()) for s in seed]
                 )
+        # The URLs the person confirmed, per monitor. Made once; on a store from
+        # before, each monitor's current URLs count as confirmed for it, so it
+        # keeps reporting and only a later change to a URL it reads waits.
+        exists = self._db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'monitor_urls'"
+        ).fetchone()
+        if exists is None:
+            self._db.execute("BEGIN IMMEDIATE")
+            with self._db:
+                self._db.execute(
+                    "CREATE TABLE monitor_urls (monitor_id TEXT NOT NULL, url TEXT NOT NULL, at INTEGER NOT NULL, "
+                    "PRIMARY KEY (monitor_id, url))"
+                )
+                specs = {r[0]: json.loads(r[1]) for r in self._db.execute("SELECT name, spec FROM sources")}
+                rows = [
+                    (r[0], url, self.now())
+                    for r in self._db.execute("SELECT id, sources FROM monitors")
+                    for url in urls_of(specs[s] for s in json.loads(r[1]) if s in specs)
+                ]
+                self._db.executemany("INSERT OR IGNORE INTO monitor_urls (monitor_id, url, at) VALUES (?, ?, ?)", rows)
 
     def now(self) -> int:
         return int(self._clock())
@@ -745,11 +766,25 @@ class Store:
         assert stored is not None
         return stored
 
-    def confirm_monitor(self, monitor_id: str, sites: Sequence[str]) -> None:
-        """The person confirmed it: it reports from now on, and its sources' sites count as confirmed."""
+    def confirm_monitor(self, monitor_id: str, sites: Sequence[str], urls: Sequence[str]) -> None:
+        """The person confirmed it: it reports from now on, its sources' sites count
+        as confirmed, and its sources' URLs join the ones confirmed for it."""
         with self._db:
             self._db.execute("UPDATE monitors SET awaiting = 0, updated = ? WHERE id = ?", (self.now(), monitor_id))
             self._confirm_sites(sites)
+            self._confirm_urls([monitor_id], urls)
+
+    # -- URLs the person confirmed, per monitor -----------------------------------------
+    def monitor_urls(self, monitor_id: str) -> set[str]:
+        rows = self._db.execute("SELECT url FROM monitor_urls WHERE monitor_id = ?", (monitor_id,))
+        return {r[0] for r in rows}
+
+    def _confirm_urls(self, monitor_ids: Sequence[str], urls: Sequence[str]) -> None:
+        now = self.now()
+        self._db.executemany(
+            "INSERT OR IGNORE INTO monitor_urls (monitor_id, url, at) VALUES (?, ?, ?)",
+            [(m, u, now) for m in monitor_ids for u in urls if u],
+        )
 
     # -- sites the person confirmed ---------------------------------------------------
     def confirmed_sites(self) -> set[str]:
@@ -783,9 +818,13 @@ class Store:
         with self._db:
             return self._db.execute("DELETE FROM held_specs WHERE name = ?", (name,)).rowcount == 1
 
-    def apply_held(self, name: str, sites: Sequence[str]) -> dict[str, Any] | None:
-        """The person confirmed a held move: its spec replaces the source's (reset,
-        as any new spec) and its sites count as confirmed. None if none was held."""
+    def apply_held(
+        self, name: str, sites: Sequence[str], urls: Sequence[str] = (), monitor_ids: Sequence[str] = ()
+    ) -> dict[str, Any] | None:
+        """The person confirmed a held change: its spec replaces the source's (reset,
+        as any new spec), its sites count as confirmed, and its URLs join those
+        confirmed for `monitor_ids` (the active monitors reading it). None if none
+        was held."""
         spec = self.held_spec(name)
         if spec is None:
             return None
@@ -793,6 +832,7 @@ class Store:
         with self._db:
             self._db.execute("DELETE FROM held_specs WHERE name = ?", (name,))
             self._confirm_sites(sites)
+            self._confirm_urls(monitor_ids, urls)
         return spec
 
     def set_monitor_conversation(self, monitor_id: str, conversation: str) -> None:
@@ -807,6 +847,7 @@ class Store:
     def delete_monitor(self, monitor_id: str) -> None:
         with self._db:
             self._db.execute("DELETE FROM monitors WHERE id = ?", (monitor_id,))
+            self._db.execute("DELETE FROM monitor_urls WHERE monitor_id = ?", (monitor_id,))
 
     def mark_empty(self, monitor_ids: Sequence[str], at: int) -> None:
         with self._db:

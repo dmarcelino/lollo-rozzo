@@ -155,7 +155,13 @@ def make_service(
     sleep: Callable[[float], Any] | None = None,
 ) -> Service:
     notifier = Notifier("vault", NOTIFY_TOKEN, transport=transport or FakeTransport())
-    return Service(vault, notifier, settings.public_origin, **({"sleep": sleep} if sleep else {}))
+    return Service(
+        vault,
+        notifier,
+        settings.public_origin,
+        allowed_users=settings.allowed_users,
+        **({"sleep": sleep} if sleep else {}),
+    )
 
 
 async def with_service(service: Service, fn):

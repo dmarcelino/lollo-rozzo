@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from conftest import EVENTS_JSON, json_spec
 
+from lollo_news_radar.config import MAX_DECODE
 from lollo_news_radar.extract import canonical_url, extract, outlet_of, parse_date
 from lollo_news_radar.fetch import Page
 from lollo_news_radar.runner import run_source
@@ -517,6 +518,28 @@ async def test_inspect_keeps_listing_urls_that_share_a_word_with_account_ones(fe
         "https://site.example.org/api/artists/profile.json",
     ]
     assert out["data_urls_left_out"] == 1
+
+
+def test_cleaning_a_field_of_unclosed_tags_takes_linear_time():
+    """SEC-119: "<a" repeated without ">" once made each candidate scan to the end."""
+    import time
+
+    from lollo_news_radar.extract import _plain
+
+    started = time.monotonic()
+    out = _plain("<a" * 500_000)
+    assert time.monotonic() - started < 1.0
+    assert len(out) <= MAX_DECODE
+    assert _plain("<p>Doors &amp; more</p>") == "Doors & more"
+
+
+def test_a_field_longer_than_max_decode_is_cut_before_decoding():
+    from lollo_news_radar.extract import _plain
+
+    head = "x" * (MAX_DECODE - 2)
+    # The "&amp;" straddles the cut and the tag after it is never parsed.
+    assert _plain(head + "&amp;<p>past the cut</p>") == head + "&a"
+    assert _plain("&amp;" * MAX_DECODE) == "&" * (MAX_DECODE // 5) + "&"
 
 
 # -- rc.2: text, dates and listings -----------------------------------------------------

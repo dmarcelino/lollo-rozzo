@@ -11,6 +11,10 @@ LOLLO_HOME=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 . "$LOLLO_HOME/lib/cloudflare.sh"
 
 MIN_COMPOSE=2.24.0
+# The port the BFF listens on in the app-server's network namespace: the tunnel
+# sends Lettuce's requests there (configure_tunnel), and bff_listener checks who
+# holds it.
+readonly BFF_PORT=8080
 
 usage() {
   cat <<'EOF'
@@ -64,8 +68,9 @@ Operation (<target> is a stack name or "all")
                                 line in ~/.config/lolloctl/toolbox (--no-credentials: none for this run);
                                 --tools: the agents' installed tools, read-only (--tools=rw: writable);
                                 --trust-workspace: start although the workspace holds configuration that runs code
-  receipts <name> [<file.html>] verify pipelock's signed receipts and list its sessions, or write one session's
-           [<session>]          report (default: the newest) to <file.html>
+  receipts <name> [--browser]   verify the agents' pipelock's signed receipts (--browser: the browser's pipelock's)
+           [<file.html>]        and list its sessions, or write one session's report (default: the newest)
+           [<session>]          to <file.html>
 EOF
 }
 
@@ -229,16 +234,25 @@ route_stack() {
 
 # Run by sh in the app-server as: sh -c "$SKILLS_INSTALL" sh DIR SKILL... with a tar
 # of the skills on stdin. Replaces what the last run installed (the manifest) and
-# leaves every other skill in DIR alone. Extracting into a dot directory first
-# means a broken stream changes nothing; skill discovery ignores dot directories.
+# leaves every other skill in DIR alone. The tar is extracted first into a
+# temporary folder in lollo's own namespace under letta-home (DIR/../lollo,
+# beside the executor, on the same volume), so a broken stream changes nothing;
+# never inside DIR, since letta-code loads a SKILL.md at any depth of it, dot
+# folders included, and the audit reads every entry there. A run cut short
+# before its trap leaves a .skills-tmp.* folder there: the next run removes it,
+# and an empty namespace folder is removed again. The .lolloctl.* temporary
+# folders older versions made in DIR are removed too.
 # shellcheck disable=SC2016 # expanded by sh in the container
 SKILLS_INSTALL='set -e
 d=$1
 shift
-mkdir -p "$d"
-t=$(mktemp -d "$d/.lolloctl.XXXXXX")
-trap '\''rm -rf "$t"'\'' EXIT
+p=$d/../lollo
+mkdir -p "$d" "$p"
+t=$(mktemp -d "$p/.skills-tmp.XXXXXX")
+trap '\''rm -rf "$t"; rmdir "$p" 2>/dev/null || :'\'' EXIT
 tar -C "$t" --no-same-owner -xf -
+rm -rf "$d"/.lolloctl.*
+for o in "$p"/.skills-tmp.*; do [ "$o" = "$t" ] || rm -rf "$o"; done
 if [ -f "$d/.lolloctl-skills" ]; then
   while read -r s; do [ -n "$s" ] && rm -rf "${d:?}/$s"; done <"$d/.lolloctl-skills"
 fi
@@ -778,9 +792,19 @@ mcp_servers() {
 # namespace the BFF shares, keeps running, and its stop_grace_period lets an
 # in-flight turn finish first. A failure only delays what agents see.
 refresh_mcp_skill() {
+  local r end
   info "$1: restarting its BFF so agents see the change (a turn in progress finishes first)"
-  compose "$1" restart --no-deps bff >/dev/null ||
+  if ! compose "$1" restart --no-deps bff >/dev/null; then
     warn "$1: could not restart its BFF; agents see the change after: lolloctl restart $1"
+    return 0
+  fi
+  # While the BFF was down, an agent process could take its port (SEC-116).
+  # Up to 30 s for the BFF to listen again, polling only while the read works
+  # and nothing listens yet (bff_listener fails when the read fails); only
+  # reports.
+  end=$((SECONDS + 30))
+  while r=$(bff_listener "$1") && [[ $r == unknown ]] && ((SECONDS < end)); do sleep 2; done
+  bff_port_warn "$1" "$r"
 }
 
 # register_mcp_group NAME GROUP -> adds GROUP's servers to the stack's
@@ -878,6 +902,7 @@ cmd_init() {
   fi
   [[ -f $(stacks_conf) ]] || conf_create
   require_config
+  if has_profile "$(cfg PROFILES)" lollo-pipelock; then engine_dns_warn; fi
   init_cloudflare
 
   ref=$(cfg LETTUCE_REF)
@@ -1155,6 +1180,9 @@ cmd_remove() {
   fi
   if has_receipts "$name"; then
     info "Its pipelock receipts and their signing key are deleted too; keep a backup if you need them."
+  fi
+  if has_browser_receipts "$name"; then
+    info "Its browser's pipelock receipts and their signing key are deleted too; keep a backup if you need them."
   fi
   if has_news_radar "$name"; then
     info "Its monitors, their sources and what they found are deleted too: their volume goes with the stack."
@@ -1451,9 +1479,14 @@ warn_untested_ref() {
 
 cmd_up() {
   (($# == 1)) || die "usage: lolloctl up <name|all>"
+  local targets
   require_initialised
-  # shellcheck disable=SC2046 # stack names are single words (validate_name)
-  up_targets "$1" $(expand_targets "$1")
+  pipelock_host_default
+  targets=$(expand_targets "$1")
+  # shellcheck disable=SC2086 # stack names are single words (validate_name)
+  engine_dns_summary $targets
+  # shellcheck disable=SC2086
+  up_targets "$1" $targets
 }
 
 # up_targets HINT NAME... -> `up` for these stacks; HINT is what to re-run
@@ -1463,6 +1496,7 @@ up_targets() {
   shift
   for n in "$@"; do
     up_stack "$n"
+    egress_summary "$n"
     sync_executor "$n" || unsynced+=("$n")
     drop_mcp_servers "$n" || undropped+=("$n")
   done
@@ -1495,19 +1529,175 @@ cmd_check() {
   local n targets
   require_initialised
   targets=$(expand_targets "$1")
+  # shellcheck disable=SC2086 # stack names are single words (validate_name)
+  engine_dns_summary $targets
   for n in $targets; do
     check_stack "$n"
     info "$n: ok"
+    egress_summary "$n"
   done
 }
 
 cmd_status() {
   local n
+  # shellcheck disable=SC2046 # stack names are single words (validate_name)
+  engine_dns_summary $(list_stacks)
   while read -r n; do
     printf '== %s  https://%s\n' "$n" "$(env_get "$(stack_env "$n")" LETTUCE_HOSTNAME)"
     compose "$n" ps --format 'table {{.Service}}\t{{.Status}}'
+    egress_summary "$n"
+    bff_port_summary "$n"
     audit_summary "$n"
   done < <(list_stacks)
+}
+
+# Run by sh in the BFF's container (bff_listener): the kernel's TCP tables of
+# the network namespace it shares with the app-server, a line "--", then the
+# socket inodes of every process it sees. The BFF's process namespace is its
+# own, so those are the BFF's sockets, never an agent's. Reads /proc only.
+# shellcheck disable=SC2016 # expanded by sh in the container
+BFF_LISTENER_READ='cat /proc/net/tcp /proc/net/tcp6 2>/dev/null
+echo --
+for f in /proc/[0-9]*/fd/*; do
+  l=$(readlink "$f" 2>/dev/null) || continue
+  case $l in socket:*) echo "$l" ;; esac
+done'
+
+# bff_listener NAME -> "ok" when every listener on BFF_PORT in the stack's
+# app-server namespace is a socket of the BFF's container, "other" when one is
+# not (an agent process took Lettuce's port, SEC-116), "unknown" when the read
+# failed or nothing listens. A read-only compose exec; lolloctl parses the
+# output, which only ever prints one of those words. Fails (still printing
+# "unknown") when the read itself failed, so a caller waiting for the BFF to
+# listen again stops at once rather than polling a read that cannot succeed.
+bff_listener() {
+  local out
+  out=$(inert_stderr compose "$1" exec -T bff sh -c "$BFF_LISTENER_READ" </dev/null) || {
+    echo unknown
+    return 1
+  }
+  awk -v port="$(printf ':%04X' "$BFF_PORT")" '
+    $0 == "--" { socks = 1; next }
+    !socks && $4 == "0A" && substr(toupper($2), length($2) - 4) == port { want[$10] = 1; n++ }
+    socks && /^socket:\[[0-9]+\]$/ { own[substr($0, 9, length($0) - 9)] = 1 }
+    END {
+      if (!n) { print "unknown"; exit }
+      for (i in want) if (!(i in own)) { print "other"; exit }
+      print "ok"
+    }' <<<"$out"
+}
+
+# bff_port_warn NAME RESULT -> what status and refresh_mcp_skill say about
+# bff_listener's RESULT; nothing when the BFF holds its port
+bff_port_warn() {
+  case $2 in
+    ok) ;;
+    other) warn "$1: a process outside its BFF listens on Lettuce's port ($BFF_PORT), so the person's Lettuce requests may reach something other than Lettuce; run: lolloctl restart $1" ;;
+    *) info "$1: who holds Lettuce's port ($BFF_PORT) could not be checked" ;;
+  esac
+}
+
+# bff_port_summary NAME -> with the stack's app-server running, checks who
+# holds Lettuce's port (bff_listener). Only reports, never stops status.
+bff_port_summary() {
+  local running
+  running=$(compose "$1" ps --status running --services 2>/dev/null) || return 0
+  grep -qx app-server <<<"$running" || return 0
+  if ! grep -qx bff <<<"$running"; then
+    info "$1: who holds Lettuce's port ($BFF_PORT) could not be checked: its BFF is stopped"
+    return 0
+  fi
+  bff_port_warn "$1" "$(bff_listener "$1")"
+}
+
+# The profiles that put secrets or the person's mail within the agents' reach
+# (lollo-vault, google), or start turns on text a stranger can write (Gmail
+# triggers, News Radar): a stack holding one without lollo-pipelock gets
+# egress_summary's warning (record-egress-by-default).
+readonly EGRESS_WARN_PROFILES=(lollo-gmail-triggers lollo-news-radar lollo-vault google)
+
+# egress_summary NAME -> what status, up and check say about how the stack's
+# agents leave it. With lollo-pipelock: that they leave only through pipelock,
+# or a warning when pipelock is not running (nothing leaves the stack then,
+# model calls included; agents-leave-only-through-pipelock), and a line naming
+# the PIPELOCK_DIRECT entries whose port is not enforced. Without it, a warning
+# when the stack holds one of EGRESS_WARN_PROFILES: agents' connections are not
+# recorded and the host's network is reachable; reads stack.env only, no Docker
+# call. Only reports, never stops a command, and is not a check_stack rule.
+egress_summary() {
+  local name=$1 profiles p
+  profiles=$(env_get "$(stack_env "$name")" COMPOSE_PROFILES)
+  if ! has_profile "$profiles" lollo-pipelock; then
+    for p in "${EGRESS_WARN_PROFILES[@]}"; do
+      has_profile "$profiles" "$p" || continue
+      if has_profile "$profiles" telegram; then
+        warn "$name: agents' connections are not recorded and the host's network is reachable (no lollo-pipelock); the telegram profile cannot run beside lollo-pipelock yet ($EGRESS_GAPS_ISSUE), so turning it on means dropping telegram with lolloctl profiles (docs/egress-firewall.md)"
+      else
+        warn "$name: agents' connections are not recorded and the host's network is reachable (no lollo-pipelock); turn it on for every stack with: lolloctl profiles $profiles,lollo-pipelock (docs/egress-firewall.md)"
+      fi
+      break
+    done
+    return 0
+  fi
+  if compose "$name" ps --status running --services 2>/dev/null | grep -qx lollo-pipelock; then
+    info "$name: agents leave the stack only through pipelock (lolloctl receipts $name)"
+  else
+    warn "$name: lollo-pipelock is not running, so the agents reach nothing outside the stack, model providers included; start it with: lolloctl up $name"
+  fi
+  direct_ports_note "$name"
+}
+
+# direct_ports_note NAME -> one line naming the entries of config.env's and the
+# stack's PIPELOCK_DIRECT that give a port: pipelock's lists match hosts, so
+# each of those hosts is reachable on every port. Nothing when none does.
+direct_ports_note() {
+  local list e parts ported=()
+  for list in "$(cfg PIPELOCK_DIRECT)" "$(env_get "$(stack_env "$1")" PIPELOCK_DIRECT)"; do
+    IFS=, read -ra parts <<<"$list"
+    for e in "${parts[@]}"; do
+      # The shapes direct_entry drops a port from: [IPv6]:port, host:port, IPv4:port.
+      if [[ $e =~ ^\[.*\]:[0-9]{1,5}$ || ($e != *:*:* && $e =~ :[0-9]{1,5}$) ]]; then
+        ported+=("$(printable "$e")")
+      fi
+    done
+  done
+  ((${#ported[@]})) || return 0
+  info "$1: PIPELOCK_DIRECT gives a port for ${ported[*]}, but ports are not enforced: each of these hosts is reachable through pipelock on every port (docs/egress-firewall.md)"
+}
+
+# engine_dns_summary NAME... -> when any of these stacks has lollo-pipelock,
+# engine_dns_warn, once
+engine_dns_summary() {
+  local n
+  for n in "$@"; do
+    if has_profile "$(env_get "$(stack_env "$n")" COMPOSE_PROFILES)" lollo-pipelock; then
+      engine_dns_warn
+      return 0
+    fi
+  done
+}
+
+# engine_dns_warn -> warns when the Docker Engine predates the fix for
+# CVE-2024-29018 (engine_dns_fixed): containers on lollo-pipelock's internal
+# networks may then reach outside DNS. Nothing when the version cannot be read.
+# Only reports, never refuses (record-egress-by-default).
+engine_dns_warn() {
+  local v
+  v=$(host_docker version --format '{{.Server.Version}}' 2>/dev/null) || return 0
+  [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || return 0
+  engine_dns_fixed "$v" ||
+    warn "Docker Engine $(printable "$v") predates the fix for CVE-2024-29018: agents on lollo-pipelock's internal networks may reach outside DNS; upgrade to 26.0.0 or later (unless your distribution backported the fix)"
+}
+
+# pipelock_host_default -> an install from before PIPELOCK_HOST keeps reaching
+# host.docker.internal through pipelock: writes PIPELOCK_HOST=yes into
+# config.env once, and says so. Never changes a value already set.
+pipelock_host_default() {
+  local f
+  f=$(config_file)
+  if env_has "$f" PIPELOCK_HOST; then return 0; fi
+  env_set "$f" PIPELOCK_HOST yes
+  info "config.env: PIPELOCK_HOST=yes keeps host.docker.internal reachable through pipelock, as before; set it to no if no model server runs on this host (docs/egress-firewall.md)"
 }
 
 cmd_list() {
@@ -2217,8 +2407,9 @@ AUDIT_DIFF_SHOWN=50
 #   entry of skills/ or system-cron/ (d, f, l or o)   h PATH TEXT    a cron
 #   file's first lines   m settings JSON (or m - -)    more DIR N     N left out
 # Lollo's skills come first, uncapped but for 1000 files each; every other
-# list is capped, so a flood of entries cannot hide them. Nothing is followed:
-# a link is reported as a link, never read through.
+# list is capped, so a flood of entries cannot hide them, and lolloctl reports
+# what a cap left out as a finding. Nothing is followed: a link is reported as
+# a link, never read through.
 # shellcheck disable=SC2016 # expanded by bash in the container
 AUDIT_SCAN='set -u
 r=$1
@@ -2419,7 +2610,8 @@ audit_collect() {
       e) A_TOP[$a]=$b ;;
       h) A_HEAD[$a]=$b ;;
       m) [[ $a != settings ]] || mcp=$b ;;
-      more) A_NOTES+=("$(printable "$a"): $b more entries not scanned") ;;
+      # A count is no content to accept: always a finding.
+      more) A_FINDINGS+=("$(printable "$a"): $(printable "$b") more entries were not read; the audit cannot say they are clean") ;;
       *)
         A_ERROR="unexpected output from the scan"
         break
@@ -2467,11 +2659,13 @@ audit_collect() {
       A_FINDINGS+=("the skills manifest .lolloctl-skills does not list exactly lollo's skills (lolloctl skills $name rewrites it)")
   fi
 
-  # Every other skill: upstream's are the BFF's, the rest need an acceptance.
+  # Every other skill: upstream's are the BFF's, the rest need an acceptance;
+  # dot entries too, since letta-code loads a SKILL.md at any depth. Only the
+  # manifest is left out: its content is compared above.
   for k in "${!A_TOP[@]}"; do
     [[ $k == skills/* ]] || continue
     s=${k#skills/}
-    [[ " ${lollo[*]} ${upstream[*]} " != *" $s "* && $s != .lolloctl-skills && $s != .lolloctl.* ]] || continue
+    [[ " ${lollo[*]} ${upstream[*]} " != *" $s "* && $s != .lolloctl-skills ]] || continue
     audit_find "skill:$s" "$(audit_tree_hash "$k")" "unknown skill $(printable "$s")"
   done
 
@@ -2833,6 +3027,7 @@ backup_prune() {
 BACKUP_VOLUMES=(
   "vault vault-data 10001:10001 700 always"
   "pipelock pipelock-data 65532:65532 700 always"
+  "browser-pipelock browser-pipelock-data 65532:65532 700 always"
   "news-radar news-radar-data 10002:10002 700 always"
   "notifications notifications-data 10005:10005 700 always"
   "google-policy google-policy 0:0 755 google"
@@ -3035,7 +3230,7 @@ receipts_verify() {
     fi
   done
   printf '%s\n' "$out" >&2
-  if compose "$name" ps --status running --services | grep -qx lollo-pipelock; then
+  if compose "$name" ps --status running --services | grep -qx "$RECEIPTS_SVC"; then
     die "$name: the receipts do not verify, but pipelock is running and may have written to them during each check; retry when the stack is quiet, or after: lolloctl down $name"
   fi
   die "$name: the receipts do not verify"
@@ -3297,9 +3492,19 @@ cmd_restore() {
 }
 
 cmd_receipts() {
-  local usage="usage: lolloctl receipts <name> [<file.html> [<session>]]"
-  local name=${1:-} report=${2:-} session=${3:-} sessions t s tmp
-  [[ -n $name && $# -le 3 ]] || die "$usage"
+  local usage="usage: lolloctl receipts <name> [--browser] [<file.html> [<session>]]"
+  local name=${1:-} report session sessions t s tmp
+  [[ -n $name ]] || die "$usage"
+  shift
+  # --browser: the browser's own pipelock (lollo-browser-pipelock), whose
+  # receipts are apart from the agents'.
+  if [[ ${1:-} == --browser ]]; then
+    RECEIPTS_VOL=browser-pipelock-data RECEIPTS_SVC=lollo-browser-pipelock
+    shift
+  fi
+  (($# <= 2)) || die "$usage"
+  report=${1:-} session=${2:-}
+  [[ $report != -* ]] || die "$usage"
   validate_name "$name"
   require_stack "$name"
   has_receipts "$name" || die "$name: no pipelock receipts (its volume $(receipts_volume "$name") does not exist)"

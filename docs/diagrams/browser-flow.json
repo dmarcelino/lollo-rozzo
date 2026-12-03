@@ -99,7 +99,7 @@
     },
     {
       "from": 535,
-      "to": 830,
+      "to": 895,
       "label": "Checkout, held for you"
     }
   ],
@@ -177,10 +177,19 @@
       "note": "the click is held, not performed"
     },
     {
+      "id": "frozen",
+      "from": "agent",
+      "to": "browser",
+      "y": 690,
+      "label": "act on the shop while it waits: refused",
+      "variant": "security",
+      "note": "reading still works; closing the held tab withdraws the checkout"
+    },
+    {
       "id": "takeover",
       "from": "you",
       "to": "browser",
-      "y": 700,
+      "y": 760,
       "label": "check it in the live view, Place this order",
       "note": "or take over and place it, or Decline"
     },
@@ -188,7 +197,7 @@
       "id": "done",
       "from": "browser",
       "to": "agent",
-      "y": 755,
+      "y": 815,
       "label": "approved: the browser placed it",
       "variant": "return"
     },
@@ -196,7 +205,7 @@
       "id": "tell",
       "from": "agent",
       "to": "you",
-      "y": 805,
+      "y": 865,
       "label": "the order, in the chat",
       "variant": "return"
     }
@@ -207,7 +216,7 @@
       "title": "What you control",
       "items": [
         "Every task live on <lollo>/browser/, with Take over and End task",
-        "Per site: Keep me signed in, Agents may finish checkouts",
+        "Per site: Keep me signed in, Agents may finish checkouts; for google.com, Agents may use the whole Google account (off: sign-in pages only)",
         "History of every task, never a secret value"
       ]
     },
@@ -217,6 +226,7 @@
       "items": [
         "A page can still try to mislead the agent",
         "Recognising a checkout is a guess that can miss",
+        "While a checkout waits, a page on another site can still send the browser to the shop",
         "Every agent of the stack can use a kept sign-in"
       ]
     },

@@ -4,7 +4,8 @@
 # mailboxes) under a per-stack policy the person sets on the Outlook page.
 # Opt-in behind the `lollo-outlook` profile; without it this file adds nothing.
 #
-# Agents reach it at http://lollo-outlook:8000/mcp over the stack network, and
+# Agents reach it at http://lollo-outlook:8000/mcp over the internal `agents`
+# network (compose/networks.yml), and
 # the tunnel forwards https://<name>-lollo.<domain>/outlook/ to it
 # (cf_tunnel_configure). That reachability is not the control: what agents may do
 # is set on the page (behind the lollo's own Cloudflare Access application, which
@@ -15,7 +16,8 @@
 #
 # The connected Outlook session (the bearer token and refresh material) lives,
 # encrypted, on a named volume that no other service mounts. It calls Microsoft
-# directly, so it has the default network and nothing else. `lolloctl check`
+# directly, never through pipelock, so it has the default network and, from
+# compose/networks.yml, `agents`; nothing else. `lolloctl check`
 # refuses a stack where another service mounts the volume, or where this service
 # loses read_only or cap_drop ALL, gains privileges, capabilities, devices,
 # another network, another service's namespaces or mounts, or a bind mount. The

@@ -207,6 +207,12 @@ or hand the sign-in to them. The handle is used up either way.
 **Never keep a sign-in, and never ask the person to keep one.** Which sites stay signed in is
 theirs to decide on the browser page; no tool does it.
 
+**A Google page refused in a task that starts signed in to Google** ("the kept Google sign-in
+is limited to sign-in pages", or "gives sites the person's identity only") means the person
+limited that sign-in on the browser's Sites page: it signs you in to other sites with Google,
+and nothing more. Don't try another address, link or redirect to reach it. Tell the person what
+you needed and ask them: they can sign in themselves in a hand-off, or change it on that page.
+
 ## Your details on a form
 
 A delivery address, a phone number or an email the form needs come from the vault, typed with
@@ -274,6 +280,11 @@ person, never try to get around it.**
   exactly as you tried to (take a new snapshot to read the confirmation, and never submit it
   again); **`done`** means they placed it themselves; **`declined`** means no order. On an
   allowed site the click goes ahead and the person is notified.
+- **While that checkout waits, its site is frozen**, so the person approves the order they see:
+  clicking, typing or opening pages of that site is refused ("a checkout on ... waits for the
+  person"). Snapshots, screenshots, scrolling and other sites still work. To give the order up,
+  close the held tab with `close_tab`: the hand-off ends as **`withdrawn`**, nothing is placed,
+  and a new attempt makes a new hand-off.
 - **Once the order is placed**, read the confirmation and tell the person the shop, the items,
   the total and the order number, without repeating the address, phone or email the page shows
   ([What you say back](#what-you-say-back)). Then offer to close the browser, as in

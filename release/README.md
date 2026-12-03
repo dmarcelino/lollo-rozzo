@@ -9,7 +9,7 @@ An interactive version, [release-workflow.html](../docs/diagrams/release-workflo
 ## Files
 | File | What it does |
 |---|---|
-| `images` | The images `publish.yml` publishes, one per line: the name, the build context, the shared context (`lollo-common`) and the Compose service. lolloctl, `content-tag` and `publish.yml` all read it. |
+| `images` | The images `publish.yml` publishes, one per line: the name, the build context, the shared context (`lollo-common`) and the Compose services, comma-separated (one image can run as several: `pipelock` is both `lollo-pipelock` and `lollo-browser-pipelock`). lolloctl, `content-tag` and `publish.yml` all read it. |
 | `content-tag` | `release/content-tag <image>` prints the image's content tag: a hash of its build context and shared context (docs, tests, caches and the top-level names its `.dockerignore` lists left out), its name, and `../REBUILD`. |
 | `dev-tag` | `release/dev-tag <branch>` prints `vX.Y.Z-dev.<slug>`, the name of the branch's dev builds without their number ([Dev builds](#dev-builds)). |
 | `lolloctl.Dockerfile` | The `lolloctl` image: Debian with `curl`, `jq`, `openssl`, `dig` and `flock`; the Docker CLI, Compose and Buildx from Docker's own `docker:<version>-cli` image, pinned by digest; and this repo's runtime files, with `RELEASE`. Built from the repo root. |

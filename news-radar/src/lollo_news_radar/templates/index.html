@@ -12,15 +12,17 @@
 {% endfor %}
 {% if awaiting or moves %}
 <h2>Waiting for you</h2>
-<p class="muted">An agent set these up. Nothing here reaches an agent's turn until you confirm it: check the sites it reads, then confirm, or delete it.</p>
+<p class="muted">An agent set these up. Nothing here reaches an agent's turn until you confirm it: check the web addresses it reads, then confirm, or delete it. Names are what the agents call themselves.</p>
 <ul class="items">
   {% for a in awaiting %}
   {% set m = a.monitor %}
   <li class="item" id="m-{{ m.id }}">
     <div class="item-main">
       <span class="item-name">{{ m.name }} <span class="pill warn">To confirm</span></span>
-      <span class="item-desc">Set up by {{ a.agent }} &middot; {{ describe(m.schedule) }} &middot; Reports: {{ where_reports_go(m) }}</span>
-      <span class="item-desc">Reads: {% for s in a.sources %}{{ s.name }} ({{ s.site or "no site" }}{% if s.new %}, <strong>new site</strong>{% endif %}){% if not loop.last %}, {% endif %}{% endfor %}</span>
+      <span class="item-desc">Set up by an agent that calls itself &ldquo;{{ a.agent }}&rdquo; &middot; {{ describe(m.schedule) }} &middot; Reports: {{ where_reports_go(m) }}</span>
+      {% for s in a.sources %}
+      <span class="item-desc">Reads {{ s.name }}: <code>{{ s.url or "no address" }}</code> ({{ s.site or "no site" }}{% if s.new %}, <strong>new site</strong>{% endif %}{% if s.new_url %}, <strong>new address</strong>{% endif %})</span>
+      {% endfor %}
     </div>
     <form method="post" action="{{ base }}/m/{{ m.id }}/confirm" class="item-action">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -36,18 +38,20 @@
   {% for mv in moves %}
   <li class="item">
     <div class="item-main">
-      <span class="item-name">Source {{ mv.name }} <span class="pill warn">New site</span></span>
-      <span class="item-desc">An agent wants it to read {{ mv.after or "another site" }} instead of {{ mv.before or "its site" }}: {{ mv.url }}</span>
-      {% if mv.used_by %}<span class="item-desc">Used by: {{ mv.used_by | join(", ") }}. Until you confirm, it keeps reading the site it had.</span>{% endif %}
+      <span class="item-name">Source {{ mv.name }} <span class="pill warn">New address</span>{% if mv.new_site %} <span class="pill warn">New site</span>{% endif %}</span>
+      <span class="item-desc">An agent wants it to read a new address{% if mv.after_site %} on {{ mv.after_site }}{% endif %}{% if mv.new_site %}, a site you have not confirmed{% endif %}.</span>
+      <span class="item-desc">Now: <code>{{ mv.before or "no address" }}</code></span>
+      <span class="item-desc">New: <code>{{ mv.after or "no address" }}</code></span>
+      {% if mv.used_by %}<span class="item-desc">Used by: {{ mv.used_by | join(", ") }}. Until you confirm, it keeps reading the address it had.</span>{% endif %}
     </div>
     <form method="post" action="{{ base }}/s/{{ mv.name }}/move/confirm" class="item-action">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="shown" value="{{ mv.shown }}">
-      <button type="submit" class="button" aria-label="Confirm the new site of {{ mv.name }}">Confirm</button>
+      <button type="submit" class="button" aria-label="Confirm the new address of {{ mv.name }}">Confirm</button>
     </form>
     <form method="post" action="{{ base }}/s/{{ mv.name }}/move/discard" class="item-action">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button type="submit" class="button ghost" aria-label="Discard the new site of {{ mv.name }}">Discard</button>
+      <button type="submit" class="button ghost" aria-label="Discard the new address of {{ mv.name }}">Discard</button>
     </form>
   </li>
   {% endfor %}

@@ -1,0 +1,51 @@
+# Merged by lolloctl on top of upstream/docker/compose.yml for every stack,
+# whatever the profiles (agents-leave-only-through-pipelock).
+#
+# Two internal networks, so that with the lollo-pipelock profile the app-server's
+# network namespace (letta-code, the agents' shells, the BFF and channel-gateway,
+# which share it) can leave `default`, whose route out any process could use,
+# and keep reaching what it needs:
+#   agents           the services agents, the BFF and the lollo executor call
+#                    inside the stack; pipelock-proxy.yml adds lollo-pipelock,
+#                    their only way out (pipelock.yml puts it here).
+#   lettuce-ingress  cloudflared and the app-server only, so the tunnel reaches
+#                    the BFF without sharing a network with the sidecars.
+# Every member keeps `default` here: without the profile nothing changes, and
+# pipelock-proxy.yml takes `default` away from the app-server alone. The
+# membership does not depend on the profile, so turning lollo-pipelock on or off
+# never recreates the vault (which would lock it).
+#
+# This adds networks to upstream services (cloudflared, searxng, ddg-mcp,
+# google-mcp, the app-server) instead of restricting them: a named exception in
+# compose/README.md ("Rules"). Naming a service's networks drops the implicit
+# `default`, so each list names it. `lolloctl check` holds both networks
+# internal and, with the profile, who joins them (check_pipelock).
+services:
+  app-server:
+    networks: [default, agents, lettuce-ingress]
+  cloudflared:
+    networks: [default, lettuce-ingress]
+  searxng:
+    networks: [default, agents]
+  ddg-mcp:
+    networks: [default, agents]
+  google-mcp:
+    networks: [default, agents]
+  lollo-vault:
+    networks: [default, agents]
+  lollo-gmail-triggers:
+    networks: [default, agents]
+  lollo-news-radar:
+    networks: [default, agents]
+  lollo-outlook:
+    networks: [default, agents]
+  lollo-browser:
+    networks: [default, agents]
+  landing:
+    networks: [default, agents]
+
+networks:
+  agents:
+    internal: true
+  lettuce-ingress:
+    internal: true
