@@ -67,13 +67,13 @@ A new table `monitor_urls (monitor_id, url)` holds, for each monitor, the normal
 Replace `identity_provider_login` with two functions in `kinds.py`:
 
 - `google_family(host)`: true for `gmail.com`, `googlemail.com`, `youtube.com`, and any host whose registrable part is `google.<tld>` or `google.<sld>.<cc>` (`google.com`, `google.co.uk`, `google.com.br`), subdomains included.
-- `own_identity_login(kind, fields, allowed_users)`: true when (a) a login's websites are all empty or any is Google-family, and its username normalised is empty or in `allowed_users`; or (b) any kind's notes or custom fields mention a Google-family host and contain an address that normalises into `allowed_users`.
+- `own_identity_login(kind, fields, allowed_users)`: true when (a) any of a login's websites is Google-family and its username normalised is empty or in `allowed_users`; (b) a login has no website and its username normalised is in `allowed_users`; or (c) any kind's notes or custom fields mention a Google-family host and contain an address that normalises into `allowed_users`.
 
 Normalisation: trim and lower-case; for `gmail.com` and `googlemail.com`, drop dots and a `+` suffix in the local part and use `gmail.com`; for other domains, drop a `+` suffix. `allowed_users` is normalised the same way once at start.
 
 `request` checks it right after the secret lookup, before the "share without asking" branch and before a pending request is created. The refusal is `{"status": "refused", "error": ...}` like the vault's other refusals, so the agent skill's handling does not change; the vault's audit log gets an entry. The approval page's existing warning stays for Google-family logins that the predicate does not refuse.
 
-*Why "no website" and "no username" count:* an item imported without a URL, or a Google item with the username elsewhere, is the case the audit's test showed was missed; the person can unblock a non-Google item by adding its website.
+*Why "no website" and "no username" count:* an item imported without a URL, or a Google item with the username elsewhere, is the case the audit's test showed was missed; the person can unblock a non-Google item by adding its website. They count separately, never together: a login with neither a website nor a username is a password-only secret (an API key, a Wi-Fi password, a PIN) that people share with agents today, and refusing it would take that away.
 
 *Why not refuse on the username alone:* people use their own address as the username on most sites; that would refuse ordinary logins.
 

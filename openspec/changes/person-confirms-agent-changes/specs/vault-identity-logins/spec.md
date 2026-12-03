@@ -20,7 +20,7 @@ When an agent asks to share private fields of a login for a Google-family site t
 ## ADDED Requirements
 
 ### Requirement: The person's own Google login is never shared with agents
-The vault SHALL refuse every agent request for private fields of a secret that is the sign-in of a person the stack admits: a login for a Google-family site, or with no website, whose normalised username is in `ALLOWED_USERS` or is empty; or any secret whose notes or custom fields hold both a Google-family address and an `ALLOWED_USERS` address. It SHALL refuse before asking the person and whatever the secret's "Agents may use it without asking" says.
+The vault SHALL refuse agents the private fields of an admitted person's own sign-in, before asking the person and whatever "Agents may use it without asking" says: a login for a Google-family site whose normalised username is empty or in `ALLOWED_USERS`; a login with no website whose normalised username is in `ALLOWED_USERS`; or a secret whose notes or custom fields hold both a Google-family address and an `ALLOWED_USERS` address.
 
 #### Scenario: The person's Gmail login
 - **WHEN** `ALLOWED_USERS` holds `alfred@gmail.com` and an agent requests the password of a login for `https://accounts.google.com/` with username `Alfred@Gmail.com`
@@ -41,6 +41,10 @@ The vault SHALL refuse every agent request for private fields of a secret that i
 #### Scenario: The person's address with no website
 - **WHEN** a login has no website and its username is `hal@example.com`, which is in `ALLOWED_USERS`
 - **THEN** it is refused, and adding the right website to the secret makes it shareable again if that site is not Google's
+
+#### Scenario: A password-only login
+- **WHEN** a login has neither a website nor a username, such as an API key or a Wi-Fi password
+- **THEN** it is not refused, and a request for it asks the person as any other login
 
 #### Scenario: The person's address on another site
 - **WHEN** a login for `https://shop.test/` has the username `alfred@gmail.com`
