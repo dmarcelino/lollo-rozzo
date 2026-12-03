@@ -76,10 +76,13 @@ class Settings:
         )
         if not allowed:
             raise ConfigError("ALLOWED_USERS is required")
+        team = required("CF_ACCESS_TEAM_DOMAIN")
         return cls(
-            team_domain=required("CF_ACCESS_TEAM_DOMAIN"),
+            team_domain=team,
             audience=required("CF_ACCESS_AUD"),
-            issuer=required("CF_ACCESS_ISSUER"),
+            # Empty in every stack.env today: the team domain's issuer, as the
+            # other lollo services do.
+            issuer=env.get("CF_ACCESS_ISSUER", "").strip() or f"https://{team}.cloudflareaccess.com",
             allowed_users=allowed,
             public_origin=required("PUBLIC_ORIGIN"),
             secret=secret,
