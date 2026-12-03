@@ -22,9 +22,9 @@
       "sources": [{ "path": "docs/code-server.md", "line": 42, "label": "sign-in on every request" }] },
     { "id": "editor", "type": "frontend", "label": "Editor (VS Code)", "sublabel": "Restricted Mode: runs nothing", "pos": [740, 150], "size": [180, 62],
       "sources": [{ "path": "docs/code-server.md", "line": 38, "end_line": 38, "label": "never trusts a workspace" }] },
-    { "id": "shell", "type": "backend", "label": "Shell", "sublabel": "terminals and git", "pos": [1010, 150], "size": [150, 62],
+    { "id": "shell", "type": "backend", "label": "Shell", "sublabel": "terminal and git", "tag": "Source Control: no repo hooks", "pos": [1010, 150], "size": [190, 62],
       "sources": [{ "path": "docs/code-server.md", "line": 40, "end_line": 40, "label": "git and terminals run here" }] },
-    { "id": "internet", "type": "external", "label": "Internet", "sublabel": "direct, not through pipelock", "pos": [1000, 20], "size": [170, 62],
+    { "id": "internet", "type": "external", "label": "Internet, host network", "sublabel": "direct, not through pipelock", "pos": [1010, 20], "size": [190, 62],
       "sources": [{ "path": "docs/code-server.md", "line": 41, "label": "reaches the internet directly" }] },
     { "id": "workspaces", "type": "database", "label": "Workspaces", "sublabel": "/work/<agent-id>", "pos": [740, 310], "size": [180, 62],
       "sources": [{ "path": "docs/code-server.md", "line": 16, "label": "the agents' folders" }] },
@@ -44,6 +44,7 @@
   "cards": [
     { "dot": "rose", "title": "One rule", "items": ["Nothing an agent wrote ever runs in the editor", "Never choose \"Trust\" for a folder: the browser remembers it, and the editor can't undo it"] },
     { "dot": "emerald", "title": "The shell is as strong as an agent", "items": ["The agents' tools and the workspaces, nothing else", "No sign-in token, no Google token, no credentials, no way to Lettuce or the vault"] },
-    { "dot": "slate", "title": "What it does not cover", "items": ["A bug in code-server or a kept built-in could still run script in the editor's tab, on the lollo's address"] }
+    { "dot": "cyan", "title": "Source Control's git", "items": ["Runs in the shell, and runs nothing a repository names: no hooks, filters, diff or merge drivers, fsmonitor", "git in the terminal runs them, as git does anywhere: commit there when you want a repository's hooks"] },
+    { "dot": "slate", "title": "What it does not cover", "items": ["A bug in code-server or a kept built-in could still run script in the editor's tab, on the lollo's address", "The shell's traffic is in no receipt, and code an agent wrote can read what you type in the terminal"] }
   ]
 }

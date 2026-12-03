@@ -14,12 +14,23 @@ lolloctl audit alfred --verbose   # every change in the app-server container too
 - skills, scheduled jobs (`system-cron`) and Settings -> MCP entries that lollo did not install and you have not accepted, with the first lines of each job;
 - changes in the app-server container under places that run code: `/etc/cron.d`, `/etc/ld.so.preload`, the shell's start-up files, the binary directories and `/usr/local/lib`, where letta-code lives.
 
-It exits 0 when it finds nothing, 1 with findings and 2 when it could not run. `status`, `up`, `skills` and `backup` print its one-line summary. It is a picture at one moment, not a guard: an agent can change a file right after.
+It exits 0 when it finds nothing, 1 with findings and 2 when it could not run. `status`, `up`, `skills` and `backup` print its one-line summary. It is a picture at one moment, not a guard: an agent can change a file right after. When a folder holds more entries than it reads, it says so as a finding, never "nothing to report".
+
+**What the audit does not read.** letta-code also loads code and settings from places the audit does not look at, so "nothing to report" does not mean the stack is clean. Look at these yourself (`lolloctl shell alfred`), with the person:
+- letta-code's mods, in `/root/.letta/mods/`, and each agent's own mods, kept in its memory;
+- the memory repository's git configuration, whose hooks or remote run or push on every memory commit;
+- skills in an agent's or a project's own scope, beside the global `/root/.letta/skills/` the audit reads;
+- scheduled turns, in `/root/.letta/crons.json`;
+- hooks in letta-code's settings files, which run before tool calls;
+- each conversation's permission mode, in `/root/.letta/remote-settings.json`;
+- `mcpServers` in `/root/.letta/settings.json`;
+- the coding CLIs' configuration (Claude Code, Codex), and tools an agent put on `PATH`;
+- the code editor's shell and `channel-gateway` containers, whose changes it does not list.
 
 Then look at what the agents did:
 - the person's conversations and Lettuce's **Runs** pane (background commands and subagents);
 - the vault's audit page (`<lollo>/vault/audit`), which lists every value released and to which agent;
-- with `lollo-pipelock`, the hosts the agents reached: `lolloctl receipts alfred` ([egress-firewall.md](egress-firewall.md#reading-the-receipts)). It sees only what went through it; an agent can go around it.
+- with `lollo-pipelock`, the hosts the agents reached: `lolloctl receipts alfred` ([egress-firewall.md](egress-firewall.md#reading-the-receipts)). With that profile pipelock is the only way out of the agents' container; for HTTPS it names the host, never what was sent. It is not every host agents reached when the code editor runs (its shell, where agent code can run, has a direct route out that pipelock does not record) or `google-mcp` does (the `google` profile: mail sent and attachments fetched through it go out on its own route). `lolloctl receipts alfred --browser` lists the browser's.
 
 An entry you recognise (a skill the person installed, a job they asked for) is accepted once, bound to its contents: `lolloctl audit alfred --accept skill:<name>` (or `cron:<file>`, `mcp:<server>`, `diff:<path>`). If it changes later, `audit` reports it again. Lollo's own skills and the executor are never accepted; `skills` and `up` put them back.
 
@@ -41,9 +52,9 @@ lolloctl audit alfred
 - an unknown skill or scheduled job: `lolloctl shell alfred`, then delete it under `/root/.letta/skills/` or `/root/.letta/system-cron/` (and its copy in `/etc/cron.d/`);
 - an MCP entry: the person removes it in **Settings -> MCP**.
 
-Run `lolloctl audit alfred` again until it reports only what you accept. Memory and conversations can hold the injected instructions too: read the agents' memory with the person, and delete conversations or agents you no longer trust.
+Run `lolloctl audit alfred` again until it reports only what you accept, then look at the places it does not read (step 1). Memory and conversations can hold the injected instructions too, and memory can hold code: an agent's mods and the memory repository's git configuration. Read the agents' memory with the person, those included, and delete conversations or agents you no longer trust.
 
-**Restore a backup** taken before the suspected start ([operations.md](operations.md#restoring)), then `lolloctl up alfred && lolloctl skills alfred` and `lolloctl audit alfred`. A backup never holds lollo's skills or executor, so those come from the code; anything else the agent changed before that backup comes back with it.
+**Restore a backup** taken before the suspected start ([operations.md](operations.md#restoring)), then `lolloctl up alfred && lolloctl skills alfred` and `lolloctl audit alfred`. A backup never holds lollo's skills or executor, so those come from the code; anything else the agent changed before that backup comes back with it. That includes the agents' memory and workspaces as they were, with any code they held (mods, git hooks and configuration, a workspace's tool settings): read them as in the step above before the agents' first turn.
 
 ## 4. Rotate
 Rotate what the agents could read: anything in the app-server or the folders it mounts (`state/letta-home`, `state/letta-data`, the workspaces, the agents' tools and `state/task-logs`, the background commands' output).
@@ -52,6 +63,7 @@ Rotate what the agents could read: anything in the app-server or the folders it 
 - **The lollo executor's token** (`LOLLO_EXECUTOR_TOKEN`), which agents can read by design: delete its line in `stacks/alfred/stack.env`, then `lolloctl up alfred`, which makes a new one and gives it to the executor, Gmail triggers, News Radar and the landing page.
 - **Vault values** released to an agent since the suspected start (the vault's audit page lists them): change those passwords, cards or codes at their sites. Values never released stayed encrypted in the vault, out of the agents' reach.
 - **The browser's kept sign-ins**, if an agent may have used them to change something on a site: forget them on the browser's **Sites** page and sign out of that site's other sessions there.
+- **Apps with access to the person's Google account**, if the browser kept a Google sign-in: an agent could have used it to give an app access to the account ("Sign in with Google", an access request), which outlives every rotation here. The person reviews the third-party apps and services connected to their Google Account, in its **Security** settings *(may differ)*, and removes what they do not recognise.
 - **The Telegram bot**, with the `telegram` profile, if its token was in the agents' reach: make a new one with BotFather.
 
 What the agents could not read, and needs no rotation for this: `stack.env` and the Cloudflare tunnel token (on the host), the Cloudflare API token, the vault's data and passphrase, the browser's stored sign-ins, Lettuce's Google tokens (only the BFF, `google-mcp` and Gmail triggers mount them; agents use them only through those tools), and each notification sender's token. If you suspect the host itself, rotate those too, as in [Moving to another host](operations.md#moving-to-another-host).

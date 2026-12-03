@@ -4,18 +4,35 @@
 <h1>Sites</h1>
 {% if confirm_idp %}
 <section class="banner warn stack" role="alert">
-  <p><strong>Keeping {{ confirm_idp.site }} signed in also signs agents in to every site that offers "Sign in with
-    Google".</strong> Every agent of this stack could then sign in to those sites as you, without asking you or the
-    vault. Nothing is saved until you confirm.</p>
+  {% if confirm_idp.ask_keep %}
+  <p><strong>Keeping {{ confirm_idp.site }} signed in lets every agent of this stack sign in as you to sites that offer
+    "Sign in with Google", without asking you or the vault.</strong> Agents can open only Google's sign-in pages with
+    it. Your Gmail, Drive and account settings stay closed unless you also turn on "Agents may use the whole Google
+    account". Nothing is saved until you confirm.</p>
+  {% endif %}
+  {% if confirm_idp.ask_whole %}
+  <p><strong>With the whole account, every agent of this stack can open your Gmail, Drive and Google account settings
+    in the browser, as you, without asking you or the vault.</strong> The limits you set for Lettuce's Google
+    connection (such as allowed recipients) do not apply in the browser. Nothing is saved until you confirm.</p>
+  {% endif %}
   <form method="post" action="{{ base }}/sites" class="stack">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="site" value="{{ confirm_idp.site }}">
     <input type="hidden" name="keep_signed_in" value="on">
     {% if confirm_idp.may_checkout %}<input type="hidden" name="may_checkout" value="on">{% endif %}
+    {% if confirm_idp.whole_account %}<input type="hidden" name="whole_account" value="on">{% endif %}
     {% if confirm_idp.add %}<input type="hidden" name="add" value="1">{% endif %}
+    {% if confirm_idp.kept_confirmed %}<input type="hidden" name="confirm_identity_provider" value="on">{% endif %}
+    {% if confirm_idp.ask_keep %}
     <label><input type="checkbox" name="confirm_identity_provider" required> I understand: keep {{ confirm_idp.site }}
       signed in for every agent</label>
-    <div class="form-actions"><button class="button">Keep signed in</button>
+    {% endif %}
+    {% if confirm_idp.ask_whole %}
+    <label><input type="checkbox" name="confirm_whole_account" required> I understand: every agent may use my whole
+      Google account in the browser</label>
+    {% endif %}
+    <div class="form-actions"><button class="button">{% if confirm_idp.ask_keep %}Keep signed in{% else %}Permit the
+      whole account{% endif %}</button>
       <a class="button ghost" href="{{ base }}/sites">Cancel</a></div>
   </form>
 </section>
@@ -35,6 +52,13 @@
       <strong>{{ s.site }}</strong>
       <label><input type="checkbox" name="keep_signed_in"{% if s.keep_signed_in %} checked{% endif %}> Keep me signed in</label>
       <label><input type="checkbox" name="may_checkout"{% if s.may_checkout %} checked{% endif %}> Agents may finish checkouts</label>
+      {% if s.site in identity_providers and s.keep_signed_in %}
+      <label><input type="checkbox" name="whole_account"{% if s.whole_account %} checked{% endif %}> Agents may use the
+        whole Google account (Gmail, Drive, account settings)</label>
+      <p class="muted small">{% if s.whole_account %}Agents can open your Gmail, Drive and account settings in the
+        browser, outside the limits of Lettuce's Google connection.{% else %}Off: agents can use this sign-in only on
+        Google's sign-in pages, to sign in to other sites.{% endif %}</p>
+      {% endif %}
       <p class="muted small">{% if s.saved_at %}Sign-in saved {{ s.saved_at|time }}{% else %}No sign-in saved{% endif %}</p>
       <div class="form-actions"><button class="button ghost">Save</button></div>
     </form>

@@ -190,3 +190,72 @@ async def test_forgotten_and_kept_again_is_not_resurrected_by_an_open_task(env, 
     sessions.set_keep_signed_in("example.com", True)
     await env.call("end_task", {"task": b})
     assert not list((env.data / "signins").glob("*.json"))
+
+
+# ── the whole-account setting and the limited sites (limit-kept-google-sign-in) ──
+
+
+def google_cookie():
+    return {"name": "sid", "value": "v", "domain": ".google.com", "path": "/", "expires": -1}
+
+
+async def test_sessions_whole_account_is_for_a_kept_identity_provider_only(tmp_path):
+    from lollo_browser.sessions import Sessions, SiteError
+
+    s = Sessions(tmp_path)
+    with pytest.raises(SiteError):
+        s.set_whole_account("shop.test", True)
+    s.set_keep_signed_in("shop.test", True)
+    with pytest.raises(SiteError):
+        s.set_whole_account("shop.test", True)
+    # Not kept: refused.
+    with pytest.raises(SiteError):
+        s.set_whole_account("google.com", True)
+    assert not s.setting("google.com").whole_account
+    s.set_keep_signed_in("google.com", True)
+    assert not s.setting("google.com").whole_account  # off until the person turns it on
+    assert s.set_whole_account("accounts.google.com", True).whole_account
+    assert s.set_whole_account("google.com", False).whole_account is False
+    # Not keeping, forgetting and forgetting all turn it off.
+    for clear in (
+        lambda: s.set_keep_signed_in("google.com", False),
+        lambda: s.forget("google.com"),
+        lambda: s.forget_all(),
+    ):
+        s.set_keep_signed_in("google.com", True)
+        s.set_whole_account("google.com", True)
+        clear()
+        s.set_keep_signed_in("google.com", True)
+        assert not s.setting("google.com").whole_account
+    # A tampered settings file can't give another site the switch.
+    path = tmp_path / "settings.json"
+    data = json.loads(path.read_text())
+    data["sites"]["shop.test"] = {"keep_signed_in": True, "whole_account": True}
+    path.write_text(json.dumps(data))
+    assert not s.setting("shop.test").whole_account
+
+
+async def test_sessions_initial_state_reports_the_limited_identity_providers(tmp_path):
+    from lollo_browser.sessions import Sessions
+
+    s = Sessions(tmp_path)
+    # Not kept: nothing loaded, nothing limited.
+    assert s.initial_state() == (None, frozenset(), frozenset())
+    s.set_keep_signed_in("google.com", True)
+    s.set_keep_signed_in("example.com", True)
+    # Kept, but no sign-in saved yet: not loaded, so not limited.
+    assert s.initial_state()[1:] == (frozenset(), frozenset())
+    s.save({"cookies": [google_cookie(), {**google_cookie(), "domain": "example.com"}], "origins": []},
+           {"google.com", "example.com"})
+    # Kept and limited.
+    _, loaded, limited = s.initial_state()
+    assert loaded == {"google.com", "example.com"} and limited == {"google.com"}
+    # Kept and permitted.
+    s.set_whole_account("google.com", True)
+    _, loaded, limited = s.initial_state()
+    assert loaded == {"google.com", "example.com"} and limited == frozenset()
+    # Settings written before this change, without the key: limited, still loaded.
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"v": 1, "sites": {"google.com": {"keep_signed_in": True}}}))
+    state, loaded, limited = s.initial_state()
+    assert loaded == {"google.com"} and limited == {"google.com"} and state["cookies"][0]["domain"] == ".google.com"

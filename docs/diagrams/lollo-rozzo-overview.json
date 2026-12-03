@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "b537162f494aa3bef69c0d6af8cefe38f99b552e"
+      "revision": "f9102cf420716fbe184a5c4056390d6b6fd63a87"
     }
   },
   "components": [
@@ -102,8 +102,8 @@
         },
         {
           "path": "lib/cloudflare.sh",
-          "line": 155,
-          "end_line": 174,
+          "line": 164,
+          "end_line": 188,
           "label": "tunnel ingress"
         },
         {
@@ -130,13 +130,13 @@
       "sources": [
         {
           "path": "compose/hardening.yml",
-          "line": 33,
-          "end_line": 35
+          "line": 39,
+          "end_line": 42
         },
         {
           "path": "compose/pipelock-proxy.yml",
-          "line": 49,
-          "end_line": 51,
+          "line": 92,
+          "end_line": 94,
           "label": "proxied by pipelock"
         }
       ]
@@ -185,20 +185,20 @@
       "sources": [
         {
           "path": "compose/hardening.yml",
-          "line": 18,
-          "end_line": 25,
+          "line": 23,
+          "end_line": 30,
           "label": "hardening"
         },
         {
           "path": "lolloctl",
-          "line": 389,
-          "end_line": 399,
+          "line": 401,
+          "end_line": 411,
           "label": "sync_executor"
         },
         {
           "path": "compose/doc-tools.yml",
           "line": 26,
-          "end_line": 37,
+          "end_line": 39,
           "label": "tools mount and network"
         }
       ]
@@ -219,13 +219,13 @@
       "sources": [
         {
           "path": "compose/hardening.yml",
-          "line": 36,
-          "end_line": 38
+          "line": 43,
+          "end_line": 46
         },
         {
           "path": "compose/pipelock-proxy.yml",
-          "line": 46,
-          "end_line": 48,
+          "line": 89,
+          "end_line": 91,
           "label": "proxied by pipelock"
         }
       ]
@@ -234,7 +234,7 @@
       "id": "pipelock",
       "type": "security",
       "label": "lollo-pipelock",
-      "sublabel": "egress proxy",
+      "sublabel": "agents' only way out",
       "pos": [
         1050,
         260
@@ -247,14 +247,14 @@
         {
           "path": "compose/pipelock.yml",
           "line": 1,
-          "end_line": 33,
+          "end_line": 55,
           "label": "service"
         },
         {
           "path": "compose/pipelock-proxy.yml",
           "line": 1,
-          "end_line": 45,
-          "label": "who follows the proxy"
+          "end_line": 30,
+          "label": "the only way out"
         }
       ]
     },
@@ -265,7 +265,7 @@
       "sublabel": "Gmail, Calendar",
       "pos": [
         1050,
-        760
+        880
       ],
       "size": [
         130,
@@ -274,8 +274,8 @@
       "sources": [
         {
           "path": "compose/hardening.yml",
-          "line": 39,
-          "end_line": 41
+          "line": 47,
+          "end_line": 50
         }
       ]
     },
@@ -286,7 +286,7 @@
       "sublabel": "lollo_shared",
       "pos": [
         1050,
-        520
+        640
       ],
       "size": [
         130,
@@ -314,7 +314,7 @@
       "sublabel": "lollo-doc-tools-*",
       "pos": [
         1050,
-        640
+        760
       ],
       "size": [
         130,
@@ -329,8 +329,8 @@
         },
         {
           "path": "lolloctl",
-          "line": 495,
-          "end_line": 502,
+          "line": 532,
+          "end_line": 539,
           "label": "image lolloctl builds"
         }
       ]
@@ -394,7 +394,7 @@
         {
           "path": "compose/gmail-triggers.yml",
           "line": 1,
-          "end_line": 55
+          "end_line": 58
         }
       ]
     },
@@ -415,7 +415,7 @@
         {
           "path": "compose/news-radar.yml",
           "line": 1,
-          "end_line": 59
+          "end_line": 62
         }
       ]
     },
@@ -449,8 +449,8 @@
       "sources": [
         {
           "path": "compose/browser.yml",
-          "line": 57,
-          "end_line": 94,
+          "line": 63,
+          "end_line": 103,
           "label": "the service"
         }
       ]
@@ -471,15 +471,37 @@
       "sources": [
         {
           "path": "compose/browser.yml",
-          "line": 28,
-          "end_line": 55,
+          "line": 32,
+          "end_line": 61,
           "label": "the engine"
         },
         {
           "path": "compose/browser.yml",
-          "line": 103,
-          "end_line": 107,
+          "line": 133,
+          "end_line": 137,
           "label": "internal network"
+        }
+      ]
+    },
+    {
+      "id": "browser-pipelock",
+      "type": "security",
+      "label": "browser pipelock",
+      "sublabel": "the engine's way out",
+      "pos": [
+        1050,
+        500
+      ],
+      "size": [
+        130,
+        62
+      ],
+      "sources": [
+        {
+          "path": "compose/browser.yml",
+          "line": 105,
+          "end_line": 131,
+          "label": "browser role, no private hosts"
         }
       ]
     },
@@ -565,14 +587,14 @@
       "sources": [
         {
           "path": "docs/architecture.md",
-          "line": 53,
+          "line": 54,
           "label": "the stack's data",
-          "end_line": 72
+          "end_line": 76
         },
         {
           "path": "compose/code-server.yml",
-          "line": 127,
-          "end_line": 130,
+          "line": 134,
+          "end_line": 137,
           "label": "shell mounts"
         }
       ]
@@ -590,7 +612,7 @@
     },
     {
       "kind": "security-group",
-      "label": "app-server network namespace",
+      "label": "app-server namespace (internal)",
       "wraps": [
         "bff",
         "appserver"
@@ -633,7 +655,8 @@
       "kind": "security-group",
       "label": "browser network (internal)",
       "wraps": [
-        "engine"
+        "engine",
+        "browser-pipelock"
       ],
       "pad": 14
     }
@@ -746,7 +769,8 @@
     {
       "from": "appserver",
       "to": "pipelock",
-      "label": "proxy"
+      "label": "only way out",
+      "variant": "security"
     },
     {
       "from": "appserver",
@@ -792,7 +816,7 @@
     },
     {
       "from": "engine",
-      "to": "pipelock",
+      "to": "browser-pipelock",
       "label": "every request",
       "variant": "security"
     },
@@ -825,8 +849,8 @@
         "Lollo services accept only the lollo's Access application (CF_LOLLO_AUD), never Lettuce's JWT.",
         "lollo-notifications alone holds the lollo's push key; the vault and the browser each send through it with a token only they and it hold, never the app-server.",
         "The code editor runs nothing agents wrote; its terminals are SSH sessions into the shell, which is no stronger than an agent.",
-        "Pipelock is advisory: the stack network keeps its direct route out. The browser's engine is the exception: on its internal network, pipelock is its only way out.",
-        "lollo-news-radar fetches public websites directly, public addresses only (not drawn).",
+        "With lollo-pipelock, the app-server's namespace is on internal networks only and lollo-pipelock is its one way out, SSH included; the browser's engine leaves only through its own pipelock, which reaches no private host.",
+        "lollo-news-radar fetches public websites through lollo-pipelock, public addresses only (not drawn).",
         "Chromium's sandbox stays on in the browser's engine, which holds no data and obeys only lollo-browser."
       ]
     },
@@ -834,7 +858,7 @@
       "dot": "amber",
       "title": "Volumes not drawn",
       "items": [
-        "vault-data: only lollo-vault. pipelock-data: only lollo-pipelock. news-radar-data: only lollo-news-radar. notifications-data: only lollo-notifications. browser-data: only lollo-browser, never backed up.",
+        "vault-data: only lollo-vault. pipelock-data: only lollo-pipelock. browser-pipelock-data: only lollo-browser-pipelock. news-radar-data: only lollo-news-radar. notifications-data: only lollo-notifications. browser-data: only lollo-browser, never backed up.",
         "google-creds: the BFF, google-mcp, and lollo-gmail-triggers read-only.",
         "code-server-sock, code-server-data, code-exec-keys: only the code editor's services.",
         "state/lollo/gmail-triggers: only lollo-gmail-triggers, outside every app-server mount."
@@ -846,7 +870,7 @@
       "items": [
         "lollo-*: this repo's extras; lollo starts with any lollo page profile, lollo-notifications with lollo-vault or lollo-browser. lollo-browser needs lollo-pipelock.",
         "search (searxng, ddg-mcp), google (google-mcp), cloudflared (required): upstream's.",
-        "Not drawn: channel-gateway (upstream's telegram profile), which also shares the app-server's namespace."
+        "Not drawn: channel-gateway (upstream's telegram profile, refused with lollo-pipelock until its client follows the proxy), which also shares the app-server's namespace."
       ]
     }
   ]

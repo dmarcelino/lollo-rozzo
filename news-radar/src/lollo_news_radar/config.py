@@ -100,11 +100,15 @@ MAX_DAYS_AHEAD = 366
 # Text from the web, per field, as it is stored and reported.
 MAX_FIELD = 300
 MAX_SUMMARY = 600
+# What decoding a field reads at most: far above MAX_SUMMARY, so the parse is bounded.
+MAX_DECODE = 64 * 1024
 MAX_URL = 2000
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 DURATION = re.compile(r"([1-9][0-9]{0,4})([mhd])")
 TIME_OF_DAY = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
+# NEWS_RADAR_PROXY: compose/pipelock-proxy.yml's http://lollo-pipelock:8888.
+PROXY_URL = re.compile(r"http://[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?:[0-9]{1,5}")
 
 
 class ConfigError(Exception):
@@ -151,6 +155,9 @@ class Settings:
     min_interval: int = 3600
     max_sources: int = 100
     max_monitors: int = 50
+    # The agents' pipelock (http://host:port), with the lollo-pipelock profile;
+    # empty: connect directly, to public addresses only.
+    proxy: str = ""
 
     @property
     def db_path(self) -> str:
@@ -207,6 +214,9 @@ class Settings:
             raise ConfigError(f"NEWS_RADAR_MIN_INTERVAL: {e}") from e
         if not 300 <= interval <= 7 * 86400:
             raise ConfigError("NEWS_RADAR_MIN_INTERVAL must be from 5m to 7d")
+        proxy = env.get("NEWS_RADAR_PROXY", "").strip()
+        if proxy and not PROXY_URL.fullmatch(proxy):
+            raise ConfigError("NEWS_RADAR_PROXY must be http://<host>:<port>")
         return cls(
             team_domain=team,
             audience=required("CF_ACCESS_AUD"),
@@ -221,4 +231,5 @@ class Settings:
             min_interval=interval,
             max_sources=number("NEWS_RADAR_MAX_SOURCES", 100, 1, 1000),
             max_monitors=number("NEWS_RADAR_MAX_MONITORS", 50, 1, 500),
+            proxy=proxy,
         )

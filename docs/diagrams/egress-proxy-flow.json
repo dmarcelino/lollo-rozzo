@@ -2,7 +2,7 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Egress proxy: what passes pipelock, and what goes around it",
+    "title": "Egress proxy: pipelock is the agents' only way out",
     "output": "docs/diagrams/egress-proxy-flow.html",
     "locale": "en",
     "quality_profile": "showcase",
@@ -10,52 +10,32 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "55339f6690baf6425b2687fc0aac98856aabb304"
+      "revision": "f9102cf420716fbe184a5c4056390d6b6fd63a87"
     }
   },
   "components": [
     {
-      "id": "tools",
+      "id": "inside",
       "type": "backend",
-      "label": "letta-code, agents' tools",
-      "sublabel": "model calls, Claude Code, npm, git, curl",
-      "pos": [
-        40,
-        40
-      ],
-      "size": [
-        220,
-        62
-      ],
+      "label": "Services in the stack",
+      "sublabel": "vault, Gmail triggers, browser, search",
+      "pos": [40, 40],
+      "size": [220, 62],
       "sources": [
-        {
-          "path": "docs/egress-firewall.md",
-          "line": 17,
-          "end_line": 22,
-          "label": "proxy settings"
-        }
+        { "path": "docs/egress-firewall.md", "line": 27, "end_line": 35, "label": "reached on an internal network" },
+        { "path": "docs/egress-firewall.md", "line": 39, "end_line": 42, "label": "never through pipelock" }
       ]
     },
     {
-      "id": "search",
+      "id": "tools",
       "type": "backend",
-      "label": "SearXNG, page reader",
-      "sublabel": "the agents' web search",
-      "pos": [
-        40,
-        150
-      ],
-      "size": [
-        220,
-        62
-      ],
+      "label": "letta-code, agents' tools",
+      "sublabel": "model calls, npm, git, ssh, curl",
+      "pos": [340, 40],
+      "size": [230, 62],
       "sources": [
-        {
-          "path": "docs/egress-firewall.md",
-          "line": 17,
-          "end_line": 22,
-          "label": "also through the proxy"
-        }
+        { "path": "docs/egress-firewall.md", "line": 36, "end_line": 39, "label": "proxy settings" },
+        { "path": "docs/egress-firewall.md", "line": 65, "end_line": 75, "label": "SSH through pipelock" }
       ]
     },
     {
@@ -63,21 +43,32 @@
       "type": "backend",
       "label": "Agents reading pages",
       "sublabel": "fetching-web-pages skill",
-      "pos": [
-        40,
-        260
-      ],
-      "size": [
-        220,
-        62
-      ],
+      "pos": [340, 150],
+      "size": [230, 62],
       "sources": [
-        {
-          "path": "docs/egress-firewall.md",
-          "line": 32,
-          "end_line": 39,
-          "label": "page checks through /fetch"
-        }
+        { "path": "docs/egress-firewall.md", "line": 53, "end_line": 60, "label": "page checks through /fetch" }
+      ]
+    },
+    {
+      "id": "bff",
+      "type": "backend",
+      "label": "Lettuce's BFF",
+      "sublabel": "Google, push, sign-in keys",
+      "pos": [340, 260],
+      "size": [230, 62],
+      "sources": [
+        { "path": "docs/egress-firewall.md", "line": 36, "end_line": 39, "label": "also through the proxy" }
+      ]
+    },
+    {
+      "id": "search",
+      "type": "backend",
+      "label": "SearXNG, page reader, News Radar",
+      "sublabel": "their own fetches",
+      "pos": [340, 400],
+      "size": [230, 62],
+      "sources": [
+        { "path": "docs/egress-firewall.md", "line": 36, "end_line": 39, "label": "also through the proxy" }
       ]
     },
     {
@@ -85,21 +76,10 @@
       "type": "security",
       "label": "pipelock",
       "sublabel": "checks each destination",
-      "pos": [
-        400,
-        150
-      ],
-      "size": [
-        190,
-        62
-      ],
+      "pos": [700, 40],
+      "size": [190, 282],
       "sources": [
-        {
-          "path": "docs/egress-firewall.md",
-          "line": 23,
-          "end_line": 31,
-          "label": "destination checks"
-        }
+        { "path": "docs/egress-firewall.md", "line": 45, "end_line": 52, "label": "destination checks" }
       ]
     },
     {
@@ -107,118 +87,91 @@
       "type": "database",
       "label": "Signed receipts",
       "sublabel": "lolloctl receipts",
-      "pos": [
-        400,
-        300
-      ],
-      "size": [
-        190,
-        62
-      ],
+      "pos": [700, 400],
+      "size": [190, 62],
       "sources": [
-        {
-          "path": "docs/egress-firewall.md",
-          "line": 40,
-          "end_line": 42,
-          "label": "signed receipts"
-        }
+        { "path": "docs/egress-firewall.md", "line": 61, "end_line": 63, "label": "signed receipts" }
       ]
     },
     {
       "id": "internet",
       "type": "external",
       "label": "Internet",
-      "sublabel": "the sites agents use",
-      "pos": [
-        720,
-        150
-      ],
-      "size": [
-        160,
-        62
+      "sublabel": "any site not blocked",
+      "pos": [1020, 40],
+      "size": [190, 62],
+      "sources": [
+        { "path": "docs/egress-firewall.md", "line": 103, "end_line": 107, "label": "any public site" }
       ]
     },
     {
-      "id": "bypass",
-      "type": "backend",
-      "label": "BFF, vault, Google",
-      "sublabel": "and anything ignoring HTTPS_PROXY",
-      "pos": [
-        40,
-        420
-      ],
-      "size": [
-        220,
-        62
-      ],
+      "id": "private",
+      "type": "external",
+      "label": "Your model server, LAN",
+      "sublabel": "only what you list",
+      "pos": [1020, 150],
+      "size": [190, 62],
       "sources": [
-        {
-          "path": "docs/egress-firewall.md",
-          "line": 45,
-          "end_line": 50,
-          "label": "it is not a boundary"
-        }
+        { "path": "docs/egress-firewall.md", "line": 194, "end_line": 224, "label": "PIPELOCK_DIRECT" }
+      ]
+    },
+    {
+      "id": "blocked",
+      "type": "external",
+      "label": "Blocked",
+      "sublabel": "paste sites, other LAN, metadata",
+      "pos": [1020, 260],
+      "size": [190, 62],
+      "sources": [
+        { "path": "docs/egress-firewall.md", "line": 45, "end_line": 50, "label": "blocklist, private addresses" }
       ]
     }
   ],
-  "connections": [
+  "boundaries": [
     {
-      "id": "tools-proxy",
-      "from": "tools",
-      "to": "pipelock",
-      "label": "HTTPS_PROXY",
-      "variant": "emphasis"
-    },
-    {
-      "id": "search-proxy",
-      "from": "search",
-      "to": "pipelock",
-      "label": "HTTPS_PROXY",
-      "variant": "emphasis"
-    },
-    {
-      "id": "fetch-proxy",
-      "from": "fetch",
-      "to": "pipelock",
-      "label": "/fetch",
-      "variant": "security"
-    },
-    {
-      "id": "allowed",
-      "from": "pipelock",
-      "to": "internet",
-      "label": "if allowed"
-    },
-    {
-      "id": "record",
-      "from": "pipelock",
-      "to": "receipts",
-      "label": "every decision"
-    },
-    {
-      "id": "direct",
-      "from": "bypass",
-      "to": "internet",
-      "label": "direct, not checked",
-      "variant": "dashed"
+      "kind": "security-group",
+      "label": "app-server: no way out but pipelock",
+      "wraps": ["tools", "fetch", "bff"]
     }
+  ],
+  "connections": [
+    { "id": "tools-proxy", "from": "tools", "to": "pipelock", "label": "HTTPS_PROXY, SSH", "variant": "emphasis" },
+    { "id": "fetch-proxy", "from": "fetch", "to": "pipelock", "label": "/fetch", "variant": "security" },
+    { "id": "bff-proxy", "from": "bff", "to": "pipelock", "label": "HTTPS_PROXY", "variant": "emphasis" },
+    { "id": "search-proxy", "from": "search", "to": "pipelock", "label": "HTTPS_PROXY" },
+    { "id": "direct", "from": "tools", "to": "inside", "label": "direct" },
+    { "id": "allowed", "from": "pipelock", "to": "internet", "label": "if allowed", "variant": "emphasis" },
+    { "id": "listed", "from": "pipelock", "to": "private", "label": "if listed" },
+    { "id": "refused", "from": "pipelock", "to": "blocked", "label": "403", "variant": "security" },
+    { "id": "record", "from": "pipelock", "to": "receipts", "label": "every decision" }
   ],
   "cards": [
     {
       "dot": "emerald",
-      "title": "What it checks",
+      "title": "What it does",
       "items": [
-        "A blocklist of paste and file-drop sites, private and cloud-metadata addresses, data hidden in host names, runaway request rates",
-        "Pages read through /fetch: the whole URL for secrets, the text for prompt injection (blocked)"
+        "The only way out: a tool that ignores the proxy gets no route and no DNS answer",
+        "A blocklist of paste and file-drop sites, private and cloud-metadata addresses (but what you list), data hidden in host names, runaway request rates",
+        "Pages read through /fetch: the whole URL for secrets, the text for prompt injection (blocked)",
+        "A signed receipt for every connection, with its byte count"
       ]
     },
     {
       "dot": "rose",
       "title": "What it does not do",
       "items": [
-        "It is not a boundary: the stack still reaches the internet directly, and any agent can unset HTTPS_PROXY",
-        "No content checks on HTTPS: only the host name is seen, except through /fetch",
-        "Receipts show what this pipelock decided, not that nothing went around it"
+        "It checks hosts, not content: data sent to an allowed public site is recorded, not stopped",
+        "No content checks on HTTPS or SSH: only the host name is seen, except through /fetch",
+        "Receipts are signed with your stack's own key: they show what pipelock decided"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "What stops working",
+      "items": [
+        "Telegram, and Lettuce's remote pi worker, until they can use the proxy",
+        "Protocols that cannot use a proxy: a database on the internet, SMTP, UDP, ping",
+        "Everything outside the stack, model calls included, while pipelock is down"
       ]
     }
   ]

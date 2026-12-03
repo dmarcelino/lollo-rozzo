@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "55339f6690baf6425b2687fc0aac98856aabb304"
+      "revision": "27d263090fdf6ddcce745ca17ccb99596423b840"
     },
     "legend": {
       "entries": {
@@ -90,8 +90,8 @@
       "sources": [
         {
           "path": "lolloctl",
-          "line": 1665,
-          "end_line": 1697,
+          "line": 2948,
+          "end_line": 3003,
           "label": "cmd_backup"
         }
       ]
@@ -111,8 +111,8 @@
         },
         {
           "path": "lolloctl",
-          "line": 1699,
-          "end_line": 1714,
+          "line": 2726,
+          "end_line": 2747,
           "label": "build and run options"
         }
       ]
@@ -127,20 +127,20 @@
       "sources": [
         {
           "path": "lolloctl",
-          "line": 1902,
-          "end_line": 1919,
+          "line": 2985,
+          "end_line": 2998,
           "label": "one subshell per stack"
         },
         {
           "path": "lolloctl",
-          "line": 1794,
-          "end_line": 1827,
+          "line": 2857,
+          "end_line": 2899,
           "label": "lock, mounts, excludes"
         },
         {
           "path": "lolloctl",
-          "line": 1829,
-          "end_line": 1833,
+          "line": 2901,
+          "end_line": 2905,
           "label": "old .partial-* removed"
         }
       ],
@@ -156,8 +156,8 @@
       "sources": [
         {
           "path": "lolloctl",
-          "line": 1801,
-          "end_line": 1803,
+          "line": 2864,
+          "end_line": 2866,
           "label": "flock -n"
         }
       ]
@@ -172,13 +172,13 @@
       "sources": [
         {
           "path": "lolloctl",
-          "line": 1834,
-          "end_line": 1838
+          "line": 2918,
+          "end_line": 2920
         },
         {
           "path": "lolloctl",
-          "line": 1759,
-          "end_line": 1777,
+          "line": 2799,
+          "end_line": 2817,
           "label": "backup_choice"
         }
       ]
@@ -193,8 +193,8 @@
       "sources": [
         {
           "path": "lolloctl",
-          "line": 1767,
-          "end_line": 1776,
+          "line": 2812,
+          "end_line": 2816,
           "label": "no --pause, --live or answer"
         }
       ]
@@ -209,13 +209,13 @@
       "sources": [
         {
           "path": "lolloctl",
-          "line": 1839,
-          "end_line": 1846,
+          "line": 2922,
+          "end_line": 2928,
           "label": "trap, then pause"
         },
         {
           "path": "lolloctl",
-          "line": 1879,
+          "line": 2943,
           "label": "subshell exit"
         }
       ]
@@ -231,20 +231,20 @@
       "sources": [
         {
           "path": "lolloctl",
-          "line": 1678,
-          "end_line": 1682,
+          "line": 2726,
+          "end_line": 2730,
           "label": "BACKUP_RUN"
         },
         {
           "path": "lolloctl",
-          "line": 1711,
-          "end_line": 1736,
+          "line": 2752,
+          "end_line": 2776,
           "label": "BACKUP_COPY"
         },
         {
           "path": "lolloctl",
-          "line": 1854,
-          "end_line": 1858
+          "line": 2936,
+          "end_line": 2941
         }
       ]
     },
@@ -258,8 +258,8 @@
       "sources": [
         {
           "path": "lolloctl",
-          "line": 1855,
-          "end_line": 1858,
+          "line": 2937,
+          "end_line": 2939,
           "label": "prev snapshot, partial name"
         }
       ]
@@ -274,13 +274,13 @@
       "sources": [
         {
           "path": "lolloctl",
-          "line": 1859,
+          "line": 2941,
           "label": "mv"
         },
         {
           "path": "lolloctl",
-          "line": 1701,
-          "end_line": 1702,
+          "line": 2749,
+          "end_line": 2750,
           "label": "UTC timestamp names"
         }
       ]
@@ -295,14 +295,13 @@
       "sources": [
         {
           "path": "lolloctl",
-          "line": 1779,
-          "end_line": 1790,
+          "line": 2819,
+          "end_line": 2830,
           "label": "backup_prune"
         },
         {
           "path": "lolloctl",
-          "line": 1862,
-          "end_line": 1863
+          "line": 2945
         }
       ]
     }
@@ -398,7 +397,7 @@
       "items": [
         "--init, --network none, --read-only, --tmpfs /tmp, no-new-privileges",
         "cap_drop ALL, then CHOWN, DAC_OVERRIDE and FOWNER only",
-        "state, stack.env, vault-data, pipelock-data, news-radar-data and notifications-data (each when it exists) read-only; only <dir>/<name> is writable",
+        "state, stack.env, vault-data, both pipelocks' data, news-radar-data and notifications-data (each when it exists) read-only; only <dir>/<name> is writable",
         "Old .partial-* entries and pruned snapshots are deleted through the same container"
       ]
     },

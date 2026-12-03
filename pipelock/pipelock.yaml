@@ -29,8 +29,15 @@ fetch_proxy:
 # block gives the agent a 403 to report and signs a block receipt. A page that
 # merely discusses prompt injection may be refused too. tests/run-pipelock.sh
 # checks it.
+# It also scans plain-HTTP responses the forward proxy relays, SSE streams
+# included (its sse_stream layer), so the agents' pipelock exempts the private
+# destinations the operator allows by name (a model server's reply that
+# discusses prompt injection would otherwise be cut mid-stream): the
+# entrypoint writes them as exempt_domains in place of the line below, for the
+# agents' role only. DLP on what is sent still applies to them.
 response_scanning:
   action: block
+  # @lollo-response-exempt@
 
 # CONNECT tunnels and plain-HTTP proxy requests. TLS interception stays off, so
 # for HTTPS only the destination is checked, never the content.
