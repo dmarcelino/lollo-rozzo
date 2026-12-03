@@ -46,20 +46,23 @@ The limit applies to hosts whose registrable domain is an identity provider site
 
 - `accounts.google.com`: the sign-in, account chooser and consent pages, and the scripts and endpoints of the "Sign in with Google" button.
 - `www.google.com/recaptcha/`: other sites' sign-in forms load it.
+- `apis.google.com/js/`: the static scripts of the older "Sign in with Google" button (`platform.js`, `api.js`), which some sites still use. Allowed provisionally, pending task 1.1's recorded run; the comment beside `SIGN_IN_PAGES` says so.
 
-Everything else on `google.com` is refused: `mail`, `drive`, `docs`, `myaccount`, `calendar`, `contacts`, `photos`, `script`, `takeout`, `www` (other than the path above) and any host not named.
+Everything else on `google.com` is refused: `mail`, `drive`, `docs`, `myaccount`, `calendar`, `contacts`, `photos`, `script`, `takeout`, `www` and `apis` (other than the paths above) and any host not named.
 
 The allow-list is a constant beside `IDENTITY_PROVIDER_SITES`, keyed by provider site, so a later provider needs data and not new code.
 
-*To confirm during implementation (task 1.1):* this list comes from how Google's sign-in works in general, not from a recorded run in this stack. One manual sign-in to a real site with the limit on must confirm that no other `google.com` path is needed (candidates: `apis.google.com/js/` for the older button script). Add a path only when that run shows it is needed, and record why beside the constant.
+*To confirm during implementation (task 1.1):* this list comes from how Google's sign-in works in general, not from a recorded run in this stack. One manual sign-in to a real site with the limit on must confirm that no other `google.com` path is needed, and whether `apis.google.com/js/` (allowed provisionally, so that sites with the older button keep signing in) is. Add or remove a path only when that run shows it, and record why beside the constant. Until then the list is not confirmed by a real flow.
 
 ### 3. A landing check backs the route
 
 Playwright's routing may not call the handler for the later hops of a redirect chain. A sign-in page could then send the tab to `mail.google.com` (for example through a `continue` parameter) without the handler seeing it.
 
-So the limit has a second layer in the existing `framenavigated` hook: when any frame of a limited task lands on a limited host, the service navigates the tab to `about:blank` and marks the refusal, before a tool can return the page. Tools that read a tab (snapshot, screenshot, text) check the tab's frames first and refuse while one is on a limited host.
+So the limit has a second layer in the existing `framenavigated` hook: when the main frame of a limited task lands on a limited host, the service navigates the tab to `about:blank` and marks the refusal, before a tool can return the page; a frame the page embeds is sent to `about:blank` alone, so the site around it keeps working. *(Changed in review: blanking the whole tab for an embedded frame, or for an image or script whose redirect reached the provider, broke ordinary pages with ads tags.)* Tools that read a tab (snapshot, screenshot, text) check the tab's frames first and refuse while one is on a limited host.
 
-*To confirm during implementation (task 1.2):* a unit test with a fake redirect and the acceptance case decide whether the route alone already covers redirects in the pinned Playwright version. The landing check stays in either case: it is cheap and does not depend on that answer.
+*Answered in implementation (task 1.2):* Playwright 1.65 calls the route only for the first URL of a redirect chain (`test_a_redirect_from_a_sign_in_page_to_the_mailbox_shows_nothing` records it with the real Chromium of the test stage, and the acceptance case sees the hop reach the fixture). The landing check stays.
+
+That answer opened a gap in decision 4: a site whose server redirects to the authorisation page for a wider scope is not routed, and the page Google then shows (its consent page, under `/signin/oauth/`, carrying Google's state, not the scopes) passes the landing check. So a third layer sits between the two: the page's `request` event fires for every hop of a redirect (`redirected_from`), and a navigation's hop the verdict refuses sends the tab (or the embedded frame) to `about:blank` at once, before a consent page can be read or clicked; hops of images, scripts and beacons are left to the route. Tools refuse while the tab is on its way there. What it cannot stop: the hop has already left, so when Google answers at once with a code (scopes the person granted that site before, with no consent page), the site gets it. The guide states that gap.
 
 Requests that never become a page (a script's `fetch` to a limited host after a redirect) return data only to that host's own origin or to a page allowed by the host's CORS rules; the agent has no tool to read them. WebSockets get the same predicate through `context.route_web_socket`.
 
@@ -69,7 +72,9 @@ Service workers: a kept state holds cookies and origin storage, not service work
 
 With only the host rule, a site could still send the tab to Google's authorisation page and ask for access to mail; the kept session would let an agent click "Allow", and the site would hold a token for the mailbox that outlives the task.
 
-In a limited task, a request to an authorisation path on `accounts.google.com` (`/o/oauth2/auth`, `/o/oauth2/v2/auth`, `/signin/oauth` and paths under it) is allowed only when its `scope` parameter is present and every scope is one of `openid`, `email`, `profile`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/userinfo.profile`. Otherwise it is refused: a missing scope list, a `request_uri` in its place, or a POST whose body holds the parameters.
+In a limited task, a request to an authorisation path on `accounts.google.com` (`/o/oauth2/auth`, `/o/oauth2/v2/auth`, `/signin/oauth`), or any request to an allowed host that carries a `scope` parameter, is allowed only when its `scope` parameter is present and every scope is one of `openid`, `email`, `profile`, `https://www.googleapis.com/auth/userinfo.email`, `https://www.googleapis.com/auth/userinfo.profile`. Otherwise it is refused: a missing scope list, a `request_uri` in its place, or a POST whose body holds the parameters.
+
+*Changed in implementation:* paths under `/signin/oauth/` without a `scope` parameter are allowed. They are Google's own pages further along a flow (the account chooser and consent, carrying Google's opaque state, not the scopes), and requiring a scope there would very likely refuse the consent step of an identity-only sign-in, which is beyond what the proposal takes away; task 1.1 should confirm. The wider-scope case they could let through, a site's server redirecting to the authorisation page, is caught at the redirect's hop instead (decision 3).
 
 *Why refuse what cannot be read:* allowing it would make the check optional for a hostile site. The cost is that a site with an unusual flow needs a hand-off sign-in or the whole-account switch; the tool result says so.
 
@@ -101,7 +106,7 @@ The row of `google.com` shows the switch only while the site is kept; other rows
 
 ### 7. Reporting
 
-- **Agent:** a refused navigation returns the existing kind of `BrowserError` through `_refuse`, and a refused sub-request adds one tab note per host: "the kept Google sign-in is limited to sign-in pages; the person can permit the whole account on the browser's Sites page". The note names no setting an agent could change.
+- **Agent:** a refused navigation returns the existing kind of `BrowserError` through `_refuse`, and a refused frame adds one tab note per host (an image, script or beacon is aborted and audited without a note): "the kept Google sign-in is limited to sign-in pages; the person can permit the whole account on the browser's Sites page". The note names no setting an agent could change.
 - **Audit:** `audit.record("identity_provider_limited", task, host=..., reason="host"|"scope"|"landing")`, at most once per host and reason per task, so a page that retries does not fill the log. Never the path's query, a cookie or a token. `task_started` gains `limited_sites` beside `kept_sites`.
 
 ### 8. Existing stacks become limited on upgrade
@@ -129,5 +134,5 @@ No data migration. On upgrade, a kept `google.com` becomes limited; the person t
 
 ## Open Questions
 
-- Does the pinned Playwright call the route for every hop of a redirect? Answered by task 1.2; the design does not depend on the answer.
-- Is `apis.google.com/js/` needed by sites that still use the older button script? Answered by task 1.1.
+- Does the pinned Playwright call the route for every hop of a redirect? Answered by task 1.2: no, Playwright 1.65 routes only a redirect chain's first URL; the landing check and the redirect-hop check (decision 3) cover the rest.
+- Is `apis.google.com/js/` needed by sites that still use the older button script? Allowed provisionally; to confirm in task 1.1.

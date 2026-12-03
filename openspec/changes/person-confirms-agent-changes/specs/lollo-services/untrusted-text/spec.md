@@ -18,7 +18,7 @@ The shared one-line cleaner SHALL drop Unicode tag characters (U+E0000 to U+E007
 - **THEN** the cleaned text has no U+202E
 
 ### Requirement: Text in every script survives
-The cleaner SHALL keep the zero-width joiner and non-joiner and the left-to-right, right-to-left and Arabic letter marks, which real names and subjects in Persian, Indic, Hebrew and Arabic need, and SHALL keep tag characters that form an emoji flag sequence.
+The cleaner SHALL keep the zero-width joiner and non-joiner and the left-to-right, right-to-left and Arabic letter marks, which real names and subjects in Persian, Indic, Hebrew and Arabic need, and SHALL keep tag characters that form one of the subdivision flags Unicode recommends (England, Scotland, Wales); other runs of tag characters after a black flag SHALL be dropped, so a flag cannot carry hidden text.
 
 #### Scenario: A Persian name
 - **WHEN** a sender's name holds a zero-width non-joiner between two Persian letters

@@ -29,7 +29,7 @@ See `proposal.md` for the motivation and `SECURITY_AUDIT.md` (SEC-102, SEC-103, 
 
 ### 1. The installer's temporary folder lives beside `skills/`, not in it
 
-`SKILLS_INSTALL` makes its folder with `mktemp -d "$d/../.lolloctl-skills-tmp.XXXXXX"` (same volume, so `mv` stays a rename) and removes `"$d"/.lolloctl.*` before installing. The audit then drops `.lolloctl.*` from its skip list; `.lolloctl-skills` (the manifest file) stays exempt, as its content is already compared.
+`SKILLS_INSTALL` makes its folder with `mktemp -d "$d/../lollo/.skills-tmp.XXXXXX"`, in lollo's own namespace beside the executor, not in what Lettuce manages (same volume, so `mv` stays a rename; leftovers of a run cut short are removed on the next, and an empty `lollo/` it made is removed again; changed in review from `$d/../.lolloctl-skills-tmp.XXXXXX`) and removes `"$d"/.lolloctl.*` before installing. The audit then drops `.lolloctl.*` from its skip list; `.lolloctl-skills` (the manifest file) stays exempt, as its content is already compared.
 
 *Why not keep the skip and limit it to the live folder (the audit's proposal):* the audit cannot tell a live folder from a planted one, and the folder is a load point while it exists. Outside `skills/` it is neither.
 
