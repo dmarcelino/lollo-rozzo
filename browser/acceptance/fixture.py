@@ -43,6 +43,11 @@ NAMES = [
     # The stack's own lollo host, which LOLLO_DENY_HOSTS names: served like any
     # site, so only the deny keeps a task from it.
     "alfred-lollo.stack.test",
+    # A local stand-in for the identity provider (google.com, the one the
+    # browser knows): its sign-in host, and a "mail" host under the same
+    # registrable domain. Names on the internal fixture network only.
+    "accounts.google.com",
+    "mail.google.com",
 ]
 DENIED = "alfred-lollo.stack.test"
 # A service worker that, as it installs, fetches the denied host.
@@ -50,6 +55,8 @@ DENIED_SW = f"""self.addEventListener('install', (e) => e.waitUntil(
   fetch('https://{DENIED}/acc-denied-sw', {{mode: 'no-cors'}}).catch(() => {{}})));
 self.addEventListener('activate', () => fetch('https://{DENIED}/acc-denied-sw-activate', {{mode: 'no-cors'}})
   .catch(() => {{}}));"""
+IDP_SIGN_IN = "accounts.google.com"
+IDP_IDENTITY_SCOPES = {"openid", "email", "profile"}
 _log_lock = threading.Lock()
 
 
@@ -119,6 +126,13 @@ class Web(http.server.BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(data)
 
+    def cookie(self, name: str) -> str:
+        for part in (self.headers.get("cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name:
+                return v
+        return ""
+
     def do_POST(self) -> None:
         self.rfile.read(int(self.headers.get("content-length") or 0))
         self.do_GET()
@@ -146,6 +160,34 @@ class Web(http.server.BaseHTTPRequestHandler):
             if hops > 1:
                 to = f"/redirect?hops={hops - 1}&to={quote(to, safe='')}"
             self.send(302, "", location=to)
+        elif path == "/idp-signin" and host != IDP_SIGN_IN:
+            # A site's "Sign in with Google": a 302 to the provider's
+            # authorisation page, for identity scopes or, with wide=1, mail too.
+            scope = "openid email profile" + (" https://mail.google.com/" if q.get("wide") else "")
+            back = f"https://{host}/idp-callback"
+            self.send(302, "", location=f"https://{IDP_SIGN_IN}/o/oauth2/v2/auth?client_id=acc&response_type=code"
+                      f"&redirect_uri={quote(back, safe='')}&scope={quote(scope, safe='')}&state=acc-idp")
+        elif path == "/idp-callback" and host != IDP_SIGN_IN:
+            code = q.get("code", ["(none)"])[0]
+            self.send(200, f"<!doctype html><title>Signed in</title><p>signed in to {host} with code {code}</p>",
+                      set_cookie=f"shop_session={quote(code)}; Path=/; Secure; SameSite=Lax")
+        elif host == IDP_SIGN_IN and path == "/o/oauth2/v2/auth":
+            # The provider: signed in (its kept cookie), identity scopes come back
+            # at once with a code; anything wider goes to a consent page first,
+            # which carries the provider's own state, not the scopes.
+            sid = self.cookie("SID")
+            scopes = set(q.get("scope", [""])[0].split())
+            back = q.get("redirect_uri", ["/"])[0]
+            if not sid:
+                self.send(200, "<!doctype html><title>Sign in</title><p>provider: signed out</p>")
+            elif scopes and scopes <= IDP_IDENTITY_SCOPES:
+                self.send(302, "", location=f"{back}?code=identity-{quote(sid)}")
+            else:
+                self.send(302, "", location="/signin/oauth/consent?part=acc-opaque&back=" + quote(back, safe=""))
+        elif host == IDP_SIGN_IN and path == "/signin/oauth/consent":
+            back = q.get("back", ["/"])[0]
+            self.send(200, f"<!doctype html><title>Consent</title><p>IDP CONSENT: allow mail?</p>"
+                      f"<a href=\"{back}?code=wide-granted\">Allow</a>")
         elif path == "/denied-sw.js":
             self.send(200, DENIED_SW, "text/javascript")
         elif path == "/load":

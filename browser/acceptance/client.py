@@ -7,11 +7,16 @@ through the secret tools to /out/values, for the runner's checks of logs.
 Reads the fixture's request log (/log/hits.log, read-only) to count the
 requests of each page load.
 
+The person's settings, which only their page changes, are written for one case
+(case_identity_provider) straight into lollo-browser's data volume, mounted
+here at /data, as the page would leave them.
+
 Prints `ok    <case>` or `FAIL  <case>: <why>` per check; exits 1 on any FAIL."""
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import io
@@ -402,6 +407,105 @@ def case_denied() -> None:
     call("end_task", task=task)
 
 
+# ── the kept identity provider sign-in (openspec change limit-kept-google-sign-in) ──
+
+DATA = "/data"
+SERVICE_UID = 10004  # lollo-browser's user, which owns its data volume
+IDP_COOKIE = "acc-idp-alfred"
+LIMITED = "limited to sign-in pages"
+
+
+def _write_owned(path: str, data: Any) -> None:
+    """Writes a file of lollo-browser's data as its own user would."""
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.chown(path, SERVICE_UID, SERVICE_UID)
+    os.chmod(path, 0o600)
+
+
+def person_keeps_google(whole_account: bool | None) -> None:
+    """The settings the Sites page leaves: google.com kept (None: not kept),
+    with or without the whole account, and a kept sign-in with the provider's
+    session cookie, as a task that signed in would have saved it."""
+    sites: dict[str, Any] = {}
+    if whole_account is not None:
+        sites["google.com"] = {"keep_signed_in": True, **({"whole_account": True} if whole_account else {})}
+    _write_owned(f"{DATA}/settings.json", {"v": 1, "sites": sites})
+    signins = f"{DATA}/signins"
+    os.makedirs(signins, mode=0o700, exist_ok=True)
+    os.chown(signins, SERVICE_UID, SERVICE_UID)
+    cookie = {"name": "SID", "value": IDP_COOKIE, "domain": ".google.com", "path": "/", "expires": -1,
+              "httpOnly": True, "secure": True, "sameSite": "Lax"}
+    name = hashlib.sha256(b"google.com").hexdigest()[:32] + ".json"
+    _write_owned(f"{signins}/{name}", {"v": 1, "site": "google.com", "cookies": [cookie], "origins": []})
+
+
+def idp_hits(path_part: str) -> list[str]:
+    return [h for h in hits() if path_part in h]
+
+
+def case_identity_provider() -> None:
+    """With google.com kept and the whole account not permitted, a site signs
+    in through the provider, the mail host does not load, a redirect from the
+    sign-in host to it shows nothing, and an authorisation request for a wider
+    scope is refused; with the whole account permitted, the mail host loads."""
+    person_keeps_google(whole_account=False)
+    try:
+        task = call("start_task", purpose="acceptance: kept identity provider")["task"]
+        tab = call("open_tab", task=task, url="https://shop.acme-shop.test/acc-idp-start")["tab"]
+        r = call("navigate", task=task, tab=tab, url="https://shop.acme-shop.test/idp-signin")
+        snap = wait_text(task, tab, "signed in to")
+        check("idp: limited: a site signs in through the provider's kept sign-in (identity scopes)",
+              f"signed in to shop.acme-shop.test with code identity-{IDP_COOKIE}" in snap, f"{r.get('url')} {snap}")
+        err = error_of("navigate", task=task, tab=tab, url="https://mail.google.com/show?q=acc-idp-q")
+        check("idp: limited: the mail host is refused, and the result names the Sites page",
+              LIMITED in err and "Sites page" in err, err)
+        check("idp: limited: the refused mail host got no request", not idp_hits("acc-idp-q"),
+              str(idp_hits("acc-idp-q")))
+        err = error_of("navigate", task=task, tab=tab,
+                       url="https://accounts.google.com/redirect?to=https%3A%2F%2Fmail.google.com%2Fshow%3Fv%3Dacc-idp-302")
+        after = ""
+        with contextlib.suppress(ToolError):
+            time.sleep(1)
+            after = snapshot(task, tab)
+        check("idp: limited: a redirect from the sign-in host to the mail host shows nothing of it",
+              LIMITED in err and IDP_COOKIE not in err + after and "mail.google.com" not in after,
+              f"error={err!r} after={after[:400]!r}")
+        info(f"idp: the redirect's hop to the mail host reached the fixture: {bool(idp_hits('acc-idp-302'))} "
+             "(Playwright routes only a redirect chain's first URL; the service sends the tab away)")
+        err = error_of("navigate", task=task, tab=tab, url="https://shop.acme-shop.test/idp-signin?wide=1")
+        after = ""
+        with contextlib.suppress(ToolError):
+            time.sleep(1)
+            after = snapshot(task, tab)
+        check("idp: limited: a site's redirect to the authorisation page for a wider scope is refused, its consent "
+              "page never shown",
+              "identity only" in err and "IDP CONSENT" not in err + after, f"error={err!r} after={after[:400]!r}")
+        direct = ("https://accounts.google.com/o/oauth2/v2/auth?client_id=acc&state=acc-idp-direct"
+                  "&redirect_uri=https%3A%2F%2Fshop.acme-shop.test%2Fidp-callback&scope=openid%20https%3A%2F%2Fmail.google.com%2F")
+        err = error_of("navigate", task=task, tab=tab, url=direct)
+        check("idp: limited: an authorisation request for a wider scope is refused before it leaves",
+              "identity only" in err and not idp_hits("acc-idp-direct"), f"{err!r} {idp_hits('acc-idp-direct')}")
+        check("idp: limited: the site got no code for a wider scope", not idp_hits("code=wide"),
+              str(idp_hits("code=wide")))
+        call("end_task", task=task)
+        with open(f"{DATA}/audit.jsonl", encoding="utf-8") as f:
+            records = [json.loads(line) for line in f if '"identity_provider_limited"' in line]
+        mine = [e for e in records if e.get("task") == task]
+        check("idp: limited: the audit log records the refusals by host, without a query",
+              {"mail.google.com", "accounts.google.com"} <= {e.get("host") for e in mine}
+              and "acc-idp-q" not in json.dumps(mine) and "acc-idp-direct" not in json.dumps(mine), json.dumps(mine))
+        person_keeps_google(whole_account=True)
+        task = call("start_task", purpose="acceptance: kept identity provider, whole account")["task"]
+        tab = call("open_tab", task=task, url="https://mail.google.com/show?v=acc-idp-whole")["tab"]
+        snap = wait_text(task, tab, "done")
+        check("idp: whole account permitted: the mail host loads, signed in",
+              f"SID={IDP_COOKIE}" in snap, snap[:400])
+        call("end_task", task=task)
+    finally:
+        person_keeps_google(whole_account=None)
+
+
 def main() -> None:
     reply = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                "clientInfo": {"name": "acceptance", "version": "1"}})
@@ -409,7 +513,7 @@ def main() -> None:
     tools = {t["name"] for t in rpc("tools/list", {})["result"]["tools"]}
     info(f"tools: {', '.join(sorted(tools))}")
     for case in (case_isolation, case_secrets, case_lookalike, case_load, case_webrtc_quic, case_unreachable,
-                 case_denied):
+                 case_denied, case_identity_provider):
         try:
             case()
         except Exception as e:  # a crash in one case fails it, the others still run

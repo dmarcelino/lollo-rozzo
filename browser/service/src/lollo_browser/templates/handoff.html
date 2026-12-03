@@ -30,6 +30,10 @@
     <button class="button{% if h.kind == 'checkout' %} ghost{% endif %}" name="action" value="done">{% if h.kind == "checkout" %}I placed it myself{% else %}Done{% endif %}</button>
     <button class="button ghost" name="action" value="declined">Decline</button>
   </form>
+  {% elif h.status == "withdrawn" %}
+  <p><span class="pill">Withdrawn</span></p>
+  <p>{{ h.note|capitalize }}: nothing was placed, and there is nothing to approve. If the agent tries again, the new
+    checkout comes to you as a new hand-off.</p>
   {% else %}
   <p><span class="pill">Answered: {{ h.status }}</span>{% if h.answered_by %} by {{ h.answered_by }}{% endif %}</p>
   {% endif %}

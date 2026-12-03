@@ -485,7 +485,8 @@ async def test_approving_presses_nothing_when_the_tab_changed(env, sites, change
     task, tab, hid = await held_checkout(env, sites)
     page = env.page(task, tab)
     if change == "left the page":
-        await env.call("navigate", {"task": task, "tab": tab, "url": sites.https("shop.example.com", "/cart")})
+        # The page navigates itself: the agent can't while the checkout is held.
+        await page.goto(sites.https("shop.example.com", "/cart"))
         why = "no longer on the page the checkout was held on"
     elif change == "button gone":
         await page.evaluate("document.querySelector('form button').remove()")
@@ -537,3 +538,193 @@ async def test_only_a_held_checkout_can_be_approved_and_never_from_a_notificatio
     await wait_for(lambda: any(p["url"] == f"/browser/h/{hid}" for p in env.sender.payloads()))
     push = sendable(next(p for p in env.sender.payloads() if p["url"] == f"/browser/h/{hid}"))
     assert set(push) == {"title", "body", "url", "tag"}  # it opens the page; no action of its own
+
+
+# ── a held checkout freezes its site (SEC-105) ───────────────────────────────
+
+
+def holds(env):
+    return env.service._holds
+
+
+async def keep_signed_in(env, sites):
+    """example.com kept signed in, with a saved sign-in: tasks started from
+    now on load it."""
+    env.service.sessions.set_keep_signed_in("example.com", True)
+    a = await env.task("sign in")
+    await env.tab(a, sites.https("shop.example.com", "/signin"))
+    await env.call("end_task", {"task": a})
+
+
+@pytest.mark.anyio
+async def test_a_task_carries_the_kept_sign_ins_it_loaded(env, sites):
+    plain = await env.task()
+    assert env.service._tasks[plain].kept == frozenset()
+    await keep_signed_in(env, sites)
+    kept = await env.task()
+    assert env.service._tasks[kept].kept == frozenset({"example.com"})
+    assert env.service._tasks[plain].kept == frozenset()  # what it loaded at start
+
+
+def assert_frozen(message: str) -> None:
+    assert "a checkout on example.com waits for the person" in message, message
+    assert "close_tab" in message and "withdraws it" in message
+
+
+@pytest.mark.anyio
+async def test_the_held_tab_is_frozen_for_acting(env, sites):
+    task, tab, hid = await held_checkout(env, sites)
+    assert holds(env) == {hid: ("example.com", task, tab)}
+    snap = await env.snap(task, tab)
+    name, button = ref_of(snap, "Name"), ref_of(snap, "Place order")
+    page = env.page(task, tab)
+    for tool, args in (
+        ("type_text", {"ref": name, "text": "5"}),
+        ("click", {"ref": button}),
+        ("select_option", {"ref": name, "values": ["x"]}),
+        ("press_key", {"key": "a", "ref": name}),
+        ("type_secret", {"ref": name, "text": "a-secret-77", "expect_site": "https://shop.example.com"}),
+        ("type_totp", {"ref": name, "key": "JBSWY3DPEHPK3PXP", "expect_site": "https://shop.example.com"}),
+        ("navigate", {"url": sites.https("other.test", "/")}),
+    ):
+        assert_frozen(await env.error(tool, {"task": task, "tab": tab, **args}))
+    assert await page.locator("input").input_value() == "" and await out_text(env, task, tab) == ""
+    refused = [e for e in env.audit() if e["event"] == "refused" and e.get("handoff") == hid]
+    assert len(refused) == 7 and all(e["site"] == "example.com" and e["tab"] == tab for e in refused)
+    assert env.service.handoffs.get(hid).status == "pending"
+
+
+@pytest.mark.anyio
+async def test_the_held_tasks_other_tabs_and_new_pages_on_the_site_are_frozen(env, sites):
+    task = await env.task("order the kettle")
+    cart = await env.tab(task, sites.https("shop.example.com", "/cart"))
+    other = await env.tab(task, sites.https("other.test", "/newsletter"))
+    tab = await env.tab(task, sites.https("shop.example.com", "/checkout/review"))
+    snap = await env.snap(task, tab)
+    hid = (await env.call("click", {"task": task, "tab": tab, "ref": ref_of(snap, "Place order")}))["handoff"]
+    cart_snap = await env.snap(task, cart)
+    on_cart = {"task": task, "tab": cart}
+    assert_frozen(await env.error("click", {**on_cart, "ref": ref_of(cart_snap, "Continue to payment")}))
+    assert_frozen(await env.error("type_text", {**on_cart, "ref": ref_of(cart_snap, "Quantity"), "text": "9"}))
+    # Navigating or opening a tab to the site, any host of it, is refused too.
+    to_site = sites.https("accounts.example.com", "/")
+    assert_frozen(await env.error("navigate", {"task": task, "tab": other, "url": to_site}))
+    await env.call("close_tab", {"task": task, "tab": cart})  # a tab without the checkout closes as ever
+    assert_frozen(await env.error("open_tab", {"task": task, "url": to_site}))
+    actions = {e["action"] for e in env.audit() if e["event"] == "refused" and e.get("handoff") == hid}
+    assert actions == {"act on a site with a held checkout", "navigate", "open tab"}
+    assert len(env.service._tasks[task].tabs) == 2
+    # Other sites stay open: acting there goes ahead.
+    other_snap = await env.snap(task, other)
+    on_other = {"task": task, "tab": other}
+    await env.call("type_text", {**on_other, "ref": ref_of(other_snap, "Email"), "text": "hi"})
+    assert "handoff" not in await env.call("click", {**on_other, "ref": ref_of(other_snap, "Subscribe")})
+    await env.call("navigate", {"task": task, "tab": other, "url": sites.https("other.test", "/next")})
+    assert env.service.handoffs.get(hid).status == "pending"
+
+
+@pytest.mark.anyio
+async def test_reading_a_frozen_tab_stays_allowed(env, sites):
+    task, tab, hid = await held_checkout(env, sites)
+    snap = await env.snap(task, tab)
+    assert "Place order" in snap["untrusted_page_data"]["snapshot"]
+    info, image = await env.service.screenshot(task, tab)
+    assert image and info["tab"] == tab
+    await env.call("scroll", {"task": task, "tab": tab, "direction": "down"})
+    await env.call("scroll", {"task": task, "tab": tab, "ref": ref_of(snap, "Place order")})
+    asked = await env.call("request_handoff", {"task": task, "tab": tab, "summary": "check the address"})
+    assert asked["status"] == "pending"
+    assert (await env.call("wait_handoff", {"task": task, "handoff": hid, "wait_seconds": 0}))["status"] == "pending"
+    assert not [e for e in env.audit() if e["event"] == "refused"]
+
+
+@pytest.mark.anyio
+async def test_another_task_is_frozen_only_with_the_kept_sign_in(env, sites):
+    signed_out = await env.task("signed out")  # started before the sign-in was kept
+    await keep_signed_in(env, sites)
+    signed_in = await env.task("signed in")
+    out_tab = await env.tab(signed_out, sites.https("shop.example.com", "/cart"))
+    in_tab = await env.tab(signed_in, sites.https("shop.example.com", "/cart"))
+    task, tab, hid = await held_checkout(env, sites)
+    assert env.service._tasks[signed_in].kept == {"example.com"} and not env.service._tasks[signed_out].kept
+    snap = await env.snap(signed_in, in_tab)
+    message = await env.error("click", {"task": signed_in, "tab": in_tab, "ref": ref_of(snap, "Continue to payment")})
+    assert_frozen(message)
+    assert f"tab {tab} of task {task}" in message
+    assert_frozen(await env.error("open_tab", {"task": signed_in, "url": sites.https("shop.example.com", "/")}))
+    # Without the sign-in it has its own cookies, so it can't change that order.
+    snap = await env.snap(signed_out, out_tab)
+    await env.call("type_text", {"task": signed_out, "tab": out_tab, "ref": ref_of(snap, "Quantity"), "text": "2"})
+    await env.call("click", {"task": signed_out, "tab": out_tab, "ref": ref_of(snap, "Continue to payment")})
+    await env.call("navigate", {"task": signed_out, "tab": out_tab, "url": sites.https("shop.example.com", "/")})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "end", ["approved", "declined", "done", "expired", "task ended", "ended by the person", "withdrawn"]
+)
+async def test_the_freeze_ends_with_the_hand_off(env, sites, end):
+    task, tab, hid = await held_checkout(env, sites)
+    assert hid in holds(env)
+    if end == "approved":
+        await env.service.approve_checkout(hid, EMAIL)
+    elif end in ("declined", "done"):
+        env.service.handoffs.answer(hid, done=end == "done", by=EMAIL)
+    elif end == "expired":
+        env.clock.t += 25 * 3600
+        env.service.handoffs.expire()
+    elif end == "task ended":
+        await env.call("end_task", {"task": task})
+    elif end == "ended by the person":
+        await env.service.end_task_by_person(task)
+    else:
+        await env.call("close_tab", {"task": task, "tab": tab})
+    assert holds(env) == {}
+    if end in ("task ended", "ended by the person"):
+        task = await env.task()
+    elif end != "withdrawn":
+        await env.call("navigate", {"task": task, "tab": tab, "url": sites.https("shop.example.com", "/cart")})
+    fresh = await env.tab(task, sites.https("shop.example.com", "/cart"))
+    snap = await env.snap(task, fresh)
+    await env.call("click", {"task": task, "tab": fresh, "ref": ref_of(snap, "Continue to payment")})
+
+
+@pytest.mark.anyio
+async def test_closing_the_held_tab_withdraws_the_checkout(env, sites):
+    task, tab, hid = await held_checkout(env, sites)
+    closed = await env.call("close_tab", {"task": task, "tab": tab})
+    assert closed["closed"] == tab and closed["withdrawn"] == [hid]
+    assert "withdrawn" in closed["message"] and "new hand-off" in closed["message"]
+    waited = await env.call("wait_handoff", {"task": task, "handoff": hid, "wait_seconds": 0})
+    assert waited["status"] == "withdrawn" and "A new checkout makes a new hand-off" in waited["message"]
+    h = env.service.handoffs.get(hid)
+    assert h.held is None and h not in env.service.handoffs.pending()
+    with pytest.raises(BrowserError, match="can no longer be approved"):
+        await env.service.approve_checkout(hid, EMAIL)
+    with pytest.raises(LookupError, match="already answered"):
+        env.service.handoffs.answer(hid, done=False)
+    entry = next(e for e in env.audit() if e["event"] == "checkout_withdrawn")
+    assert entry["handoff"] == hid and entry["tab"] == tab and entry["site"] == "example.com"
+    # The site is open again, and a new checkout makes a new hand-off.
+    again = await env.tab(task, sites.https("shop.example.com", "/checkout/review"))
+    snap = await env.snap(task, again)
+    result = await env.call("click", {"task": task, "tab": again, "ref": ref_of(snap, "Place order")})
+    assert result["status"] == "handed_off" and result["handoff"] != hid
+    assert await out_text(env, task, again) == ""
+    assert env.service.handoffs.get(result["handoff"]).status == "pending"
+
+
+@pytest.mark.anyio
+async def test_closing_a_held_tab_the_person_controls_is_still_refused(env, sites):
+    task, tab, hid = await held_checkout(env, sites)
+    assert await env.service.take_over(task, tab, EMAIL)
+    assert "the person has control" in await env.error("close_tab", {"task": task, "tab": tab})
+    assert env.service.handoffs.get(hid).status == "pending" and hid in holds(env)
+
+
+@pytest.mark.anyio
+async def test_a_held_tab_the_page_closes_itself_withdraws_it(env, sites):
+    task, tab, hid = await held_checkout(env, sites)
+    await env.page(task, tab).close()
+    await wait_for(lambda: env.service.handoffs.get(hid).status == "withdrawn")
+    assert holds(env) == {}

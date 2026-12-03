@@ -35,7 +35,10 @@
 # QUIC send nothing by UDP; typed secrets and one-time codes appear in no tool
 # result, log line or audit entry, and screenshots mask their fields; the site
 # check refuses look-alikes; tasks share no cookies or storage; the engine
-# cannot call lollo-browser or reach anything but pipelock; pipelock signs
+# cannot call lollo-browser or reach anything but pipelock; with a kept sign-in
+# of a stand-in identity provider limited to its sign-in pages, a site signs in
+# through it while its mail host, a redirect to it and a wider scope are
+# refused, and with the whole account permitted the mail host loads; pipelock signs
 # receipts for the browser's requests (and the requests per page load are
 # printed). Containers, networks and volumes are named
 # lollo-browser-acc-<pid>-* and removed on exit; KEEP=1 keeps them.
@@ -123,8 +126,10 @@ VAULT_IP=$(ip_of "$id-vault" "$id-default")
 BFF_IP=$(ip_of "$id-bff" "$id-default")
 # alfred-lollo.stack.test stands for the stack's own lollo host: served by the
 # fixture like any site, and denied (LOLLO_DENY_HOSTS), so nothing may reach it.
+# accounts.google.com and mail.google.com stand for the identity provider, on
+# the internal fixture network only (case_identity_provider).
 names=(shop.acme-shop.test login.acme-shop.test login.acme-sh0p.test acme-shop.test.evil.test
-  cdn.static-cdn.test img.static-cdn.test alfred-lollo.stack.test)
+  cdn.static-cdn.test img.static-cdn.test alfred-lollo.stack.test accounts.google.com mail.google.com)
 # What lolloctl's deny_hosts gives the stack: its two hosts and the Access team domain.
 LOLLO_DENY_HOSTS=alfred-lollo.stack.test,alfred.stack.test,team.cloudflareaccess.com
 export LOLLO_DENY_HOSTS
@@ -206,10 +211,12 @@ fi
 echo "stack up: engine $ENGINE_IP, pipelock $PIPELOCK_IP (browser net), fixture $WEB_IP, vault stand-in $VAULT_IP"
 
 # The agent's side: the MCP client on the stack network (browser/acceptance/client.py).
+# It also mounts lollo-browser's data volume, to set the person's kept sign-in
+# for one case as the Sites page would.
 containers+=("$id-client")
 rc=0
 docker run --name "$id-client" --network "$id-default" -e ACC_SECRET -e ACC_CARD -e ACC_TOTP_KEY \
-  -v "$id-out:/out" -v "$id-log:/log:ro" "$HELPER" python /acc/client.py || rc=$?
+  -v "$id-out:/out" -v "$id-log:/log:ro" -v "$id-data:/data" "$HELPER" python /acc/client.py || rc=$?
 ((rc == 0)) || failed=1
 
 # The capture ends here: what follows makes the engine connect on purpose.
