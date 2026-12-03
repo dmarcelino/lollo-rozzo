@@ -16,6 +16,7 @@ No build step. Before changing a file here, run what it runs: `tests/run.sh` for
 | `run-browser-acceptance.sh` | The browser's acceptance suite (`browser/acceptance/`) against both real images and pipelock ([browser/README.md](../browser/README.md#build-and-test)) |
 | `mcp-servers.test.mjs` | `lib/mcp-servers.mjs` against temp settings files, with hooks that land a concurrent write before and after its rename |
 | `check-doc-links.test.mjs` | `scripts/check-doc-links.mjs` against temp Markdown trees |
+| `local-stack.md` | How an agent builds a whole stack on one machine without Cloudflare, and tests a change through the Lettuce UI with a real model: [local-stack.md](local-stack.md) |
 
 ## How `run.sh` works
 - Each test gets a copy of the repo in a temp dir: the code in `$H` (`$T/home`, `LOLLO_HOME`), its data in `$D` (`$H/data`, a clone's default `LOLLO_DATA`) and Lettuce's source at `config.env.example`'s tag in `$U` (`$D/upstream/$REF`). It runs under `set -e`, so a failing assert ends it.
