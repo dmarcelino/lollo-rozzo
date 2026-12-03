@@ -100,6 +100,8 @@ MAX_DAYS_AHEAD = 366
 # Text from the web, per field, as it is stored and reported.
 MAX_FIELD = 300
 MAX_SUMMARY = 600
+# What decoding a field reads at most: far above MAX_SUMMARY, so the parse is bounded.
+MAX_DECODE = 64 * 1024
 MAX_URL = 2000
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")

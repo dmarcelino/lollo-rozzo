@@ -36,7 +36,7 @@ from .config import HEARTBEAT_STALE_SECONDS, INTERNAL_NAME, LOST_AFTER_SECONDS, 
 from .cron import Schedule
 from .mcp_tools import build_server
 from .service import Changed, Service, ToolError, reports_per_day
-from .sites import spec_sites
+from .sites import spec_sites, spec_urls
 from .store import MONITOR_ID, ExecutorQueue, Monitor, reason_text
 
 log = logging.getLogger("lollo_news_radar.app")
@@ -240,34 +240,48 @@ def create_app(
                 }
             )
         # What waits for the person comes first: monitors to confirm, with each
-        # source's site (new ones marked), and moves of a source to another site.
+        # source's URL (host in punycode) and site, new ones marked, and new URLs
+        # of a monitored source, before and after.
         specs = store.source_specs()
         confirmed = store.confirmed_sites()
         # Each with a fingerprint of what is shown, which Confirm posts back: what
         # changed since is not confirmed.
-        awaiting = [
-            {
-                "monitor": m,
-                "agent": names.get(m.agent_id, m.agent_id),
-                "sources": [
-                    {"name": s, "site": site, "new": site not in confirmed} for s, site in service.confirm_view(m)
-                ],
-                "shown": service.monitor_fingerprint(m),
-            }
-            for m in store.monitors()
-            if m.awaiting
-        ]
-        moves = [
-            {
-                "name": name,
-                "before": ", ".join(sorted(spec_sites(specs.get(name, {})))),
-                "after": ", ".join(sorted(spec_sites(held))),
-                "url": str(held.get("url", "")),
-                "used_by": users.get(name, []),
-                "shown": service.move_fingerprint(name),
-            }
-            for name, held in store.held_specs().items()
-        ]
+        awaiting = []
+        for m in store.monitors():
+            if not m.awaiting:
+                continue
+            known = store.monitor_urls(m.id)
+            awaiting.append(
+                {
+                    "monitor": m,
+                    "agent": names.get(m.agent_id, m.agent_id),
+                    "sources": [
+                        {
+                            "name": s,
+                            "url": url,
+                            "site": site,
+                            "new": site not in confirmed,
+                            "new_url": bool(known) and url not in known,
+                        }
+                        for s, url, site in service.confirm_view(m)
+                    ],
+                    "shown": service.monitor_fingerprint(m),
+                }
+            )
+        moves = []
+        for name, held in store.held_specs().items():
+            after_sites = spec_sites(held)
+            moves.append(
+                {
+                    "name": name,
+                    "before": next(iter(spec_urls(specs.get(name, {}))), ""),
+                    "after": next(iter(spec_urls(held)), ""),
+                    "after_site": ", ".join(sorted(after_sites)),
+                    "new_site": bool(after_sites - confirmed),
+                    "used_by": users.get(name, []),
+                    "shown": service.move_fingerprint(name),
+                }
+            )
         return render(
             "index.html",
             email,

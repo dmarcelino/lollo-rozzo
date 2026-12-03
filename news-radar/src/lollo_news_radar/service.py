@@ -54,7 +54,7 @@ from .extract import fill_rates, run_problem, window_warning
 from .fetch import Fetcher
 from .inspect import inspect
 from .runner import RunResult, run_source
-from .sites import site_of, sites_of, spec_sites
+from .sites import site_of, sites_of, spec_sites, spec_urls, urls_of
 from .spec import Spec, SpecError, parse_spec
 from .store import QUEUED, Monitor, Report, Store, StoredItem, new_report_id
 
@@ -180,11 +180,17 @@ class Service:
         allowed = self.store.confirmed_sites() | (spec_sites(spec.raw) if own_site else set())
         return lambda url: site_of(url) in allowed
 
-    def confirm_view(self, monitor: Monitor) -> list[tuple[str, str]]:
+    def confirm_view(self, monitor: Monitor) -> list[tuple[str, str, str]]:
         """What the page shows the person about a monitor to confirm: each source
-        with the site it reads ("" when it has none, or is gone)."""
+        with the URL it reads, normalised (its host in punycode), and that URL's
+        site ("" for both when it has none, or is gone)."""
         specs = self.store.source_specs()
-        return [(s, site) for s in monitor.sources for site in sorted(spec_sites(specs.get(s, {}))) or [""]]
+        view = []
+        for s in monitor.sources:
+            spec = specs.get(s, {})
+            url = next(iter(spec_urls(spec)), "")
+            view.append((s, url, site_of(url) if url else ""))
+        return view
 
     def monitor_fingerprint(self, monitor: Monitor) -> str:
         """Of what the page showed (confirm_view): Confirm posts it back, and a
@@ -201,6 +207,11 @@ class Service:
         specs = self.store.source_specs()
         wanted = sites_of(specs[s] for s in sources if s in specs)
         return sorted(wanted - self.store.confirmed_sites())
+
+    def _urls(self, sources: list[str]) -> set[str]:
+        """The URLs these sources read, normalised."""
+        specs = self.store.source_specs()
+        return urls_of(specs[s] for s in sources if s in specs)
 
     # -- settings -------------------------------------------------------------------
     def settings_info(self) -> dict[str, Any]:
@@ -352,30 +363,37 @@ class Service:
         current = self._stored_spec(spec.name)
         if current is None and self.store.count_sources() >= self.settings.max_sources:
             raise ToolError(f"this stack has {self.settings.max_sources} sources, the most allowed; delete one")
-        # A move to a site the person has not confirmed, while an active monitor
-        # reads this source, waits for them: the source keeps its current spec.
+        # A new URL (on the same site or another), or a move to a site the person
+        # has not confirmed, while an active monitor reads this source, waits for
+        # them: the source keeps its current spec. A change that keeps the URL applies.
         new_sites = sorted(spec_sites(spec.raw) - self.store.confirmed_sites())
         active = [m for m in self.store.source_users(spec.name) if not m.awaiting]
-        if current is not None and new_sites and active:
+        new_url = current is not None and spec_urls(spec.raw) != spec_urls(current.raw)
+        if current is not None and (new_url or new_sites) and active:
+            before = next(iter(spec_urls(current.raw)), "")
+            after = next(iter(spec_urls(spec.raw)), "")
             first = self.store.held_spec(spec.name) is None
             self.store.hold_spec(spec.name, spec.raw)
             if first:
                 self.outbox.append(
                     {
-                        "title": "Confirm a source's new site",
-                        "body": f"An agent wants source {one_line(spec.name, 60)} to read "
-                        f"{', '.join(new_sites)}. Confirm or discard it on the page.",
+                        "title": "Confirm a source's new URL",
+                        "body": f"An agent wants source {one_line(spec.name, 60)} to read {one_line(after, 150)} "
+                        f"instead of {one_line(before, 150)}. Confirm or discard it on the page.",
                         "url": f"{PREFIX}/",
                         "tag": f"news-radar-move-{spec.name}"[:64],
                     }
                 )
-            log.info("source %s: a move to another site is held for the person", spec.name)
+            log.info("source %s: a new URL is held for the person", spec.name)
             return {
                 "held": spec.name,
+                "current_url": before,
+                "new_url": after,
                 "new_sites": new_sites,
                 "confirm_at": self.confirm_url,
-                "next": "the source keeps its current spec: this change reads a site the person has not confirmed. "
-                f"Give them this link to confirm or discard it: {self.confirm_url}. Don't save it again meanwhile",
+                "next": "the source keeps its current spec: this change reads a new URL, which the person confirms "
+                f"before a monitor reads it. Give them this link to confirm or discard it: {self.confirm_url}. "
+                "Don't save it again meanwhile",
             }
         # Any change but its interval reads the items differently: forget the run state, so
         # that it is fetched again (an unused source too) and no 304 keeps the old items.
@@ -394,7 +412,8 @@ class Service:
             return False
         if shown is not None and shown != _fingerprint(spec):
             raise Changed(name)
-        self.store.apply_held(name, sorted(spec_sites(spec)))
+        active = [m.id for m in self.store.source_users(name) if not m.awaiting]
+        self.store.apply_held(name, sorted(spec_sites(spec)), sorted(spec_urls(spec)), active)
         return True
 
     def confirm_monitor(self, monitor_id: str, shown: str | None = None) -> bool:
@@ -408,7 +427,8 @@ class Service:
         if shown is not None and shown != self.monitor_fingerprint(m):
             raise Changed(m.id)
         specs = self.store.source_specs()
-        self.store.confirm_monitor(m.id, sorted(sites_of(specs[s] for s in m.sources if s in specs)))
+        used = [specs[s] for s in m.sources if s in specs]
+        self.store.confirm_monitor(m.id, sorted(sites_of(used)), sorted(urls_of(used)))
         return True
 
     def source_list(self) -> dict[str, Any]:
@@ -649,10 +669,12 @@ class Service:
                 "a minute; save again then, or from_now would let what they listed since through as new"
             )
         # A new monitor, or an active one now reading a site the person has not
-        # confirmed, waits for them; one already waiting keeps waiting. Only the
-        # page's Confirm ends the wait.
+        # confirmed or a URL they did not confirm for it, waits for them; one
+        # already waiting keeps waiting. Only the page's Confirm ends the wait.
+        # Removing sources, or any change that keeps every URL, applies at once.
         unconfirmed = self._unconfirmed(monitor.sources)
-        entering = current is None or (not current.awaiting and bool(unconfirmed))
+        new_urls = sorted(self._urls(monitor.sources) - self.store.monitor_urls(current.id)) if current else []
+        entering = current is None or (not current.awaiting and bool(unconfirmed or new_urls))
         stored = self.store.put_monitor(
             monitor, delivered_upto=now if from_now else None, awaiting=entering or bool(current and current.awaiting)
         )
@@ -661,8 +683,14 @@ class Service:
             self.outbox.append(
                 {
                     "title": f"Confirm monitor {one_line(stored.name, 60)}",
-                    "body": f"Agent {one_line(names.get(stored.agent_id, stored.agent_id), 60)} set it up"
+                    "body": "An agent that calls itself "
+                    f"{one_line(names.get(stored.agent_id, stored.agent_id), 60)} set it up"
                     + (f", reading {', '.join(unconfirmed)}" if unconfirmed else "")
+                    + (
+                        f", with {len(new_urls)} URL{'s' if len(new_urls) != 1 else ''} you have not confirmed for it"
+                        if new_urls and current
+                        else ""
+                    )
                     + ". It reports only once you confirm it on the page.",
                     "url": f"{PREFIX}/#m-{stored.id}",
                     "tag": f"news-radar-confirm-{stored.id}",
@@ -682,6 +710,8 @@ class Service:
             out["confirm_at"] = self.confirm_url
             if unconfirmed:
                 out["unconfirmed_sites"] = unconfirmed
+            if new_urls:
+                out["unconfirmed_urls"] = new_urls
             out["next"] = (
                 "it makes no report until the person confirms it: give them this link in your answer, "
                 f"{self.confirm_url}, and say it reports only once they press Confirm there. Then "

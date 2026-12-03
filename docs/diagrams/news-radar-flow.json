@@ -98,18 +98,23 @@
   "segments": [
     {
       "from": 150,
-      "to": 345,
+      "to": 420,
       "label": "Once"
     },
     {
-      "from": 360,
-      "to": 495,
+      "from": 435,
+      "to": 570,
       "label": "Every few hours"
     },
     {
-      "from": 505,
-      "to": 780,
+      "from": 580,
+      "to": 855,
       "label": "At the times you chose"
+    },
+    {
+      "from": 870,
+      "to": 1010,
+      "label": "When an agent changes an address"
     }
   ],
   "messages": [
@@ -144,10 +149,19 @@
       "variant": "return"
     },
     {
+      "id": "approve",
+      "from": "you",
+      "to": "news-radar",
+      "y": 365,
+      "label": "Confirm, on the page",
+      "variant": "security",
+      "note": "covers each source's exact address, not the whole site"
+    },
+    {
       "id": "fetch",
       "from": "news-radar",
       "to": "web",
-      "y": 390,
+      "y": 465,
       "label": "fetch each source",
       "note": "public addresses only, via pipelock if on"
     },
@@ -155,7 +169,7 @@
       "id": "items",
       "from": "web",
       "to": "news-radar",
-      "y": 450,
+      "y": 525,
       "label": "items",
       "variant": "return",
       "note": "new and changed ones are kept"
@@ -164,7 +178,7 @@
       "id": "claim",
       "from": "executor",
       "to": "news-radar",
-      "y": 525,
+      "y": 600,
       "label": "anything to report?",
       "note": "nothing new: no report, no agent turn"
     },
@@ -172,7 +186,7 @@
       "id": "report",
       "from": "news-radar",
       "to": "executor",
-      "y": 580,
+      "y": 655,
       "label": "a report: the new items",
       "variant": "return"
     },
@@ -180,7 +194,7 @@
       "id": "schedule",
       "from": "executor",
       "to": "scheduler",
-      "y": 615,
+      "y": 690,
       "label": "one-off task",
       "variant": "emphasis",
       "note": "letta cron add --once"
@@ -189,7 +203,7 @@
       "id": "start",
       "from": "scheduler",
       "to": "agent",
-      "y": 665,
+      "y": 740,
       "label": "\"News Radar: <schedule>\"",
       "variant": "emphasis",
       "note": "website text is data, not instructions"
@@ -198,10 +212,27 @@
       "id": "tell",
       "from": "agent",
       "to": "you",
-      "y": 725,
+      "y": 800,
       "label": "a short report, from your interests",
       "variant": "return",
       "note": "nothing worth telling: it proposes a filter change, asks you"
+    },
+    {
+      "id": "move",
+      "from": "agent",
+      "to": "news-radar",
+      "y": 890,
+      "label": "a new address for a source a monitor reads",
+      "note": "on the same site or another; the source keeps reading its old one"
+    },
+    {
+      "id": "hold",
+      "from": "news-radar",
+      "to": "you",
+      "y": 960,
+      "label": "notification: confirm or discard it",
+      "variant": "security",
+      "note": "the page shows both addresses"
     }
   ],
   "cards": [
@@ -210,6 +241,7 @@
       "title": "What you see",
       "items": [
         "Every monitor and source on <lollo>/news-radar/, with Delete",
+        "Each source's address, which waits for your Confirm when it is new",
         "Reports in Lettuce's Tasks tab as \"News Radar: <schedule>\"",
         "Nothing at all when nothing is new"
       ]

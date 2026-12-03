@@ -340,6 +340,7 @@ def create_app(service: Service, authenticator: Authenticator) -> Starlette:
             revealed=revealed,
             preview=preview(secret.kind, list(secret.fields)),
             auto_labels=auto,
+            own_identity=service.own_identity(secret),
         )
 
     async def import_page(request: HttpRequest, email: str) -> Response:

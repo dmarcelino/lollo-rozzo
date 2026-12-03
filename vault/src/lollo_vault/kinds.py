@@ -199,10 +199,17 @@ def _tail(value: str, n: int = 4) -> str:
     return compact[-n:] if len(compact) > n else ""
 
 
-# The identity provider's site: the only one lolloctl configures for the stack's
-# Cloudflare Access is Google. Its login signs in to every site that offers
-# "Sign in with Google", so the approval page says so (vault-identity-logins).
-IDENTITY_PROVIDER_SITES = ("google.com",)
+# The identity provider: the only one lolloctl configures for the stack's
+# Cloudflare Access is Google. The person's own Google login would let an agent
+# complete that sign-in and act as them on every lollo page, so the vault never
+# releases it; another Google account's login signs in to every site that offers
+# "Sign in with Google", so the approval page warns about it (vault-identity-logins).
+GOOGLE_HOSTS = ("gmail.com", "googlemail.com", "youtube.com")
+# Google's country domains are google.<tld>, google.co.<cc> and google.com.<cc>.
+_GOOGLE_SLDS = ("co", "com")
+_GMAIL_DOMAINS = ("gmail.com", "googlemail.com")
+_ADDRESS = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.IGNORECASE)
+_HOSTNAME = re.compile(r"(?<![a-z0-9.@-])[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.IGNORECASE)
 
 
 def _host(uri: str) -> str:
@@ -216,16 +223,91 @@ def _host(uri: str) -> str:
     return host.lower().rstrip(".")
 
 
-def identity_provider_login(kind: str, fields: Iterable[Any]) -> bool:
-    """True for a login whose websites include the identity provider's site or
-    a subdomain of it (accounts.google.com)."""
-    if kind != "login":
-        return False
+def google_family(host: str) -> bool:
+    """True for Google's sign-in domains and their subdomains: gmail.com,
+    googlemail.com, youtube.com, google.<tld> (google.com), and
+    google.co.<cc> or google.com.<cc> (google.co.uk, google.com.br).
+    notgoogle.com and google.example.org are not."""
+    host = host.lower().rstrip(".")
+    if any(host == h or host.endswith("." + h) for h in GOOGLE_HOSTS):
+        return True
+    labels = host.split(".")
+    if len(labels) >= 2 and labels[-2] == "google":
+        return True
+    return (
+        len(labels) >= 3
+        and labels[-3] == "google"
+        and labels[-2] in _GOOGLE_SLDS
+        and len(labels[-1]) == 2
+        and labels[-1].isalpha()
+    )
+
+
+def normal_address(address: str) -> str:
+    """An email address as the mail provider reads it: trimmed and lower-cased,
+    a "+" suffix dropped; for Gmail, dots in the local part dropped too and
+    googlemail.com read as gmail.com. "" when it is not an address."""
+    address = address.strip().lower()
+    local, at, domain = address.rpartition("@")
+    if not at or not local or not domain:
+        return ""
+    local = local.split("+", 1)[0]
+    if domain in _GMAIL_DOMAINS:
+        return local.replace(".", "") + "@gmail.com"
+    return f"{local}@{domain}"
+
+
+def normal_users(users: Iterable[str]) -> frozenset[str]:
+    """ALLOWED_USERS, normalised as normal_address reads a username."""
+    return frozenset(a for a in map(normal_address, users) if a)
+
+
+def _websites(fields: Iterable[Any]) -> list[str]:
     uris = next((f.value for f in fields if f.key == "uris"), "")
-    for host in map(_host, uris.splitlines()):
-        if any(host == site or host.endswith("." + site) for site in IDENTITY_PROVIDER_SITES):
+    return [h for h in map(_host, uris.splitlines()) if h]
+
+
+def _google_login(kind: str, fields: Iterable[Any]) -> bool:
+    """A login with a website on a Google-family host (accounts.google.com)."""
+    return kind == "login" and any(google_family(h) for h in _websites(fields))
+
+
+def own_identity_login(kind: str, fields: Iterable[Any], allowed_users: frozenset[str]) -> bool:
+    """True for the sign-in of a person the stack admits (`allowed_users`, from
+    normal_users), which the vault never gives an agent:
+    (a) a login with a Google-family website whose username is empty or one of
+        them (a bare name read as a Gmail address), or a login with no website
+        whose username is one of them;
+    (b) any secret whose notes or custom fields mention a Google-family host
+        (not counting the domains of the addresses in them) and hold one of
+        their addresses.
+    A login for another site with the person's address as its username is not:
+    people sign in to most sites with it."""
+    fields = tuple(fields)
+    if kind == "login":
+        websites = _websites(fields)
+        username = next((f.value for f in fields if f.key == "username"), "").strip()
+        if any(google_family(h) for h in websites):
+            if not username:
+                return True
+            if normal_address(username if "@" in username else username + "@gmail.com") in allowed_users:
+                return True
+        elif not websites and username and normal_address(username) in allowed_users:
             return True
-    return False
+    builtin = {f.key for f in KINDS[kind].fields} - {"notes"} if kind in KINDS else set()
+    text = "\n".join(f.value for f in fields if f.key not in builtin)
+    addresses = _ADDRESS.findall(text)
+    if not any(normal_address(a) in allowed_users for a in addresses):
+        return False
+    rest = _ADDRESS.sub(" ", text)
+    return any(google_family(h) for h in _HOSTNAME.findall(rest))
+
+
+def identity_provider_login(kind: str, fields: Iterable[Any], allowed_users: frozenset[str]) -> bool:
+    """A Google-family login the vault does not refuse (another account's): the
+    approval page warns that it signs in to every site that uses it."""
+    fields = tuple(fields)
+    return _google_login(kind, fields) and not own_identity_login(kind, fields, allowed_users)
 
 
 def preview(kind: str, fields: list[Any]) -> str:

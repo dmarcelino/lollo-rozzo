@@ -987,3 +987,135 @@ async def test_no_restart_notice_for_an_erase_far_away(settings, vault):
 
     await with_service(service, flow)
     assert transport.tried == []
+
+
+# -- The person's own Google login is never shared with agents ---------------------------
+
+PEOPLE = ("alfred@gmail.com", "hal@example.com")
+
+
+def login(uris: str = "", username: str = "", notes: str = "", custom=None):
+    from lollo_vault.vault import build_fields
+
+    values = {"username": username, "password": SECRET, "uris": uris, "notes": notes}
+    return build_fields("login", {k: v for k, v in values.items() if v}, custom)
+
+
+def own(kind, fields) -> bool:
+    from lollo_vault.kinds import normal_users, own_identity_login
+
+    return own_identity_login(kind, fields, normal_users(PEOPLE))
+
+
+@pytest.mark.parametrize(
+    "uris,username",
+    [
+        ("https://accounts.google.com/", "Alfred@Gmail.com"),  # the person's Gmail login
+        ("https://mail.google.com/", "a.l.f.r.e.d+work@googlemail.com"),  # Gmail ignores dots and + suffixes
+        ("gmail.com", "alfred@gmail.com"),
+        ("https://www.youtube.com/", "alfred@gmail.com"),
+        ("https://www.google.co.uk/", "alfred@gmail.com"),
+        ("https://google.com.br/", "hal@example.com"),
+        ("https://myaccount.google.com/", "hal+google@example.com"),  # a subdomain, a + suffix
+        ("https://shop.test/\nhttps://accounts.google.com/", "hal@example.com"),  # any website Google's
+        ("https://accounts.google.com/", "alfred"),  # Google reads a bare name as a Gmail address
+        ("https://accounts.google.com/", ""),  # a Google login without a username
+        ("", "hal@example.com"),  # the person's address with no website
+    ],
+)
+def test_the_persons_own_google_login_is_recognised(uris, username):
+    assert own("login", login(uris, username))
+
+
+@pytest.mark.parametrize(
+    "uris,username",
+    [
+        ("https://shop.test/", "alfred@gmail.com"),  # the person's address on another site
+        ("https://notgoogle.com/", "alfred@gmail.com"),  # not Google-family
+        ("https://google.example.org/", "alfred@gmail.com"),
+        ("https://google.com.evil.test/", "alfred@gmail.com"),
+        ("https://accounts.google.com/", "lucius@example.com"),  # another account: warned about, not refused
+        ("", "lucius@example.com"),
+        ("https://shop.test/", ""),
+    ],
+)
+def test_other_logins_are_not_the_persons_own(uris, username):
+    assert not own("login", login(uris, username))
+
+
+def test_adding_a_website_that_is_not_googles_makes_it_shareable_again():
+    assert own("login", login("", "hal@example.com"))
+    assert not own("login", login("https://shop.test/", "hal@example.com"))
+
+
+def test_a_password_only_login_is_not_refused():
+    """No website and no username: an API key or a Wi-Fi password, not a sign-in (kept shareable)."""
+    assert not own("login", login("", ""))
+
+
+def test_google_family_hosts():
+    from lollo_vault.kinds import google_family
+
+    for host in ("google.com", "accounts.google.com", "google.co.uk", "google.com.br", "mail.google.de"):
+        assert google_family(host), host
+    for host in ("gmail.com", "googlemail.com", "youtube.com", "m.youtube.com"):
+        assert google_family(host), host
+    for host in ("notgoogle.com", "google.example.org", "google.evil.io", "example.com", "youtube.com.evil.test"):
+        assert not google_family(host), host
+
+
+def test_notes_and_custom_fields_holding_the_google_password_are_recognised():
+    from lollo_vault.vault import build_fields
+
+    note = build_fields("secure_note", {"notes": f"accounts.google.com\nalfred@gmail.com / {SECRET}"})
+    assert own("secure_note", note)
+    custom = login("https://shop.test/", "x", custom=[("Recovery", "google.com: Hal@Example.com", False)])
+    assert own("login", custom)
+    split = login("", "", notes="Google: https://myaccount.google.com", custom=[("Who", "alfred@gmail.com", False)])
+    assert own("login", split)
+    identity = build_fields("identity", {"first_name": "Alfred", "notes": "gmail.com sign-in for A.lfred@gmail.com"})
+    assert own("identity", identity)
+
+
+def test_notes_that_only_mention_an_address_are_not_refused():
+    """The person's Gmail address in a shop login's notes is not a Google sign-in."""
+    from lollo_vault.vault import build_fields
+
+    assert not own("login", login("https://shop.test/", "x", notes="Account email: alfred@gmail.com"))
+    assert not own("login", login("https://shop.test/", "x", notes="alfred@gmail.com, copy to hal2@gmail.com"))
+    assert not own("secure_note", build_fields("secure_note", {"notes": "accounts.google.com for lucius@example.com"}))
+    # Public fields don't count as notes: an identity's email is its own field.
+    assert not own("identity", build_fields("identity", {"email": "alfred@gmail.com", "notes": "google.com"}))
+
+
+async def test_a_request_for_the_persons_google_login_is_refused_before_asking(settings, vault, caplog):
+    caplog.set_level(logging.INFO)
+    secret = vault.add_secret("login", "Google", "", login("https://accounts.google.com/", EMAIL), "ask")
+    transport = FakeTransport()
+    service = make_service(settings, vault, transport)
+    res = await with_service(service, lambda: service.request_secret(secret, "sign in to Gmail", ["password"]))
+    assert res["status"] == "refused" and "id" not in res
+    assert "own Google sign-in" in res["error"] and "hand-off" in res["error"] and "request_handoff" in res["error"]
+    assert SECRET not in json.dumps(res) and EMAIL not in res["error"]
+    assert service.pending() == [] and transport.tried == []
+    [entry] = vault.audit_log()
+    assert entry.actor == "agent" and entry.action == "refused: the person's own Google sign-in"
+    assert entry.detail == "Google. Purpose: sign in to Gmail"
+    assert SECRET not in caplog.text
+
+
+async def test_without_asking_does_not_share_the_persons_own_google_sign_in(settings, vault):
+    from lollo_vault.vault import build_fields
+
+    note = build_fields("secure_note", {"notes": f"accounts.google.com\n{EMAIL}\n{SECRET}"})
+    secret = vault.add_secret("secure_note", "Google recovery", "", note, "auto")
+    transport = FakeTransport()
+    service = make_service(settings, vault, transport)
+    res = await with_service(service, lambda: service.request_secret(secret, "read it", ["notes"], **AS_TEXT))
+    assert res["status"] == "refused" and "values" not in res and SECRET not in json.dumps(res)
+    assert transport.tried == [] and service.pending() == []
+    assert [e.action for e in vault.audit_log()] == ["refused: the person's own Google sign-in"]
+    # The same note without the Google host is shared without asking, as before.
+    other = vault.add_secret("secure_note", "Wi-Fi", "", build_fields("secure_note", {"notes": SECRET}), "auto")
+    res = await with_service(service, lambda: service.request_secret(other, "join", ["notes"], **AS_TEXT))
+    assert res["status"] == "done"
