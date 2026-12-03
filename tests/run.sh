@@ -27,6 +27,7 @@ setup() {
   printf 'secret-api-token-123\n' >"$D/.secrets/cloudflare-api-token"
   chmod 600 "$D/.secrets/cloudflare-api-token"
   sed -e 's/^DOMAIN=.*/DOMAIN=example.org/' -e 's/^PROFILES=.*/PROFILES=cloudflared,search/' \
+    -e 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared/' \
     -e 's/^CF_ACCOUNT_ID=.*/CF_ACCOUNT_ID=acc1/' -e 's/^CF_ZONE_ID=.*/CF_ZONE_ID=zone1/' \
     -e 's/^CF_TEAM_DOMAIN=.*/CF_TEAM_DOMAIN=team/' -e 's/^CF_GOOGLE_IDP_ID=.*/CF_GOOGLE_IDP_ID=idp-g/' \
     -e 's/^PUSH_CONTACT_EMAIL=.*/PUSH_CONTACT_EMAIL=ops@example.org/' \
@@ -239,6 +240,21 @@ test_init_starts_new_installs_with_pipelock() {
   eq "$(grep '^PIPELOCK_HOST=' "$D/config.env")" PIPELOCK_HOST=no
 }
 
+test_init_writes_the_minimum_with_pipelock() {
+  rm "$D/config.env"
+  ctl init
+  bad_rc
+  eq "$(grep '^REQUIRED_PROFILES=' "$D/config.env")" REQUIRED_PROFILES=cloudflared,lollo-pipelock
+}
+
+test_init_never_writes_the_minimum_into_an_existing_config() {
+  make_upstream_archive
+  sed -i '/^REQUIRED_PROFILES=/d' "$D/config.env"
+  ctl init
+  ok_rc
+  ! grep -q '^REQUIRED_PROFILES=' "$D/config.env" || fail "init wrote the minimum"
+}
+
 test_init_keeps_an_existing_profile_list() {
   make_upstream_archive
   ctl init
@@ -256,6 +272,13 @@ test_default_profiles_can_run() {
   ! common has_profile "$list" telegram || fail "the default holds telegram"
   ! common has_profile "$list" pi || fail "the default holds pi"
   eq "$(common profile_unmet "${list%,lollo-pipelock},telegram")" ""
+  # The default holds the minimum the example ships.
+  local req p
+  req=$(sed -n 's/^REQUIRED_PROFILES=//p' "$ROOT/config.env.example")
+  eq "$req" cloudflared,lollo-pipelock
+  for p in ${req//,/ }; do
+    common has_profile "$list" "$p" || fail "the default lacks $p of the minimum"
+  done
 }
 
 test_init_warns_on_an_old_engine_with_pipelock() {
@@ -2091,6 +2114,25 @@ test_profiles_takes_telegram_without_pipelock() {
   eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,telegram
 }
 
+# With the minimum new installs ship, Telegram needs pipelock out of it first;
+# then one stack drops pipelock while the others keep it.
+test_profiles_takes_telegram_for_one_stack_once_the_minimum_allows_it() {
+  sed -i -e 's/^PROFILES=.*/PROFILES=cloudflared,lollo-pipelock/' -e 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,lollo-pipelock/' "$D/config.env"
+  pipelock_config
+  ctl add alfred alfred@example.com
+  ok_rc
+  ctl add lucius lucius@example.com
+  ok_rc
+  ctl profiles lucius cloudflared,telegram
+  bad_rc
+  out_has "lacks lollo-pipelock, which REQUIRED_PROFILES in config.env requires"
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared/' "$D/config.env"
+  ctl profiles lucius cloudflared,telegram
+  ok_rc
+  eq "$(senv lucius COMPOSE_PROFILES)" cloudflared,telegram
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,lollo-pipelock
+}
+
 test_check_refuses_the_browser_without_pipelock() {
   added
   with_browser
@@ -3813,7 +3855,7 @@ test_profiles_without_arguments_shows_them() {
   ctl profiles
   ok_rc
   out_has "config.env"
-  grep -qE '^alfred +cloudflared,search$' "$OUT" || fail "alfred's profiles not shown"
+  grep -qE '^alfred +cloudflared,search \(default\)$' "$OUT" || fail "alfred's profiles not shown"
   log_lacks "up -d"
 }
 
@@ -3823,6 +3865,200 @@ test_profiles_view_needs_only_config() {
   ctl profiles
   ok_rc
   out_has "cloudflared,search"
+}
+
+# Two stacks, alfred on the default (cloudflared,search) and hal on its own list.
+own_hal() {
+  added
+  ctl add hal hal@example.com --profiles cloudflared
+  ok_rc
+  : >"$T/calls.log"
+}
+# tunnel_puts -> how many tunnel configurations were put
+tunnel_puts() { grep -c '^curl PUT /accounts/acc1/cfd_tunnel/[^ ]*/configurations' "$T/calls.log" || true; }
+
+test_profiles_shows_own_and_default_stacks() {
+  own_hal
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared/' "$D/config.env"
+  ctl profiles
+  ok_rc
+  grep -qE '^minimum \(REQUIRED_PROFILES\) +cloudflared$' "$OUT" || fail "the minimum not shown"
+  grep -qE '^default \(config.env\) +cloudflared,search$' "$OUT" || fail "the default not shown"
+  grep -qE '^alfred +cloudflared,search \(default\)$' "$OUT" || fail "alfred not shown as default"
+  grep -qE '^hal +cloudflared \(own\)$' "$OUT" || fail "hal not shown as own"
+}
+
+test_profiles_refuses_an_unknown_stack() {
+  added
+  ctl profiles nobody cloudflared
+  bad_rc
+  out_has "no stack 'nobody'"
+  log_lacks "up -d"
+  ctl profiles alfred
+  bad_rc
+  out_has "usage: lolloctl profiles alfred <profile>,<profile>...|default"
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
+}
+
+test_profiles_default_skips_stacks_with_their_own_list() {
+  own_hal
+  containers hal app-server bff cloudflared
+  ctl profiles cloudflared,search,google
+  ok_rc
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search,google
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search,google
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared
+  eq "$(conf_profiles hal)" cloudflared
+  eq "$(starts alfred)" 1
+  eq "$(starts hal)" 0
+  log_lacks " rm -sf"
+  out_has "https://alfred.example.org/api/google/oauth/callback"
+  out_lacks "https://hal.example.org/api/google/oauth/callback"
+  # Every stack's routes, as before: a re-run repairs them all.
+  eq "$(tunnel_puts)" 2
+}
+
+test_profiles_default_names_stacks_with_their_own_list() {
+  own_hal
+  ctl profiles cloudflared,search,google
+  ok_rc
+  out_has "profiles for every stack that follows the default: cloudflared,search,google"
+  out_has "these keep their own lists: hal"
+}
+
+test_profiles_name_sets_one_stack() {
+  own_hal
+  ctl profiles alfred cloudflared,search,google
+  ok_rc
+  eq "$(conf_profiles alfred)" cloudflared,search,google
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search,google
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared
+  eq "$(starts alfred)" 1
+  eq "$(starts hal)" 0
+  eq "$(tunnel_puts)" 1
+  log_lacks "-p lollo-hal "
+  out_has "alfred: its own profiles: cloudflared,search,google"
+  # The same list again changes and restarts nothing.
+  : >"$T/calls.log"
+  ctl profiles alfred cloudflared,search,google
+  ok_rc
+  out_has "alfred: profiles are already cloudflared,search,google; nothing to change"
+  eq "$(starts alfred)" 0
+}
+
+test_profiles_name_default_drops_the_column() {
+  own_hal
+  containers hal app-server bff cloudflared
+  ctl profiles hal default
+  ok_rc
+  eq "$(conf_profiles hal)" ""
+  eq "$(conf_line hal)" hal@example.com
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,search
+  eq "$(starts hal)" 1
+  eq "$(starts alfred)" 0
+  out_has "hal: follows the default profiles: cloudflared,search"
+}
+
+test_profiles_name_default_drops_a_column_equal_to_the_default() {
+  added
+  ctl profiles alfred cloudflared,search
+  ok_rc
+  eq "$(conf_profiles alfred)" cloudflared,search
+  eq "$(starts alfred)" 0
+  ctl profiles alfred default
+  ok_rc
+  eq "$(conf_profiles alfred)" ""
+}
+
+test_profiles_name_removes_only_that_stacks_dropped_services() {
+  own_hal
+  sed -i 's/^hal .*/hal  hal@example.com  cloudflared,search/' "$D/stacks.conf"
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,search/' "$D/stacks/hal/stack.env"
+  containers alfred app-server bff cloudflared searxng ddg-mcp
+  containers hal app-server bff cloudflared searxng ddg-mcp
+  ctl profiles hal cloudflared
+  ok_rc
+  grep -q '^docker compose -p lollo-hal .* rm -sf ddg-mcp searxng$' "$T/calls.log" || fail "hal's dropped services not removed"
+  log_lacks "-p lollo-alfred"
+}
+
+test_profiles_name_refuses_a_list_below_the_minimum() {
+  own_hal
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,search/' "$D/config.env"
+  ctl profiles hal cloudflared,google
+  bad_rc
+  out_has "lacks search, which REQUIRED_PROFILES in config.env requires"
+  eq "$(conf_profiles hal)" cloudflared
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared
+  log_lacks "up -d"
+  ctl profiles cloudflared,google
+  bad_rc
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
+}
+
+# The minimum raised by hand: hal, below it, is refused until `profiles` gives it a list.
+test_profiles_name_repairs_a_stack_below_a_raised_minimum() {
+  own_hal
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,search/' "$D/config.env"
+  ctl up hal
+  bad_rc
+  out_has "set its list with: lolloctl profiles hal <list>"
+  ctl profiles hal cloudflared,search
+  ok_rc
+  eq "$(starts hal)" 1
+  ctl check hal
+  ok_rc
+}
+
+test_add_with_profiles_writes_the_column() {
+  ctl add hal hal@example.com --profiles "cloudflared, codex"
+  ok_rc
+  eq "$(conf_line hal)" hal@example.com
+  eq "$(conf_profiles hal)" cloudflared,codex
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,codex
+  ctl check hal
+  ok_rc
+}
+
+test_add_without_profiles_follows_the_default() {
+  ctl add hal hal@example.com
+  ok_rc
+  eq "$(conf_profiles hal)" ""
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,search
+}
+
+test_add_refuses_a_bad_profile_list_before_any_call() {
+  local a
+  for a in "--profiles search" "--profiles cloudflared,lollo-browser" "--profile cloudflared"; do
+    # shellcheck disable=SC2086 # two words on purpose
+    ctl add hal hal@example.com $a
+    bad_rc
+  done
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,google/' "$D/config.env"
+  ctl add hal hal@example.com --profiles cloudflared
+  bad_rc
+  out_has "lacks google"
+  log_lacks "curl "
+  [[ ! -e $D/stacks/hal ]] || fail "a stack directory was made"
+}
+
+test_add_prints_the_google_uri_only_with_google_in_its_list() {
+  ctl add hal hal@example.com --profiles cloudflared,google
+  ok_rc
+  out_has "https://hal.example.org/api/google/oauth/callback"
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared,google/' "$D/config.env"
+  ctl add lucius lucius@example.com --profiles cloudflared
+  ok_rc
+  out_lacks "oauth/callback"
+}
+
+test_remove_google_reminder_follows_the_stacks_list() {
+  ctl add hal hal@example.com --profiles cloudflared,google
+  ok_rc
+  ctl remove hal --purge <<<"hal"
+  ok_rc
+  out_has "delete https://hal.example.org/api/google/oauth/callback"
 }
 
 # ── list ─────────────────────────────────────────────────────────────────────
@@ -6655,13 +6891,41 @@ test_release_mode_restore_needs_the_backup_mounted() {
   out_has "is not mounted into lolloctl's container"
 }
 
-test_restore_warns_when_the_profiles_differ() {
+# A stack stacks.conf lists runs the list it says, not the backup's.
+test_restore_takes_the_listed_stacks_profiles() {
   a_snapshot
   sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,search,lollo-vault/' "$S/stack.env"
   rm -rf "$D/stacks/alfred"
   ctl restore alfred "$S"
   ok_rc
-  out_has "its profiles (cloudflared,search,lollo-vault) differ from config.env's PROFILES (cloudflared,search)"
+  out_has "alfred: runs cloudflared,search (the default, config.env's PROFILES), not the backup's cloudflared,search,lollo-vault"
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  eq "$(conf_profiles alfred)" ""
+}
+
+# One stacks.conf lacks (a move to another host) keeps the backup's list as
+# its own when it differs from this host's default, and follows it otherwise.
+test_restore_writes_the_backups_list_as_its_column() {
+  a_snapshot
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,lollo-vault/' "$S/stack.env"
+  rm -rf "$D/stacks/alfred"
+  sed -i '/^alfred/d' "$D/stacks.conf"
+  ctl restore alfred "$S"
+  ok_rc
+  out_has "alfred: keeps the backup's profiles, cloudflared,lollo-vault, as its own list in stacks.conf"
+  eq "$(conf_profiles alfred)" cloudflared,lollo-vault
+  eq "$(conf_line alfred)" alfred@example.com
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,lollo-vault
+}
+
+test_restore_follows_the_default_when_the_backups_list_is_it() {
+  a_snapshot
+  rm -rf "$D/stacks/alfred"
+  sed -i '/^alfred/d' "$D/stacks.conf"
+  ctl restore alfred "$S"
+  ok_rc
+  out_lacks "keeps the backup's profiles"
+  eq "$(conf_profiles alfred)" ""
 }
 
 test_restore_refuses_a_second_run_of_the_same_stack() {
@@ -7451,8 +7715,111 @@ test_mcp_needs_the_doc_tools_or_the_vault_profile() {
   added
   ctl mcp alfred
   bad_rc
-  out_has "the lollo-doc-tools, lollo-vault, lollo-news-radar and lollo-browser profiles are all off"
+  out_has "the lollo-doc-tools, lollo-vault, lollo-news-radar and lollo-browser profiles are all off for alfred; turn one on first, e.g.: lolloctl profiles cloudflared,search,lollo-doc-tools"
   log_lacks "node --input-type=module"
+  ctl mcp all
+  bad_rc
+  out_has "profiles are all off on every stack"
+}
+
+# mcp all registers each stack's own groups, and passes over a stack with none.
+test_mcp_all_registers_each_stacks_own_groups() {
+  added
+  vault_config
+  ctl add hal hal@example.com --profiles cloudflared,lollo-vault
+  ok_rc
+  sed -i '/^VAULT_MCP_REGISTERED=/d' "$D/stacks/hal/stack.env"
+  : >"$T/calls.log"
+  mcp_answer '{"added":["vault"],"present":[],"conflicts":[],"removed":[],"attempts":1}'
+  ctl mcp all
+  ok_rc
+  out_has "alfred: none of the lollo-doc-tools, lollo-vault, lollo-news-radar and lollo-browser profiles is on; nothing to register"
+  grep -q "^docker compose -p lollo-hal .*$VAULT_ADD" "$T/calls.log" || fail "hal's vault not registered"
+  ! grep -q "^docker compose -p lollo-alfred .*node --input-type=module" "$T/calls.log" || fail "something registered on alfred"
+  eq "$(senv hal VAULT_MCP_REGISTERED)" 1
+}
+
+test_mcp_refuses_a_stack_without_any_group() {
+  added
+  ctl add hal hal@example.com --profiles cloudflared
+  ok_rc
+  ctl mcp hal
+  bad_rc
+  out_has "all off for hal; turn one on first, e.g.: lolloctl profiles hal cloudflared,lollo-doc-tools"
+}
+
+# Gotenberg runs while any stack has the document tools, and joins only those
+# stacks' networks; it goes with the last of them.
+# The stub renders one config for every stack, with alfred's document network.
+test_sync_doc_tools_attaches_only_stacks_with_the_profile() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  docs_config
+  : >"$T/calls.log"
+  ctl profiles alfred cloudflared,lollo-doc-tools
+  ok_rc
+  log_has "docker network create --internal --label lollo.doc-tools.stack=alfred lollo-doc-tools-alfred"
+  log_has "docker network connect --alias gotenberg lollo-doc-tools-alfred gotenberg-id"
+  log_lacks "lollo-doc-tools-hal"
+  # Another stack's up keeps Gotenberg for alfred.
+  : >"$T/calls.log"
+  ctl up hal
+  ok_rc
+  log_lacks "-p lollo_shared --project-directory $H/compose/shared -f $H/compose/shared/gotenberg.yml --env-file /dev/null down"
+  log_lacks "network rm lollo-doc-tools-alfred"
+  log_lacks "lollo-doc-tools-hal"
+}
+
+test_sync_doc_tools_stops_gotenberg_when_no_stack_has_it() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  docs_config
+  ctl profiles alfred cloudflared,lollo-doc-tools
+  ok_rc
+  : >"$T/calls.log"
+  ctl profiles alfred default
+  ok_rc
+  out_has "stopping the shared Gotenberg (no stack has the lollo-doc-tools profile)"
+  log_has "-p lollo_shared --project-directory $H/compose/shared -f $H/compose/shared/gotenberg.yml --env-file /dev/null down"
+  log_has "network rm lollo-doc-tools-alfred"
+}
+
+test_sync_doc_tools_ignores_a_removed_stack() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  docs_config
+  ctl profiles alfred cloudflared,lollo-doc-tools
+  ok_rc
+  ctl remove alfred <<<"alfred"
+  ok_rc
+  # alfred's stack.env stays, with its list, but it runs nothing.
+  : >"$T/calls.log"
+  ctl up hal
+  ok_rc
+  out_has "stopping the shared Gotenberg (no stack has the lollo-doc-tools profile)"
+}
+
+test_notify_route_reminder_names_the_stacks_own_form() {
+  added
+  vault_config
+  ctl add hal hal@example.com --profiles cloudflared,lollo-vault
+  ok_rc
+  sed -i '/^LOLLO_VAPID_\|^NOTIFY_TOKEN_/d' "$D/stacks/hal/stack.env"
+  ctl up hal
+  ok_rc
+  out_has "run once: lolloctl profiles hal cloudflared,lollo-vault (its current list: it routes the stack and restarts nothing)"
+}
+
+test_init_warns_on_an_old_engine_when_one_stack_has_pipelock() {
+  added
+  make_upstream_archive
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,lollo-pipelock/' "$D/stacks/alfred/stack.env"
+  stub STUB_ENGINE_VERSION=24.0.9
+  ctl init
+  out_has "Docker Engine 24.0.9 predates the fix for CVE-2024-29018"
 }
 
 test_mcp_registers_the_vault_with_its_profile() {
@@ -8677,13 +9044,113 @@ test_apply_reports_an_unlisted_stack_and_never_removes_it() {
   [[ -f $D/stacks/alfred/stack.env ]] || fail "the stack went"
 }
 
-test_apply_reports_out_of_step_profiles_and_never_changes_them() {
+test_apply_plans_a_stack_out_of_step_with_the_default() {
   added
   sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared/' "$D/stacks/alfred/stack.env"
   ctl apply --dry-run
   ok_rc
-  out_has "run: lolloctl profiles cloudflared,search"
+  out_has "profiles alfred: gains search"
+  out_lacks "not config.env's"
   eq "$(senv alfred COMPOSE_PROFILES)" cloudflared
+}
+
+test_apply_plans_profile_changes() {
+  added
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,codex/' "$D/stacks.conf"
+  ctl apply --dry-run
+  ok_rc
+  out_has "profiles alfred: gains codex loses search"
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  log_lacks "compose"
+}
+
+test_apply_sets_a_stacks_own_list() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  containers alfred app-server bff cloudflared searxng ddg-mcp
+  : >"$T/calls.log"
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,codex/' "$D/stacks.conf"
+  ctl apply --yes
+  ok_rc
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,codex
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,search
+  eq "$(starts alfred)" 1
+  eq "$(starts hal)" 1
+  grep -q '^docker compose -p lollo-alfred .* rm -sf ddg-mcp searxng$' "$T/calls.log" || fail "alfred's dropped services not removed"
+  ctl check alfred
+  ok_rc
+}
+
+test_apply_adds_a_stack_with_its_own_list() {
+  printf 'hal  hal@example.com  cloudflared,codex\n' >>"$D/stacks.conf"
+  ctl apply --yes
+  ok_rc
+  out_has "add hal: hal@example.com can sign in, with its own profiles cloudflared,codex"
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,codex
+  eq "$(conf_profiles hal)" cloudflared,codex
+}
+
+test_apply_follows_a_hand_edited_default() {
+  added
+  ctl add hal hal@example.com --profiles cloudflared
+  ok_rc
+  : >"$T/calls.log"
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared,search,codex/' "$D/config.env"
+  ctl apply --yes
+  ok_rc
+  out_has "profiles alfred: gains codex"
+  out_lacks "profiles hal"
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search,codex
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared
+}
+
+test_apply_normalises_a_hand_edited_default() {
+  added
+  : >"$T/calls.log"
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared, search ,codex/' "$D/config.env"
+  ctl apply --yes
+  ok_rc
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search,codex
+  ctl up alfred
+  ok_rc
+}
+
+test_apply_refuses_a_bad_default() {
+  local before
+  added
+  before=$(senv alfred COMPOSE_PROFILES)
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared,Search/' "$D/config.env"
+  ctl apply --yes
+  bad_rc
+  out_has "PROFILES in config.env is not a valid profile list: invalid profile name 'Search'"
+  eq "$(senv alfred COMPOSE_PROFILES)" "$before"
+}
+
+test_apply_carries_on_past_a_list_that_fails_its_check() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  : >"$T/calls.log"
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,search/' "$D/config.env"
+  sed -i -e 's/^alfred .*/alfred  alfred@example.com  cloudflared,codex/' -e 's/^hal .*/hal  hal@example.com  cloudflared,search,codex/' "$D/stacks.conf"
+  ctl apply --yes
+  bad_rc
+  out_has "alfred: its profiles lack search, which REQUIRED_PROFILES in config.env requires"
+  out_has "apply did not finish: profiles alfred, up alfred"
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,search,codex
+  eq "$(starts hal)" 1
+  eq "$(starts alfred)" 0
+}
+
+test_apply_never_writes_profiles_or_the_minimum() {
+  added
+  cp "$D/config.env" "$T/config.before"
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,codex/' "$D/stacks.conf"
+  ctl apply --yes
+  ok_rc
+  cmp -s "$D/config.env" "$T/config.before" || fail "apply changed config.env"
 }
 
 test_apply_needs_yes_without_a_terminal() {
@@ -9082,6 +9549,165 @@ test_wrapper_refuses_a_toolbox_file_others_can_write() {
   out_has "writable by others"
   [[ ! -e $T/ran ]] || fail "the wrapper ran a secret command from a file others can write"
   log_lacks "docker run"
+}
+
+# ── per-stack profile lists ─────────────────────────────────────────────────
+# dc FUNCTION ARGS... -> a lib/common.sh function run on this test's data
+dc() { LOLLO_DATA=$D common "$@"; }
+# conf_profiles NAME -> the third column of NAME's stacks.conf line
+conf_profiles() { grep -E "^$1[[:space:]]" "$D/stacks.conf" | awk '{ print $3 }'; }
+
+test_required_profiles_defaults_to_cloudflared() {
+  sed -i '/^REQUIRED_PROFILES=/d' "$D/config.env"
+  eq "$(dc required_profiles)" cloudflared
+  echo REQUIRED_PROFILES=cloudflared,lollo-pipelock >>"$D/config.env"
+  eq "$(dc required_profiles)" cloudflared,lollo-pipelock
+  eq "$(dc missing_required cloudflared,search)" lollo-pipelock
+  eq "$(dc missing_required cloudflared,lollo-pipelock)" ""
+}
+
+test_require_config_refuses_a_minimum_without_cloudflared() {
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=lollo-pipelock/' "$D/config.env"
+  ctl profiles
+  bad_rc
+  out_has "REQUIRED_PROFILES in config.env must contain cloudflared"
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,Bad/' "$D/config.env"
+  ctl profiles
+  bad_rc
+  out_has "invalid profile name 'Bad'"
+}
+
+# A minimum raised by hand never stops config.env from loading: the view still
+# works, so does the `profiles` that sets the lists below it.
+test_a_raised_minimum_leaves_the_view_working() {
+  added
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,lollo-pipelock/' "$D/config.env"
+  ctl profiles
+  ok_rc
+  out_has "cloudflared,lollo-pipelock"
+}
+
+test_require_minimum_names_the_missing_profiles() {
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,lollo-pipelock,lollo-vault/' "$D/config.env"
+  if (dc require_minimum cloudflared,search) >"$OUT" 2>&1; then fail "a list below the minimum passed"; fi
+  out_has "lacks lollo-pipelock,lollo-vault, which REQUIRED_PROFILES in config.env requires"
+  dc require_minimum cloudflared,lollo-pipelock,lollo-vault,search
+}
+
+test_conf_entries_reads_a_profile_column() {
+  cat >"$D/stacks.conf" <<'EOF'
+# people
+alfred   alfred@example.com
+  hal    hal@example.com   cloudflared,lollo-pipelock   # the editor soon
+EOF
+  eq "$(dc conf_entries)" "alfred alfred@example.com
+hal hal@example.com cloudflared,lollo-pipelock"
+}
+
+test_conf_entries_refuses_a_bad_profile_column() {
+  local l
+  for l in search cloudflared,search,search cloudflared,Search cloudflared,lollo-browser; do
+    printf 'hal  hal@example.com  %s\n' "$l" >"$D/stacks.conf"
+    ctl apply --dry-run
+    bad_rc
+    out_has "stacks.conf: hal: bad profile list in: hal  hal@example.com  $l"
+  done
+}
+
+test_conf_entries_refuses_four_fields() {
+  printf 'hal  hal@example.com  cloudflared  extra\n' >"$D/stacks.conf"
+  ctl apply --dry-run
+  bad_rc
+  out_has "expected '<name> <email>[,<email>...] [<profile>,<profile>...]'"
+}
+
+test_conf_set_keeps_the_profile_column() {
+  printf '#hal  x@example.com\nhal  hal@example.com  cloudflared,lollo-pipelock\n' >"$D/stacks.conf"
+  chmod 600 "$D/stacks.conf"
+  dc conf_set hal hal@example.com,lucius@example.com
+  eq "$(conf_line hal)" hal@example.com,lucius@example.com
+  eq "$(conf_profiles hal)" cloudflared,lollo-pipelock
+  eq "$(head -1 "$D/stacks.conf")" "#hal  x@example.com"
+  eq "$(stat -c %a "$D/stacks.conf")" 600
+}
+
+test_conf_set_profiles_sets_and_drops_the_column() {
+  added
+  dc conf_set_profiles alfred cloudflared,lollo-code-server
+  eq "$(conf_profiles alfred)" cloudflared,lollo-code-server
+  eq "$(conf_line alfred)" alfred@example.com
+  dc conf_set_profiles alfred ""
+  eq "$(conf_profiles alfred)" ""
+  eq "$(conf_line alfred)" alfred@example.com
+  # A stack stacks.conf lacks gets a line with the addresses it admits.
+  sed -i '/^alfred/d' "$D/stacks.conf"
+  dc conf_set_profiles alfred cloudflared
+  eq "$(conf_line alfred)" alfred@example.com
+  eq "$(conf_profiles alfred)" cloudflared
+}
+
+test_stack_profiles_follows_the_default() {
+  added
+  eq "$(dc stack_profiles alfred)" cloudflared,search
+  # A stack missing from stacks.conf follows the default too.
+  eq "$(dc stack_profiles nobody)" cloudflared,search
+}
+
+test_stack_profiles_uses_its_own_column() {
+  added
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,lollo-vault/' "$D/stacks.conf"
+  eq "$(dc stack_profiles alfred)" cloudflared,lollo-vault
+}
+
+# ── check_stack and the resolved list ───────────────────────────────────────
+test_check_refuses_a_list_that_differs_from_its_resolved_list() {
+  added
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,lollo-vault/' "$D/stacks.conf"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: COMPOSE_PROFILES (cloudflared,search) differs from its list (cloudflared,lollo-vault, its own, in stacks.conf)"
+  out_has "lolloctl profiles alfred cloudflared,lollo-vault (or lolloctl apply)"
+  ctl up alfred
+  bad_rc
+  log_lacks "up -d"
+}
+
+test_check_names_the_default_form_for_a_stack_that_follows_it() {
+  added
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared,search,codex/' "$D/config.env"
+  ctl check alfred
+  bad_rc
+  out_has "differs from its list (cloudflared,search,codex, the default, config.env's PROFILES)"
+  out_has "lolloctl profiles cloudflared,search,codex (or lolloctl apply)"
+}
+
+test_check_accepts_stacks_with_different_lists() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  ctl profiles hal cloudflared
+  ok_rc
+  ctl check alfred
+  ok_rc
+  out_has "alfred: ok"
+  ctl check hal
+  ok_rc
+  out_has "hal: ok"
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+}
+
+test_check_refuses_a_list_below_the_minimum() {
+  added
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,search,codex/' "$D/config.env"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: its profiles lack codex, which REQUIRED_PROFILES in config.env requires; set its list with: lolloctl profiles <list>"
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,search/' "$D/stacks.conf"
+  ctl up alfred
+  bad_rc
+  out_has "set its list with: lolloctl profiles alfred <list>"
+  log_lacks "up -d"
 }
 
 test_apply_resuming_an_add_takes_the_addresses_in_stacks_conf() {

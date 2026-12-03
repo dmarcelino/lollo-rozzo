@@ -221,53 +221,149 @@ require_mounted() {
 }
 
 # ── stacks.conf ──────────────────────────────────────────────────────────────
-# Who has a stack, and with which addresses: "<name> <email>[,<email>...]" per
-# line, # comments. Parsed here, never sourced; `apply` makes the stacks match
-# it, and add, users and remove keep it in step, so apply never undoes them.
+# Who has a stack, with which addresses and, optionally, its own profile list:
+# "<name> <email>[,<email>...] [<profile>,<profile>...]" per line, # comments.
+# Parsed here, never sourced; `apply` makes the stacks match it, and add,
+# users, profiles and remove keep it in step, so apply never undoes them. A
+# line without a list follows the default, config.env's PROFILES.
 
 conf_create() {
   local f
   f=$(stacks_conf)
   (umask 077 && mkdir -p "$LOLLO_DATA" && cat >"$f" <<'EOF'
-# Who has a stack, one per line: <name> <email>[,<email>...]
-# `lolloctl apply` makes the stacks match this file; `add`, `users` and
-# `remove` keep it in step. A stack missing here is reported, never removed.
+# Who has a stack, one per line: <name> <email>[,<email>...] [<profile>,...]
+# The profile list is optional: without it the stack runs config.env's
+# PROFILES, with it that list instead (lolloctl profiles <name> <list>).
+# `lolloctl apply` makes the stacks match this file; `add`, `users`,
+# `profiles` and `remove` keep it in step. A stack missing here is reported,
+# never removed.
 #alfred  alfred@gmail.com
+#hal     hal@example.com  cloudflared,lollo-pipelock,lollo-code-server
 EOF
   )
 }
 
-# conf_entries -> "<name> <emails>" per stack in stacks.conf, normalised; dies
-# on a malformed line or a name listed twice
+# conf_entries -> "<name> <emails> [<profiles>]" per stack in stacks.conf,
+# normalised; dies on a malformed line or a name listed twice
 conf_entries() {
-  local f line name emails rest seen=" "
+  local f line name emails profiles rest seen=" "
   f=$(stacks_conf)
   [[ -f $f ]] || return 0
   while IFS= read -r line || [[ -n $line ]]; do
     line=${line%%#*}
-    read -r name emails rest <<<"$line"
+    read -r name emails profiles rest <<<"$line"
     [[ -n $name ]] || continue
-    [[ -n $emails && -z $rest ]] || die "stacks.conf: expected '<name> <email>[,<email>...]': $line"
+    [[ -n $emails && -z $rest ]] || die "stacks.conf: expected '<name> <email>[,<email>...] [<profile>,<profile>...]': $line"
     (validate_name "$name") 2>/dev/null || die "stacks.conf: invalid stack name '$name'"
     [[ $seen != *" $name "* ]] || die "stacks.conf: '$name' is listed twice"
     seen+="$name "
     emails=$(normalise_emails "$emails") || die "stacks.conf: $name: bad email address in: $line"
-    printf '%s %s\n' "$name" "$emails"
+    if [[ -n $profiles ]]; then
+      profiles=$(normalise_profiles "$profiles") || die "stacks.conf: $name: bad profile list in: $line"
+      printf '%s %s %s\n' "$name" "$emails" "$profiles"
+    else
+      printf '%s %s\n' "$name" "$emails"
+    fi
   done <"$f"
 }
 
-# conf_set NAME EMAILS -> the line for NAME says EMAILS (added when missing)
+# conf_set NAME EMAILS [PROFILES] -> the line for NAME says EMAILS (added when
+# missing). With two arguments it keeps the line's profile list; with a third
+# it sets it, and an empty one drops it (the stack follows the default).
 conf_set() {
-  local f tmp
+  local f tmp keep=1 p=""
+  if (($# > 2)); then
+    keep=0
+    p=$3
+  fi
   f=$(stacks_conf)
   [[ -f $f ]] || conf_create
   tmp=$(mktemp "$f.XXXXXX") || return 1
-  if ! { awk -v n="$1" -v e="$2" '{ split($0, w, /[[:space:]]+/); k = (w[1] == "" ? w[2] : w[1]) }
-    k == n && !done { print n "  " e; done = 1; next } k == n { next } { print }
-    END { if (!done) print n "  " e }' "$f" >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$f"; }; then
+  if ! { awk -v n="$1" -v e="$2" -v keep="$keep" -v p="$p" '
+    { l = $0; sub(/#.*/, "", l); split(l, w, /[[:space:]]+/); o = (w[1] == "" ? 1 : 0)
+      split($0, x, /[[:space:]]+/); k = (x[1] == "" ? x[2] : x[1]) }
+    k == n && !done { q = (keep ? w[3 + o] : p); print n "  " e (q == "" ? "" : "  " q); done = 1; next }
+    k == n { next } { print }
+    END { if (!done) print n "  " e (p == "" ? "" : "  " p) }' "$f" >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$f"; }; then
     rm -f "$tmp"
     return 1
   fi
+}
+
+# conf_own_profiles NAME -> the stack's own list in stacks.conf; nothing when it
+# follows the default or is not listed. Dies on a malformed stacks.conf.
+conf_own_profiles() {
+  local entries
+  entries=$(conf_entries) || exit 1
+  awk -v n="$1" '$1 == n { print $3 }' <<<"$entries"
+}
+
+# default_profiles -> config.env's PROFILES without the spaces a hand edit may
+# leave (as `profiles` writes it), so apply and add never copy them into a
+# stack.env; dies on a bad name. Which profiles may run together stays
+# check_stack's, which names the stack.
+default_profiles() {
+  local IFS=, p out=()
+  for p in $(cfg PROFILES); do
+    p=$(printf '%s' "$p" | tr -d '[:space:]')
+    [[ -n $p ]] || continue
+    [[ $p =~ ^[a-z][a-z0-9_-]*$ ]] || die "PROFILES in config.env is not a valid profile list: invalid profile name '$p'"
+    out+=("$p")
+  done
+  printf '%s' "${out[*]}"
+}
+
+# stack_profiles NAME -> the list the stack should run: its own list in
+# stacks.conf, else the default, config.env's PROFILES. stack.env's
+# COMPOSE_PROFILES holds the copy Compose reads; check_stack compares the two.
+stack_profiles() {
+  local own
+  own=$(conf_own_profiles "$1") || exit 1
+  if [[ -n $own ]]; then
+    printf '%s' "$own"
+  else
+    default_profiles
+  fi
+}
+
+# any_stack_has PROFILE -> success when some complete stack on this host runs
+# PROFILE: what is shared (the document tools' Gotenberg and volume) runs while
+# one does. A stack without CF_DNS_RECORD_ID (removed but kept, or an add that
+# stopped part-way) runs nothing, so it does not count.
+any_stack_has() {
+  local n
+  for n in $(list_stacks); do
+    [[ -n $(env_get "$(stack_env "$n")" CF_DNS_RECORD_ID) ]] || continue
+    has_profile "$(env_get "$(stack_env "$n")" COMPOSE_PROFILES)" "$1" && return 0
+  done
+  return 1
+}
+
+# profiles_source NAME -> where the stack's list comes from, for messages
+profiles_source() {
+  local own
+  own=$(conf_own_profiles "$1") || exit 1
+  if [[ -n $own ]]; then printf 'its own, in stacks.conf'; else printf "the default, config.env's PROFILES"; fi
+}
+
+# profiles_command NAME LIST -> the command that gives the stack LIST: the
+# default form for a stack that follows the default, the stack's own otherwise
+profiles_command() {
+  local own
+  own=$(conf_own_profiles "$1") || exit 1
+  if [[ -n $own ]]; then printf 'lolloctl profiles %s %s' "$1" "$2"; else printf 'lolloctl profiles %s' "$2"; fi
+}
+
+# conf_set_profiles NAME LIST -> NAME's line gets LIST as its own list, or none
+# with an empty LIST; a stack missing from stacks.conf gets a line with the
+# addresses its stack.env admits
+conf_set_profiles() {
+  local entries emails
+  entries=$(conf_entries) || exit 1
+  emails=$(awk -v n="$1" '$1 == n { print $2 }' <<<"$entries")
+  [[ -n $emails ]] || emails=$(env_get "$(stack_env "$1")" ALLOWED_USERS)
+  [[ -n $emails ]] || return 1
+  conf_set "$1" "$emails" "$2"
 }
 
 # conf_unset NAME -> drops NAME's line
@@ -303,6 +399,7 @@ require_config() {
   [[ $(file_mode "$f") == 600 ]] || die "config.env must be mode 600 (chmod 600 $f)"
   [[ -n $(cfg DOMAIN) && $(cfg DOMAIN) != example.com ]] || die "set DOMAIN in config.env"
   has_profile "$(cfg PROFILES)" cloudflared || die "PROFILES in config.env must contain cloudflared"
+  check_required_profiles
   [[ $(cfg LETTUCE_REF) =~ $TAG_RE ]] || die "LETTUCE_REF in config.env is not a tag: '$(cfg LETTUCE_REF)'"
   upstream_repo >/dev/null
 }
@@ -426,6 +523,50 @@ has_profile() {
     [[ $p == "$2" ]] && return 0
   done
   return 1
+}
+
+# required_profiles -> the host minimum, config.env's REQUIRED_PROFILES: the
+# profiles the default and every stack's list must hold. A config.env without
+# the key (every install from before it), or no config.env, means cloudflared;
+# lolloctl never writes the key into an existing config.env.
+required_profiles() {
+  if [[ -n ${LOLLO_DATA:-} ]] && env_has "$(config_file)" REQUIRED_PROFILES; then
+    env_get "$(config_file)" REQUIRED_PROFILES
+  else
+    printf cloudflared
+  fi
+}
+
+# check_required_profiles -> dies unless REQUIRED_PROFILES is a list of profile
+# names holding cloudflared. Not whether the default holds it: an operator who
+# raised the minimum by hand sets the default with `profiles`, which needs
+# config.env to load, and check_stack refuses each stack below it meanwhile.
+check_required_profiles() {
+  local IFS=, p req
+  req=$(required_profiles)
+  for p in $req; do
+    [[ $p =~ ^[a-z][a-z0-9_-]*$ ]] || die "REQUIRED_PROFILES in config.env: invalid profile name '$p'"
+  done
+  has_profile "$req" cloudflared || die "REQUIRED_PROFILES in config.env must contain cloudflared"
+}
+
+# missing_required LIST -> the profiles of the host minimum LIST lacks,
+# comma-separated; nothing when it holds them all
+missing_required() {
+  local IFS=, p out=()
+  for p in $(required_profiles); do
+    has_profile "$1" "$p" || out+=("$p")
+  done
+  printf '%s' "${out[*]}"
+}
+
+# require_minimum LIST -> dies when LIST lacks a profile of the host minimum.
+# Apart from normalise_profiles, so stacks.conf still parses after an operator
+# raised the minimum by hand: `profiles` then sets the lists that lack it.
+require_minimum() {
+  local m
+  m=$(missing_required "$1")
+  [[ -z $m ]] || die "the profile list $1 lacks $m, which REQUIRED_PROFILES in config.env requires (the host minimum; change it there)"
 }
 
 # normalise_profiles "cloudflared, search" -> "cloudflared,search" (dies on a bad
@@ -1028,9 +1169,16 @@ check_stack() {
   else
     profiles=$(env_get "$f" COMPOSE_PROFILES)
     has_profile "$profiles" cloudflared || die "$name: COMPOSE_PROFILES must contain cloudflared"
-    [[ $profiles == "$(cfg PROFILES)" ]] ||
-      die "$name: COMPOSE_PROFILES ($profiles) differs from config.env PROFILES ($(cfg PROFILES)); all stacks share one image (set both with: lolloctl profiles <list>)"
+    # stack.env holds the copy Compose reads of the list stacks.conf (or, for a
+    # stack without its own list, config.env) says; a hand edit of either
+    # starts nothing until profiles or apply has checked and written it.
+    p=$(stack_profiles "$name") || exit 1
+    [[ $profiles == "$p" ]] ||
+      die "$name: COMPOSE_PROFILES ($profiles) differs from its list ($p, $(profiles_source "$name")); bring it in step with: $(profiles_command "$name" "$p") (or lolloctl apply)"
   fi
+  k=$(missing_required "$profiles")
+  [[ -z $k ]] ||
+    die "$name: its profiles lack $k, which REQUIRED_PROFILES in config.env requires; set its list with: $(profiles_command "$name" "<list>")"
   k=$(profile_unmet "$profiles")
   [[ -z $k ]] || die "$name: $k"
   CHECKED_NAME=""

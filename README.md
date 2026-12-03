@@ -18,7 +18,7 @@ You host it yourself, on one Linux machine or Mac with Docker, for yourself or f
 Nobody can reach another person's stack; the one piece stacks share, the document tools' converter, is [covered in its guide](docs/doc-tools.md#security-model). **Cloudflare authenticates the people; Docker separates the assistants.** The host publishes no ports: each stack's `cloudflared` connects outbound. [How it works](docs/architecture.md) explains the design, the two addresses, what runs and where the data lives, and its [glossary](docs/architecture.md#glossary) explains the terms these docs use.
 
 ## Batteries included
-Each extra is a Compose profile whose name starts with `lollo-`. Profiles are global: `lolloctl profiles <list>` turns them on or off for every stack at once. A new install starts with the vault and the egress proxy (`lollo-vault`, `lollo-pipelock`) on; the other extras are added with `lolloctl profiles`.
+Each extra is a Compose profile whose name starts with `lollo-`. `config.env`'s `PROFILES` is the default list, and a stack can have its own: `lolloctl profiles <list>` sets the default for every stack that follows it, and `lolloctl profiles <name> <list>` gives one stack its own list, so an extra runs only where someone needs it. A new install starts with the vault and the egress proxy (`lollo-vault`, `lollo-pipelock`) on; the other extras are added with `lolloctl profiles`.
 
 | Profile | What each person gets | Guide |
 |---|---|---|

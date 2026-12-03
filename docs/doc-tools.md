@@ -1,6 +1,6 @@
 # Document tools (Office and PDF)
 
-The `lollo-doc-tools` profile lets the agents of every stack create, read, edit and convert Word,
+The `lollo-doc-tools` profile lets the agents of each stack that has it create, read, edit and convert Word,
 PowerPoint and Excel files and PDFs in their own workspaces. Two MCP servers do the work:
 
 - **`office`**: [OfficeAgent.NET](https://github.com/ilia-sokolov/OfficeAgent.NET) (MIT). It
@@ -16,7 +16,7 @@ Conversions to PDF, merging, rotating, watermarks and stamps run on one shared
 [Gotenberg](https://gotenberg.dev) per host (MIT; LibreOffice for Office files, Chromium for
 HTML); everything else, splitting and extracting pages included, runs in the `pdf` server itself.
 
-Every stack's agents use the same copy of the tools, read-only, and one Gotenberg serves the conversions of every stack on the host. It has no published port, no route out to the internet and no workspace mounted; each stack reaches it over a network of its own.
+The agents of every stack with the profile use the same copy of the tools, read-only, and one Gotenberg serves the conversions of all those stacks on the host; it runs while at least one stack has the profile. It has no published port, no route out to the internet and no workspace mounted; each stack reaches it over a network of its own.
 
 ![An agent creates a Word file with office, converts it with pdf through Gotenberg, and checks it](diagrams/doc-tools-flow.svg)
 
@@ -89,8 +89,8 @@ restart fails, it says so, and agents see the servers after the next `lolloctl r
 
 The first `up` with the profile builds the tools' image once per host, which takes a few
 minutes: it downloads OfficeAgent, a Python runtime and the Python packages, each pinned and
-checked, for the host's architecture (`amd64` or `arm64`, an Apple silicon Mac included). It then copies the tools into one volume shared by every stack (about 300 MB), gives
-each stack an internal network to the converter, and starts one shared Gotenberg per host. Step
+checked, for the host's architecture (`amd64` or `arm64`, an Apple silicon Mac included). It then copies the tools into one volume shared by every stack with the profile (about 300 MB), gives
+each of them an internal network to the converter, and starts one shared Gotenberg per host. Step
 by step, in [doc-tools/README.md](../doc-tools/README.md#what-up-does-with-the-profile).
 
 ### Turning it off
@@ -200,17 +200,19 @@ own app-server, and Gotenberg serves conversions one LibreOffice job at a time.
   hardening (read-only root, no capabilities, non-root user, `no-new-privileges`). lolloctl
   connects it only to internal networks it made for a stack, labelled with that stack's name. Each conversion is independent; simultaneous requests from
   different stacks get their own results.
-- **Gotenberg is the one container on every stack's network.** Each stack's document network
+- **Gotenberg is the one container on the network of every stack with the profile.** Each such stack's document network
   holds Gotenberg and that stack's app-server namespace (the app-server and the BFF), nothing
   else: the vault and the other lollo services are not on it. A conversion that compromised
-  LibreOffice or Chromium could therefore reach every stack's app-server namespace, including any
+  LibreOffice or Chromium could therefore reach the app-server namespace of every stack with the profile, including any
   server an agent starts there on all interfaces, which has no authentication in front of it,
-  and could read or change the documents every stack converts, since they all pass through it.
+  and could read or change the documents those stacks convert, since they all pass through it.
+  A stack without the profile has no document network and is out of its reach, so giving the
+  profile only to the stacks that need it (`lolloctl profiles <name> <list>`) narrows the risk.
   If that risk matters more than memory, run one Gotenberg per stack instead (a change to this
   design, not a setting).
 - **Logs.** At its `warn` level, Gotenberg logs no document content, but it does log every URL
   an HTML file tried to load (with its query string) and any value a request was refused for.
-  The log covers every stack. Never run it at `debug`, which logs file names. The PDF server
+  The log covers every stack with the profile. Never run it at `debug`, which logs file names. The PDF server
   writes nothing about documents to its error output.
 - **Licences.** PyMuPDF is AGPL-3.0. The image is built on your host from this repo and never
   published, and the repo does not include PyMuPDF. If you publish or distribute the image, the
