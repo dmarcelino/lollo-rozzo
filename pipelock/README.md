@@ -75,7 +75,7 @@ The engine never shares an instance with the agents, whose instance has these ex
 
 ### The agents' private destinations come from the operator
 `lollo-pipelock` refuses private, loopback and link-local addresses except what lolloctl passes as `PIPELOCK_ALLOW_PRIVATE`:
-- `host.docker.internal`;
+- `host.docker.internal`, when `config.env`'s `PIPELOCK_HOST` is `yes` or missing (new installs ship `no`; `lolloctl up` writes `yes` once into an older `config.env`);
 - `config.env`'s `PIPELOCK_DIRECT` for every stack;
 - the stack's own `PIPELOCK_DIRECT`.
 

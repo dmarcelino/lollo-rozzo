@@ -225,6 +225,49 @@ test_init_creates_config_from_example() {
   eq "$(stat -c %a "$D/config.env")" 600
 }
 
+# A new install starts from the example's list, with the agents' pipelock and
+# the vault (record-egress-by-default); an existing config.env keeps its own.
+test_init_starts_new_installs_with_pipelock() {
+  local line
+  rm "$D/config.env"
+  ctl init
+  bad_rc
+  line=$(grep '^PROFILES=' "$D/config.env")
+  eq "$line" "$(grep '^PROFILES=' "$ROOT/config.env.example")"
+  common has_profile "${line#PROFILES=}" lollo-pipelock || fail "the new list lacks lollo-pipelock"
+  common has_profile "${line#PROFILES=}" lollo-vault || fail "the new list lacks lollo-vault"
+  eq "$(grep '^PIPELOCK_HOST=' "$D/config.env")" PIPELOCK_HOST=no
+}
+
+test_init_keeps_an_existing_profile_list() {
+  make_upstream_archive
+  ctl init
+  eq "$(grep '^PROFILES=' "$D/config.env")" PROFILES=cloudflared,search
+}
+
+# The default is Lettuce's suggested list plus the vault and pipelock, and runs
+# as it is; an operator who needs Telegram drops pipelock for it.
+test_default_profiles_can_run() {
+  local list
+  list=$(sed -n 's/^PROFILES=//p' "$ROOT/config.env.example")
+  eq "$list" cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock
+  eq "$(common normalise_profiles "$list")" "$list"
+  eq "$(common profile_unmet "$list")" ""
+  ! common has_profile "$list" telegram || fail "the default holds telegram"
+  ! common has_profile "$list" pi || fail "the default holds pi"
+  eq "$(common profile_unmet "${list%,lollo-pipelock},telegram")" ""
+}
+
+test_init_warns_on_an_old_engine_with_pipelock() {
+  make_upstream_archive
+  stub STUB_ENGINE_VERSION=24.0.9
+  ctl init
+  out_lacks "CVE-2024-29018"
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared,lollo-pipelock/' "$D/config.env"
+  ctl init
+  eq "$(grep -c "warning: Docker Engine 24.0.9 predates the fix for CVE-2024-29018" "$OUT")" 1
+}
+
 test_init_in_a_fresh_clone_creates_its_data_directory() {
   rm -rf "$D"
   ctl init
@@ -2963,7 +3006,8 @@ test_compose_merges_doc_tools_after_the_proxy_overlay() {
 
 # PIPELOCK_DIRECT: private destinations the agents' pipelock may reach (a model
 # server or a machine on the LAN), from config.env for every stack plus
-# stack.env for one, after host.docker.internal, passed as
+# stack.env for one, after host.docker.internal with PIPELOCK_HOST=yes (the
+# fixture's config.env, from the example, has no), passed as
 # PIPELOCK_ALLOW_PRIVATE (agents-leave-only-through-pipelock). Always passed
 # with the profile, never without it, and never taken from stack.env.
 test_pipelock_direct_passes_config_and_stack_entries() {
@@ -2973,7 +3017,7 @@ test_pipelock_direct_passes_config_and_stack_entries() {
   echo PIPELOCK_DIRECT=10.0.0.5:11434 >>"$D/stacks/alfred/stack.env"
   ctl up alfred
   ok_rc
-  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal,models.lan,.internal.example.com,10.0.0.5"
+  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=models.lan,.internal.example.com,10.0.0.5"
 }
 
 test_pipelock_direct_takes_ranges_and_ipv6_and_drops_ports() {
@@ -2982,7 +3026,7 @@ test_pipelock_direct_takes_ranges_and_ipv6_and_drops_ports() {
   echo 'PIPELOCK_DIRECT=192.168.1.0/24,fd12:3456::/48,[fd12::7]:22,NAS.lan:8443,host.docker.internal,nas.lan' >>"$D/config.env"
   ctl up alfred
   ok_rc
-  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal,192.168.1.0/24,fd12:3456::/48,fd12::7,nas.lan"
+  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=192.168.1.0/24,fd12:3456::/48,fd12::7,nas.lan,host.docker.internal"
 }
 
 # What pipelock's own parser would refuse at start, cutting every agent off,
@@ -2993,7 +3037,7 @@ test_pipelock_direct_normalises_addresses_pipelock_would_refuse() {
   echo 'PIPELOCK_DIRECT=010.0.0.5,192.168.001.0/24' >>"$D/config.env"
   ctl up alfred
   ok_rc
-  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal,10.0.0.5,192.168.1.0/24"
+  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=10.0.0.5,192.168.1.0/24"
   for v in 'fe80::1::2' ':::' '1:2:3' '256.1.1.1'; do
     sed -i '/^PIPELOCK_DIRECT=/d' "$D/config.env"
     echo "PIPELOCK_DIRECT=$v" >>"$D/config.env"
@@ -3003,13 +3047,82 @@ test_pipelock_direct_normalises_addresses_pipelock_would_refuse() {
   done
 }
 
-test_pipelock_direct_is_host_docker_internal_when_empty() {
+# The Docker host only with PIPELOCK_HOST=yes, or without the setting (an
+# install from before it); check writes nothing, so the key stays missing.
+test_pipelock_direct_host_docker_internal_with_missing_key() {
   added
   with_pipelock
+  sed -i '/^PIPELOCK_HOST=/d' "$D/config.env"
+  ctl check alfred
+  ok_rc
+  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal' "$T/calls.log" ||
+    fail "PIPELOCK_ALLOW_PRIVATE is not host.docker.internal alone"
+}
+
+test_pipelock_direct_host_docker_internal_with_pipelock_host_yes() {
+  added
+  with_pipelock
+  sed -i 's/^PIPELOCK_HOST=.*/PIPELOCK_HOST=yes/' "$D/config.env"
   ctl up alfred
   ok_rc
   grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal' "$T/calls.log" ||
     fail "PIPELOCK_ALLOW_PRIVATE is not host.docker.internal alone"
+}
+
+test_pipelock_direct_no_host_with_pipelock_host_no() {
+  added
+  with_pipelock
+  ctl up alfred
+  ok_rc
+  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=' "$T/calls.log" ||
+    fail "PIPELOCK_ALLOW_PRIVATE is not empty"
+  log_lacks "host.docker.internal"
+}
+
+test_pipelock_direct_stack_can_allow_the_host() {
+  added
+  with_pipelock
+  echo PIPELOCK_DIRECT=host.docker.internal >>"$D/stacks/alfred/stack.env"
+  ctl up alfred
+  ok_rc
+  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal' "$T/calls.log" ||
+    fail "the stack's own PIPELOCK_DIRECT did not allow the host"
+}
+
+test_pipelock_direct_refuses_a_bad_pipelock_host() {
+  added
+  with_pipelock
+  sed -i 's/^PIPELOCK_HOST=.*/PIPELOCK_HOST=true/' "$D/config.env"
+  : >"$T/calls.log"
+  ctl up alfred
+  bad_rc
+  out_has "config.env: PIPELOCK_HOST is yes or no, not 'true'"
+  log_lacks "up -d"
+}
+
+# An install from before PIPELOCK_HOST keeps reaching the Docker host: up
+# writes yes once and says so; never changes a value already set.
+test_up_writes_pipelock_host_yes_once() {
+  added
+  sed -i '/^PIPELOCK_HOST=/d' "$D/config.env"
+  ctl up alfred
+  ok_rc
+  eq "$(grep -c '^PIPELOCK_HOST=' "$D/config.env")" 1
+  eq "$(grep '^PIPELOCK_HOST=' "$D/config.env")" PIPELOCK_HOST=yes
+  eq "$(stat -c %a "$D/config.env")" 600
+  eq "$(grep -c "config.env: PIPELOCK_HOST=yes keeps host.docker.internal reachable through pipelock, as before; set it to no" "$OUT")" 1
+  ctl up alfred
+  ok_rc
+  out_lacks "PIPELOCK_HOST"
+  eq "$(grep '^PIPELOCK_HOST=' "$D/config.env")" PIPELOCK_HOST=yes
+}
+
+test_up_keeps_pipelock_host_no() {
+  added
+  ctl up alfred
+  ok_rc
+  eq "$(grep '^PIPELOCK_HOST=' "$D/config.env")" PIPELOCK_HOST=no
+  out_lacks "PIPELOCK_HOST"
 }
 
 test_pipelock_direct_is_not_passed_without_the_profile() {
@@ -3026,7 +3139,7 @@ test_pipelock_direct_ignores_the_variable_in_stack_env() {
   echo PIPELOCK_ALLOW_PRIVATE=0.0.0.0/0 >>"$D/stacks/alfred/stack.env"
   ctl up alfred
   ok_rc
-  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal' "$T/calls.log" ||
+  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=' "$T/calls.log" ||
     fail "stack.env's PIPELOCK_ALLOW_PRIVATE reached Compose"
 }
 
@@ -4613,6 +4726,8 @@ test_skills_fails_when_the_stack_is_down() {
 # ── text from containers ─────────────────────────────────────────────────────
 # pr VALUE -> lib/common.sh's printable of VALUE
 pr() { (. "$ROOT/lib/common.sh" && printable "$1"); }
+# common FUNCTION ARGS... -> lib/common.sh's FUNCTION, in a subshell
+common() { (. "$ROOT/lib/common.sh" && "$@"); }
 no_raw_esc() { ! grep -q $'\033' "$OUT" || fail "a raw ESC reached the terminal"; }
 
 test_printable_escapes_controls_and_keeps_other_text() {
@@ -4623,6 +4738,40 @@ test_printable_escapes_controls_and_keeps_other_text() {
   eq "$(pr "$(printf 'a\xe2\x80\xaeb\xe2\x81\xa6c')")" 'a\u{202e}b\u{2066}c'
   eq "$(pr 'Lúcio Café')" 'Lúcio Café'
   eq "$(pr '')" ''
+}
+
+# Invisible characters hide words in the operator's terminal (SEC-117).
+test_printable_escapes_format_characters() {
+  eq "$(pr "$(printf 'notes\xf3\xa0\x81\xa9\xf3\xa0\x81\xa7\xf3\xa0\x81\xbf')")" 'notes\u{e0069}\u{e0067}\u{e007f}'
+  eq "$(pr "$(printf 'of\xe2\x80\x8bfice')")" 'of\u{200b}fice'
+  eq "$(pr "$(printf 'a\xe2\x80\x8db\xef\xbb\xbfc\xd8\x9cd\xc2\xade')")" 'a\u{200d}b\u{feff}c\u{061c}d\u{00ad}e'
+  eq "$(pr "$(printf 'x\xe2\x81\xa0y\xf3\xa0\x80\x81z')")" 'x\u{2060}y\u{e0001}z'
+  eq "$(pr 'Lúcio Café ünïcödé')" 'Lúcio Café ünïcödé'
+  eq "$(printf 'one\n\xe2\x80\x8btwo\n' | (. "$ROOT/lib/common.sh" && printable_text))" $'one\n\\u{200b}two'
+}
+
+# jq has no category test: the ranges printable escapes are every code point of
+# Unicode's category Cf (format), compared with Python's unicodedata. A range
+# Python's older Unicode does not know yet may be unassigned there.
+test_printable_format_ranges_match_unicode() {
+  command -v python3 >/dev/null || {
+    echo "    (skipped: no python3)"
+    return 0
+  }
+  local ranges got
+  ranges=$(. "$ROOT/lib/common.sh" && jq -nc "$PRINTABLE_JQ"' format_ranges')
+  got=$(python3 -I -c '
+import json, sys, unicodedata
+rs = json.loads(sys.argv[1])
+ours = {c for a, b in rs for c in range(a, b + 1)}
+cf = {c for c in range(0x110000) if unicodedata.category(chr(c)) == "Cf"}
+for c in sorted(cf - ours):
+    print("not escaped: U+%04X" % c)
+for c in sorted(ours - cf):
+    if unicodedata.category(chr(c)) != "Cn":
+        print("escaped but not Cf: U+%04X" % c)
+' "$ranges") || fail "python3 failed"
+  [[ -z $got ]] || fail "format_ranges and Unicode $(python3 -c 'import unicodedata; print(unicodedata.unidata_version)') differ: ${got//$'\n'/; }"
 }
 
 test_printable_text_keeps_lines() {
@@ -4717,6 +4866,35 @@ test_skills_script_keeps_skills_on_a_broken_stream() {
   printf 'alpha\n' >"$d/.lolloctl-skills"
   ! sh -c "$(cat "$T/exec-script")" sh "$d" alpha <<<'not a tar' 2>/dev/null || fail "script accepted a broken stream"
   eq "$(cd "$d" && find . | LC_ALL=C sort | paste -sd' ')" ". ./.lolloctl-skills ./alpha ./alpha/SKILL.md"
+}
+
+# letta-code loads a SKILL.md at any depth of the skills folder, so the install
+# keeps its temporary folder beside it and removes an older version's.
+test_skills_script_leaves_nothing_else_in_the_skills_folder() {
+  added
+  skill alpha
+  ctl skills alfred
+  ok_rc
+  local home=$T/letta-home d=$T/letta-home/skills
+  mkdir -p "$d/.lolloctl.abc123/hidden" "$home/lollo/.skills-tmp.old/alpha"
+  touch "$d/.lolloctl.abc123/hidden/SKILL.md" "$home/lollo/.skills-tmp.old/alpha/SKILL.md"
+  sh -c "$(cat "$T/exec-script")" sh "$d" alpha <"$T/exec-stdin.log"
+  # The old temporary folders, in the skills folder and in lollo's namespace,
+  # are gone, and the namespace folder made only for the run is removed.
+  eq "$(cd "$home" && find . | LC_ALL=C sort | paste -sd' ')" \
+    ". ./skills ./skills/.lolloctl-skills ./skills/alpha ./skills/alpha/SKILL.md"
+  # shellcheck disable=SC2016 # the script's own text, expanded by sh in the container
+  grep -qF '"$p/.skills-tmp.XXXXXX"' "$T/exec-script" || fail "the temporary folder is not in lollo's namespace"
+  # An executor already in the namespace stays.
+  mkdir -p "$home/lollo/executor/bin"
+  touch "$home/lollo/executor/bin/run.mjs"
+  sh -c "$(cat "$T/exec-script")" sh "$d" alpha <"$T/exec-stdin.log"
+  eq "$(cd "$home/lollo" && find . | LC_ALL=C sort | paste -sd' ')" ". ./executor ./executor/bin ./executor/bin/run.mjs"
+  rm -rf "$home/lollo"
+  # A broken stream leaves the skills folder, and its parent, as they were.
+  ! sh -c "$(cat "$T/exec-script")" sh "$d" alpha <<<'not a tar' 2>/dev/null || fail "script accepted a broken stream"
+  eq "$(cd "$home" && find . | LC_ALL=C sort | paste -sd' ')" \
+    ". ./skills ./skills/.lolloctl-skills ./skills/alpha ./skills/alpha/SKILL.md"
 }
 
 # ── lollo executor ──────────────────────────────────────────────────────────
@@ -5114,6 +5292,13 @@ test_audit_reports_an_extra_skill() {
   audit_finds "unknown skill helper-x (accept: lolloctl audit alfred --accept skill:helper-x)"
 }
 
+test_audit_reports_a_hidden_lolloctl_skill() {
+  audited
+  mkdir -p "$(lh)/skills/.lolloctl.x"
+  printf -- '---\nname: hidden\n---\n' >"$(lh)/skills/.lolloctl.x/SKILL.md"
+  audit_finds "unknown skill .lolloctl.x (accept: lolloctl audit alfred --accept skill:.lolloctl.x)"
+}
+
 test_audit_ignores_upstream_skills() {
   audited
   mkdir -p "$U/docker/agent-skills/serving-web-apps" "$(lh)/skills/serving-web-apps"
@@ -5391,7 +5576,40 @@ test_audit_caps_a_flood_of_entries() {
   ctl audit alfred
   eq "$RC" 1
   out_has "lollo skill file using-vault-secrets/vault-run was changed"
-  out_has "more entries not scanned"
+  out_has "more entries were not read; the audit cannot say they are clean"
+}
+
+# A cap that leaves entries unread is a finding, even when every entry the scan
+# read is accepted: the summary never says "nothing to report" over them.
+test_audit_reports_a_cut_off_listing() {
+  audited
+  local i empty
+  # An accepted empty skill's hash: its tree holds no file.
+  empty=$(printf '' | sha256sum | cut -c1-64)
+  for i in $(seq 100 699); do
+    mkdir -p "$(lh)/skills/s$i"
+    printf '%s skill:s%s\n' "$empty" "$i" >>"$D/stacks/alfred/audit-accepted"
+  done
+  mkdir -p "$(lh)/skills/zz-hidden"
+  touch "$(lh)/skills/zz-hidden/SKILL.md"
+  ctl audit alfred
+  eq "$RC" 1
+  out_lacks "unknown skill zz-hidden"
+  out_lacks "unknown skill s1"
+  grep -qE '^  skills: [0-9]{3,} more entries were not read; the audit cannot say they are clean$' "$OUT" ||
+    fail "no finding for the cut-off skills listing"
+  out_has "alfred: 1 finding(s)"
+  ctl status
+  ok_rc
+  out_has "alfred: runtime audit: 1 finding(s); run: lolloctl audit alfred"
+}
+
+test_audit_reports_no_cut_off_when_nothing_is_left_out() {
+  audited
+  local i
+  for i in $(seq 1 20); do mkdir -p "$(lh)/skills/s$i/x"; done
+  ctl audit alfred
+  out_lacks "more entries were not read"
 }
 
 test_up_audits_before_recreating() {
@@ -5452,6 +5670,159 @@ test_status_says_nothing_of_pipelock_without_the_profile() {
   out_lacks "pipelock"
 }
 
+# A stack holding secrets, the person's mail or triggered turns without
+# lollo-pipelock gets one warning from status, up and check, which only reports
+# (record-egress-by-default).
+NO_PIPELOCK_WARNING="warning: alfred: agents' connections are not recorded and the host's network is reachable (no lollo-pipelock)"
+
+test_status_warns_without_pipelock_for_each_sensitive_profile() {
+  local p
+  added
+  containers alfred app-server
+  for p in lollo-vault google lollo-news-radar google,lollo-gmail-triggers; do
+    with_profiles "cloudflared,search,$p"
+    ctl status
+    ok_rc
+    eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
+    out_has "turn it on for every stack with: lolloctl profiles cloudflared,search,$p,lollo-pipelock (docs/egress-firewall.md)"
+    out_lacks "protected"
+    out_lacks "blocked"
+  done
+}
+
+test_check_warns_without_pipelock_and_still_passes() {
+  added
+  with_vault
+  ctl check alfred
+  ok_rc
+  out_has "alfred: ok"
+  eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
+  out_has "lolloctl profiles cloudflared,lollo-vault,lollo-pipelock"
+}
+
+test_up_warns_without_pipelock_and_still_starts() {
+  added
+  with_news_radar
+  ctl up alfred
+  ok_rc
+  log_has " up -d --no-build"
+  eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,lollo-news-radar
+}
+
+test_status_warning_names_telegram() {
+  added
+  containers alfred app-server
+  with_profiles cloudflared,telegram,google
+  ctl status
+  ok_rc
+  eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
+  out_has "the telegram profile cannot run beside lollo-pipelock yet"
+  out_has "dropping telegram with lolloctl profiles"
+  out_lacks "lolloctl profiles cloudflared,telegram,google,lollo-pipelock"
+}
+
+test_status_no_pipelock_warning_with_the_profile() {
+  added
+  containers alfred app-server lollo-pipelock
+  with_profiles cloudflared,google,lollo-vault,lollo-pipelock
+  ctl status
+  ok_rc
+  out_lacks "not recorded"
+}
+
+# A port in PIPELOCK_DIRECT is accepted, but named: it is not enforced.
+test_status_names_an_unenforced_port() {
+  added
+  with_pipelock
+  echo PIPELOCK_DIRECT=nas.lan:8443 >>"$D/config.env"
+  containers alfred app-server lollo-pipelock
+  ctl status
+  ok_rc
+  eq "$(grep -c "alfred: PIPELOCK_DIRECT gives a port for nas.lan:8443, but ports are not enforced" "$OUT")" 1
+  ctl up alfred
+  ok_rc
+  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=nas.lan"
+  out_has "nas.lan:8443, but ports are not enforced"
+  ctl check alfred
+  ok_rc
+  out_has "nas.lan:8443, but ports are not enforced"
+}
+
+test_status_quiet_without_ports() {
+  added
+  with_pipelock
+  echo PIPELOCK_DIRECT=nas.lan,10.0.0.0/24,fd12::7 >>"$D/config.env"
+  containers alfred app-server lollo-pipelock
+  ctl status
+  ok_rc
+  out_lacks "not enforced"
+}
+
+# The internal networks' DNS isolation needs the fix for CVE-2024-29018: an
+# older engine is named once per command, never refused.
+test_engine_dns_fixed_versions() {
+  local v
+  for v in 23.0.11 25.0.5 26.0.0 27.3.1 28.0.1-rc.1; do
+    common engine_dns_fixed "$v" || fail "$v counted as unfixed"
+  done
+  for v in 23.0.10 24.0.9 25.0.4 20.10.24+dfsg1 '' dev; do
+    ! common engine_dns_fixed "$v" || fail "$v counted as fixed"
+  done
+}
+
+test_status_warns_on_an_old_engine_with_pipelock() {
+  added
+  with_pipelock
+  containers alfred app-server lollo-pipelock
+  stub STUB_ENGINE_VERSION=24.0.9
+  ctl status
+  ok_rc
+  eq "$(grep -c "warning: Docker Engine 24.0.9 predates the fix for CVE-2024-29018: agents on lollo-pipelock's internal networks may reach outside DNS" "$OUT")" 1
+  stub STUB_ENGINE_VERSION=27.3.1
+  ctl status
+  ok_rc
+  out_lacks "CVE-2024-29018"
+}
+
+test_status_no_engine_warning_without_pipelock() {
+  added
+  containers alfred app-server
+  stub STUB_ENGINE_VERSION=24.0.9
+  ctl status
+  ok_rc
+  out_lacks "CVE-2024-29018"
+  log_lacks "version --format {{.Server.Version}}"
+}
+
+test_status_no_engine_warning_when_the_version_is_unreadable() {
+  added
+  with_pipelock
+  stub STUB_ENGINE_VERSION_RC=1
+  ctl status
+  ok_rc
+  out_lacks "CVE-2024-29018"
+}
+
+test_check_passes_on_an_old_engine() {
+  added
+  with_pipelock
+  stub STUB_ENGINE_VERSION=24.0.9
+  ctl check alfred
+  ok_rc
+  out_has "alfred: ok"
+  eq "$(grep -c "predates the fix for CVE-2024-29018" "$OUT")" 1
+}
+
+test_up_warns_once_on_an_old_engine() {
+  added
+  with_pipelock
+  stub STUB_ENGINE_VERSION=25.0.4
+  ctl up all
+  ok_rc
+  eq "$(grep -c "warning: Docker Engine 25.0.4 predates the fix for CVE-2024-29018" "$OUT")" 1
+}
+
 test_status_prints_the_audit_summary() {
   audited
   ctl status
@@ -5461,6 +5832,81 @@ test_status_prints_the_audit_summary() {
   ctl status
   ok_rc
   out_has "alfred: runtime audit: 1 finding(s); run: lolloctl audit alfred"
+}
+
+# Who holds Lettuce's port: an agent process can take it while the BFF restarts
+# (SEC-116). bff_port LISTENER SOCKET... -> the BFF's read shows a listener on
+# 8080 with inode LISTENER (none when empty), and the BFF's own socket inodes.
+bff_port() {
+  local l=$1 s
+  shift
+  {
+    printf '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'
+    printf '   0: 0100007F:2077 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 9001 1 0 100 0 0 10 0\n'
+    [[ -z $l ]] || printf '   1: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 %s 1 0 100 0 0 10 0\n' "$l"
+    printf '   2: 0A000002:1F90 0A000001:D431 01 00000000:00000000 00:00000000 00000000     0        0 9002 1 0 20 4 30 10 -1\n'
+    echo --
+    for s in "$@"; do printf 'socket:[%s]\n' "$s"; done
+    printf 'pipe:[77]\n'
+  } >"$T/bff-port-out"
+}
+BFF_PORT_WARNING="alfred: a process outside its BFF listens on Lettuce's port (8080), so the person's Lettuce requests may reach something other than Lettuce; run: lolloctl restart alfred"
+
+test_status_quiet_when_the_bff_holds_its_port() {
+  added
+  containers alfred app-server bff
+  bff_port 4242 17 4242
+  ctl status
+  ok_rc
+  log_has "exec -T bff sh -c"
+  out_lacks "Lettuce's port"
+}
+
+test_status_warns_when_another_process_holds_the_bff_port() {
+  added
+  containers alfred app-server bff
+  bff_port 5555 17 4242
+  ctl status
+  ok_rc
+  out_has "warning: $BFF_PORT_WARNING"
+  # Both families: a listener in tcp6 counts too, beside the BFF's own in tcp.
+  bff_port 4242 4242
+  sed -i '/^--$/i\   0: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 6666 1 0 100 0 0 10 0' "$T/bff-port-out"
+  grep -q ' 6666 ' "$T/bff-port-out" || fail "fixture: no tcp6 listener"
+  ctl status
+  ok_rc
+  out_has "warning: $BFF_PORT_WARNING"
+  # Never through the app-server: only the BFF's container is asked.
+  log_lacks "exec -T app-server"
+}
+
+test_status_says_when_the_bff_port_cannot_be_checked() {
+  added
+  containers alfred app-server bff
+  stub STUB_BFF_PORT_RC=1
+  ctl status
+  ok_rc
+  out_has "alfred: who holds Lettuce's port (8080) could not be checked"
+  out_lacks "warning: alfred: a process outside"
+  : >"$T/stub.env"
+  bff_port "" 4242
+  ctl status
+  ok_rc
+  out_has "alfred: who holds Lettuce's port (8080) could not be checked"
+  : >"$T/containers.txt"
+  : >"$T/calls.log"
+  containers alfred app-server
+  ctl status
+  ok_rc
+  out_has "alfred: who holds Lettuce's port (8080) could not be checked: its BFF is stopped"
+  log_lacks "exec -T bff"
+  # A stack that is down has no port to hold.
+  : >"$T/containers.txt"
+  : >"$T/calls.log"
+  ctl status
+  ok_rc
+  out_lacks "Lettuce's port"
+  log_lacks "exec -T bff"
 }
 
 test_backup_goes_on_when_the_audit_fails() {
@@ -6946,6 +7392,35 @@ test_mcp_still_succeeds_when_the_bff_cannot_restart() {
   eq "$(senv alfred DOC_TOOLS_MCP_REGISTERED)" 1
 }
 
+test_mcp_checks_the_bff_port_after_restart() {
+  added
+  with_docs
+  mcp_answer '{"added":["office","pdf"],"present":[],"conflicts":[],"removed":[],"attempts":1}'
+  ctl mcp alfred
+  ok_rc
+  (($(line_of "exec -T bff sh -c") > $(line_of "restart --no-deps bff"))) || fail "the port was not checked after the restart"
+  out_lacks "Lettuce's port"
+  bff_port 5555 4242
+  ctl mcp alfred --force
+  ok_rc
+  out_has "warning: $BFF_PORT_WARNING"
+}
+
+# A read that fails (no sh in the BFF's image, exec refused) is not polled for
+# 30 s: one try, then the info line.
+test_mcp_does_not_wait_when_the_bff_port_cannot_be_read() {
+  added
+  with_docs
+  mcp_answer '{"added":["office","pdf"],"present":[],"conflicts":[],"removed":[],"attempts":1}'
+  stub STUB_BFF_PORT_RC=1
+  local start=$SECONDS
+  ctl mcp alfred
+  ok_rc
+  eq "$(grep -c "exec -T bff sh -c" "$T/calls.log")" 1
+  ((SECONDS - start < 10)) || fail "waited for a read that cannot succeed"
+  out_has "alfred: who holds Lettuce's port (8080) could not be checked"
+}
+
 test_mcp_runs_once_per_stack_unless_forced() {
   added
   with_docs
@@ -8104,6 +8579,16 @@ test_after_upgrade_moves_lettuce_to_the_tested_tag() {
   ctl _after-upgrade
   ok_rc
   eq "$(grep ^LETTUCE_REF= "$D/config.env")" LETTUCE_REF=v0.99.0
+}
+
+test_after_upgrade_writes_pipelock_host_yes() {
+  added
+  release_on
+  sed -i '/^PIPELOCK_HOST=/d' "$D/config.env"
+  ctl _after-upgrade
+  ok_rc
+  eq "$(grep '^PIPELOCK_HOST=' "$D/config.env")" PIPELOCK_HOST=yes
+  eq "$(grep -c "config.env: PIPELOCK_HOST=yes keeps host.docker.internal reachable" "$OUT")" 1
 }
 
 # ── stacks.conf and apply ───────────────────────────────────────────────────

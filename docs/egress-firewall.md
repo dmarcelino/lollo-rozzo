@@ -6,7 +6,8 @@ letta-code, the agents' shells and subagents run (and Lettuce's BFF and Telegram
 share its network), loses its direct route to the internet. Whatever leaves it goes through
 pipelock, which checks where each connection goes, blocks some destinations, and writes a
 **signed receipt** for every decision. That covers web requests, model calls, package installs
-and SSH alike. A tool that ignores the proxy simply gets no route and no DNS answer.
+and SSH alike. A tool that ignores the proxy simply gets no route and no DNS answer. New
+installs start with the profile on ("Turning it on").
 
 Pipelock checks **hosts, not content**: it does not see inside HTTPS. With this profile you get
 one supervised exit and a record of every destination; you do not get a filter on what is sent
@@ -45,8 +46,8 @@ How pipelock is built and wired, for developers: [pipelock/README.md](../pipeloc
 - **Destination checks** (balanced mode, `pipelock/pipelock.yaml`):
   - a short built-in blocklist of paste and file-drop sites (pastebin, transfer.sh, ...);
   - private, internal and cloud-metadata addresses (SSRF): the LAN, the host, `169.254.169.254`,
-    except `host.docker.internal` and what you list in `PIPELOCK_DIRECT` (see "A model server or
-    a machine on your network");
+    except what you list in `PIPELOCK_DIRECT` and, with `PIPELOCK_HOST=yes`,
+    `host.docker.internal` (see "A model server or a machine on your network");
   - data hidden in host names (long random-looking subdomains);
   - at most 1200 requests per minute to one site (each plain-HTTP request and each HTTPS
     connection counts, letta-code's model calls included), which only stops runaway loops.
@@ -113,8 +114,11 @@ pipelock lacks them. A stack you add reaches the other stacks' lists at their ne
   provider itself accept uploads to an attacker's own account, and host-level checks can't tell
   accounts apart.
 - **Sanctioned tools still carry small amounts of data in URLs:** the agents' web search and page
-  reader, the browser, News Radar's sources and mail sent through Google Workspace go where the
-  agent tells them, recorded but not stopped.
+  reader, the browser and News Radar's sources go where the agent tells them, recorded but not
+  stopped.
+- **Mail through Google Workspace is not recorded.** With the `google` profile, mail an agent
+  sends through `google-mcp`, and attachments it has `google-mcp` fetch from a URL the agent
+  chooses, go out on `google-mcp`'s own direct route, outside pipelock: no receipt shows them.
 - **The keys and logins in the app-server stay there.** Provider API keys and tool logins sit
   where agents run; this profile records where they could be sent, it does not move them.
 - **Outside the app-server, services connect directly by design:** the vault, Google
@@ -147,18 +151,48 @@ pipelock lacks them. A stack you add reaches the other stacks' lists at their ne
 ## Running it
 
 ### Turning it on
+New installs have it on: the example `config.env` sets
+`PROFILES=cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock`, the list Lettuce
+suggests plus the vault and pipelock, so every stack starts with pipelock as its agents' only
+way out, recording where they connect and refusing private addresses. What that costs:
+- **A slower first `up` from a clone.** `up` builds the image (`pipelock/Dockerfile`) from
+  pipelock's source at a pinned release, without its separately licensed enterprise code; a
+  release pulls it instead.
+- **Machines on your network are refused until you list them** in `PIPELOCK_DIRECT`, and a
+  model server on the Docker host until you set `PIPELOCK_HOST=yes` (see "A model server or a
+  machine on your network").
+- **While pipelock is down, model calls and web requests stop** (see "What stops working").
+- **`telegram` and `pi` cannot run beside it yet**: to use either, drop `lollo-pipelock` with
+  `lolloctl profiles`.
+
+`lolloctl apply` installs the `fetching-web-pages` skill with the others (`lolloctl skills all`);
+the profile alone does not.
+
+An existing install keeps its list: `lolloctl` never rewrites a `config.env` you have. To turn
+it on, list the machines on your network that agents use in `PIPELOCK_DIRECT` first (see below;
+until then they are refused), then:
 ```bash
 lolloctl profiles cloudflared,search,lollo-pipelock   # your current list plus lollo-pipelock
 lolloctl skills all                             # installs the fetching-web-pages skill
 ```
-`up` builds the image (`pipelock/Dockerfile`) from pipelock's source at a pinned release,
-without its separately licensed enterprise code. The first start creates the stack's receipt
-signing key. Turning the profile on or off recreates the app-server and its neighbours, never
-the vault. Dropping the profile gives the app-server its direct route back, removes the
-container and the proxy settings, and keeps the receipts.
+The first start creates the stack's receipt signing key. Turning the profile on or off recreates
+the app-server and its neighbours, never the vault. Dropping the profile gives the app-server
+its direct route back, removes the container and the proxy settings, and keeps the receipts.
 
-Before turning it on, list in `PIPELOCK_DIRECT` the machines on your network that agents use
-(see below): until then they are refused.
+**Stacks without it are named.** `lolloctl status`, `up` and `check` warn, once per stack, when a
+stack runs `lollo-vault`, `google`, `lollo-gmail-triggers` or `lollo-news-radar` without
+`lollo-pipelock`: its agents' connections are not recorded and the host's network is reachable.
+The warning gives the `lolloctl profiles` command to run, or, on a stack with `telegram`, says
+that Telegram cannot run beside pipelock yet. It only reports: the stack still passes `check` and
+starts, and it is not one of `check`'s rules. A stack with none of those four profiles gets no
+warning.
+
+**The Docker Engine needs the DNS fix.** The internal networks keep agents from reaching outside
+DNS only on a Docker Engine with the fix for CVE-2024-29018: 23.0.11 or later on 23.x, 25.0.5 or
+later on 25.x, and any 26.0.0 or later (no 24.x release has it). With an older engine and a
+stack on `lollo-pipelock`, `lolloctl init`, `up`, `check` and `status` warn once per command
+that agents may reach outside DNS; they never refuse. A distribution package that backported the
+fix gets the warning too, since its version number cannot tell.
 
 ### Reading the receipts
 ```bash
@@ -194,8 +228,16 @@ start, and the old receipts verify only from the backup.
 ### A model server or a machine on your network
 Pipelock refuses private addresses, and everything agents reach goes through it, so a model
 server elsewhere on your LAN (Ollama, vLLM, a LiteLLM proxy) or a machine agents SSH into is
-refused while the profile is on. A model server on the Docker host needs nothing: point Lettuce
-at `host.docker.internal`, which pipelock always reaches.
+refused while the profile is on.
+
+A model server on the Docker host is a choice too. With `PIPELOCK_HOST=yes` in `config.env`,
+the agents' pipelock reaches `host.docker.internal` for every stack: point Lettuce at it. With
+`no`, the default for new installs, pipelock refuses it as a private address and leaves a
+receipt. `yes` opens every port of the host to the agents, not only the model server's, so set
+it only when one runs there. One stack can reach the host instead with `host.docker.internal`
+in its own `PIPELOCK_DIRECT`. An install from before this setting always reached the host: its
+first `lolloctl up` writes `PIPELOCK_HOST=yes` into `config.env` and says so once, so nothing
+changes until you set it to `no`.
 
 List the others in `PIPELOCK_DIRECT`, comma-separated host names, `.domain` suffixes, IP
 addresses or address ranges:
@@ -213,7 +255,8 @@ Then run `lolloctl up all` (or `up alfred`).
   that scan, so a model's reply that discusses prompt injection streams whole. A range can't
   skip it.
 - **Ports are not enforced.** A port after an entry (`10.0.0.5:11434`) is accepted and ignored:
-  a listed host is reachable on any port.
+  a listed host is reachable on any port. `lolloctl status`, `up` and `check` name such entries
+  once per stack.
 - **What is refused:** `*`, URLs and malformed ranges. Pipelock also refuses a range that
   overlaps cloud-metadata addresses, such as `fd00::/8`.
 - **Never for pages.** The browser's pipelock never gets this list.

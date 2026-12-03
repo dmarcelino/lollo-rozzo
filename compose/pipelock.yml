@@ -12,10 +12,10 @@
 # way out. No TLS interception: for HTTPS it sees the host name, not the content.
 #
 # PIPELOCK_ALLOW_PRIVATE is lolloctl's (pipelock_direct, never stack.env's):
-# host.docker.internal, then config.env's and the stack's PIPELOCK_DIRECT, the
-# private destinations agents may reach (a model server, machines they SSH
-# into); host.docker.internal resolves here to the host's gateway, as upstream
-# does for the app-server.
+# host.docker.internal when config.env's PIPELOCK_HOST allows it, then
+# config.env's and the stack's PIPELOCK_DIRECT, the private destinations agents
+# may reach (a model server, machines they SSH into); host.docker.internal
+# resolves here to the host's gateway, as upstream does for the app-server.
 #
 # Its data (the receipt signing key and the receipts) lives on a named volume
 # that no other service mounts; `lolloctl check` refuses a stack where one
