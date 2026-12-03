@@ -14,6 +14,7 @@
   {% for e in entries %}
   <li><span class="muted small">{{ e.ts|time }}</span> <strong>{{ e.event|replace("_", " ") }}</strong>
     {% if e.site %}on {{ e.site }}{% endif %}
+    {% if e.host %}({{ e.host }}){% endif %}
     {% if e.payment_frame %}in {{ e.payment_frame }}'s frame{% endif %}
     {% if e.field %}, {{ e.field }}{% endif %}
     {% if e.by %}, by {{ e.by }}{% endif %}

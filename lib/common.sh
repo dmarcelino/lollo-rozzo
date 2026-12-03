@@ -12,23 +12,29 @@ die() {
 # ── text from containers ─────────────────────────────────────────────────────
 # Agents write what lolloctl reads from a stack's containers (agent names, MCP
 # server names, error output), so it could hold escape sequences that rewrite
-# the operator's terminal or reorder a line. Before such a value goes into a
-# message, every C0 control, DEL and C1 control becomes a visible \xNN, and every
-# bidirectional override or isolate (U+202A-U+202E, U+2066-U+2069) a visible
-# \u{NNNN}. jq works on code points, so other non-ASCII text stays as it is (a
-# byte-wise tr would cut UTF-8 apart: C1's bytes are continuation bytes).
+# the operator's terminal, reorder a line or hide words. Before such a value goes
+# into a message, every C0 control, DEL and C1 control becomes a visible \xNN,
+# and every Unicode format character (category Cf: bidirectional overrides,
+# isolates and marks, zero-width characters, the tag block and the rest) a
+# visible \u{NNNN}. jq has no category test, so format_ranges lists Cf's ranges
+# as of Unicode 17 (U+00AD, U+0600-U+0605, ... U+E0020-U+E007F), in decimal;
+# test_printable_format_ranges_match_unicode compares them with Python's
+# unicodedata. jq works on code points, so other non-ASCII text stays as it is
+# (a byte-wise tr would cut UTF-8 apart: C1's bytes are continuation bytes).
 # Interactive sessions (shell, toolbox, compose exec) and logs are not filtered.
 # shellcheck disable=SC2016 # jq's own $variables
 PRINTABLE_JQ='def hex($w): [recurse(if . >= 16 then (. / 16 | floor) else empty end) | . % 16]
   | reverse | map("0123456789abcdef"[.:. + 1]) | join("")
   | if length < $w then ("0" * ($w - length)) + . else . end;
-def inert($lines): [explode[] as $c
+def format_ranges: [[173,173],[1536,1541],[1564,1564],[1757,1757],[1807,1807],[2192,2193],[2274,2274],[6158,6158],[8203,8207],[8234,8238],
+  [8288,8292],[8294,8303],[65279,65279],[65529,65531],[69821,69821],[69837,69837],[78896,78911],[113824,113827],[119155,119162],[917505,917505],[917536,917631]];
+def inert($lines): format_ranges as $f | [explode[] as $c
   | if $lines and ($c == 10 or $c == 9) then [$c] | implode
     elif $c < 32 or $c == 127 or ($c >= 128 and $c <= 159) then "\\x" + ($c | hex(2))
-    elif ($c >= 8234 and $c <= 8238) or ($c >= 8294 and $c <= 8297) then "\\u{" + ($c | hex(4)) + "}"
+    elif $c >= 173 and ($f | any(.[0] <= $c and $c <= .[1])) then "\\u{" + ($c | hex(4)) + "}"
     else [$c] | implode end] | join("");'
 
-# printable VALUE -> VALUE with control and bidirectional characters escaped,
+# printable VALUE -> VALUE with control and format characters escaped,
 # newlines and tabs included, so it stays on one line
 printable() {
   jq -rjn --arg s "$1" "$PRINTABLE_JQ"' $s | inert(false)'
@@ -94,6 +100,20 @@ file_mode() { stat -c '%a' "$1"; }
 
 # version_ge A B -> success when version A >= B
 version_ge() { printf '%s\n%s\n' "$2" "$1" | sort -V -C; }
+
+# engine_dns_fixed VERSION -> success when a Docker Engine of VERSION (its
+# leading major.minor.patch) has the fix for CVE-2024-29018, which keeps
+# internal networks' containers from reaching outside DNS: 23.0.11 on 23.x,
+# 25.0.5 on 25.x, 26.0.0 and later; no 24.x release has it
+engine_dns_fixed() {
+  [[ $1 =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 1
+  local major=$((10#${BASH_REMATCH[1]})) v=${BASH_REMATCH[0]}
+  case $major in
+    23) version_ge "$v" 23.0.11 ;;
+    25) version_ge "$v" 25.0.5 ;;
+    *) ((major >= 26)) ;;
+  esac
+}
 
 # ── release mode ─────────────────────────────────────────────────────────────
 # The published lolloctl image has a RELEASE file (written by publish.yml):
@@ -546,14 +566,22 @@ direct_entry() {
 
 # pipelock_direct NAME ENV_FILE -> the private destinations the agents'
 # pipelock may reach (agents-leave-only-through-pipelock), comma-separated,
-# without duplicates: host.docker.internal (a model server on the host), then
-# config.env's PIPELOCK_DIRECT for every stack, then the stack's own.
-# compose_env passes it as PIPELOCK_ALLOW_PRIVATE to lollo-pipelock only, never
-# to the browser's pipelock. Each entry goes through direct_entry: a port is
-# accepted and dropped, since pipelock's lists match hosts, not ports; dies on
-# anything else (a *, a URL, a bad range).
+# without duplicates, maybe none: host.docker.internal (a model server on the
+# host) when config.env's PIPELOCK_HOST is yes or missing (an install from
+# before the setting; `up` writes yes into it), then config.env's
+# PIPELOCK_DIRECT for every stack, then the stack's own. Dies on a PIPELOCK_HOST
+# other than yes or no. compose_env passes it as PIPELOCK_ALLOW_PRIVATE to
+# lollo-pipelock only, never to the browser's pipelock. Each entry goes through
+# direct_entry: a port is accepted and dropped, since pipelock's lists match
+# hosts, not ports; dies on anything else (a *, a URL, a bad range).
 pipelock_direct() {
-  local name=$1 env_file=$2 list e h parts out=(host.docker.internal) o dup
+  local name=$1 env_file=$2 list e h parts out=() o dup host=yes
+  if env_has "$(config_file)" PIPELOCK_HOST; then host=$(cfg PIPELOCK_HOST); fi
+  case $host in
+    yes) out=(host.docker.internal) ;;
+    no) ;;
+    *) die "config.env: PIPELOCK_HOST is yes or no, not '$(printable "$host")'" ;;
+  esac
   for list in "$(cfg PIPELOCK_DIRECT)" "$(env_get "$env_file" PIPELOCK_DIRECT)"; do
     [[ -n $list ]] || continue
     [[ $list != ,* && $list != *, && $list != *,,* ]] ||

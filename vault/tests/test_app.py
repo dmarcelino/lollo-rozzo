@@ -799,11 +799,11 @@ def test_mcp_cannot_approve(env):
     assert res["status"] == "pending"
 
 
-def login_form(name: str, uris: str) -> dict[str, str]:
+def login_form(name: str, uris: str, username: str = "lucius@example.com") -> dict[str, str]:
     return {
         "kind": "login",
         "name": name,
-        "f_username": "alfred@gmail.com",
+        "f_username": username,
         "f_password": SECRET,
         "f_uris": uris,
         "share_mode": "ask",
@@ -814,6 +814,7 @@ IDP_WARNING = "This is a Google login"
 
 
 def test_a_google_login_is_warned_about_and_still_shared(env):
+    """Another account's Google login (lucius@example.com is not in ALLOWED_USERS)."""
     client = env[0]
     setup_vault(client)
     google = add(client, login_form("Google", "https://accounts.google.com/\nhttps://mail.google.com/"))
@@ -847,18 +848,46 @@ def test_a_google_login_is_warned_about_and_still_shared(env):
         ("accounts.google.com", True),
         ("https://ACCOUNTS.GOOGLE.COM./signin", True),
         ("https://shop.test/\nhttps://accounts.google.com/", True),
+        ("https://www.youtube.com/", True),
         ("https://notgoogle.com/", False),
         ("https://google.com.evil.test/", False),
         ("", False),
     ],
 )
 def test_identity_provider_logins(uris, warned):
-    from lollo_vault.kinds import identity_provider_login
+    from lollo_vault.kinds import identity_provider_login, normal_users
     from lollo_vault.vault import Field
 
-    fields = [Field("uris", "Websites", uris)]
-    assert identity_provider_login("login", fields) is warned
-    assert identity_provider_login("note", fields) is False
+    people = normal_users(["alfred@gmail.com"])
+    fields = [Field("username", "Username", "lucius@example.com"), Field("uris", "Websites", uris)]
+    assert identity_provider_login("login", fields, people) is warned
+    assert identity_provider_login("note", fields, people) is False
+    # The person's own is refused, so it carries no warning.
+    own = [Field("username", "Username", "alfred@gmail.com"), Field("uris", "Websites", uris)]
+    assert identity_provider_login("login", own, people) is False
+
+
+OWN_NOTE = "Agents never receive this secret's private fields"
+
+
+def test_the_persons_own_google_login_is_refused_and_its_page_says_why(env):
+    client = env[0]
+    setup_vault(client)
+    google = add(client, login_form("Google", "https://accounts.google.com/", username="alfred@gmail.com"))
+    shop = add(client, login_form("Shop", "https://shop.test/", username="alfred@gmail.com"))
+    other = add(client, login_form("Lucius", "https://accounts.google.com/"))
+    sub, raw = call_tool(client, "request_secret", {"secret_id": google, "fields": ["password"], "purpose": "Gmail"})
+    assert sub["status"] == "refused" and "hand-off" in sub["error"] and SECRET not in raw
+    page = client.get(f"{B}/secrets/{google}").text
+    assert OWN_NOTE in page and "browser hand-off" in page and "must ask you every time" not in page
+    shop_page = client.get(f"{B}/secrets/{shop}").text
+    assert OWN_NOTE not in shop_page and "must ask you every time" in shop_page
+    assert OWN_NOTE not in client.get(f"{B}/secrets/{other}").text
+    audit = client.get(f"{B}/audit").text
+    assert "refused: the person&#39;s own Google sign-in" in audit and "Google. Purpose: Gmail" in audit
+    # Another account's Google login still asks, with the warning.
+    sub, _ = call_tool(client, "request_secret", {"secret_id": other, "fields": ["password"], "purpose": "Sign in"})
+    assert sub["status"] == "pending" and IDP_WARNING in client.get(f"{B}/r/{sub['id']}").text
 
 
 def test_request_page_escapes_agent_input(env):

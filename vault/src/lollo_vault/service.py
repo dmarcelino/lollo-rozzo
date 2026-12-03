@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from secrets import token_hex, token_urlsafe
 from typing import Any, Protocol
@@ -37,7 +37,7 @@ from .config import (
     REQUEST_TTL_SECONDS,
     RESULT_TTL_SECONDS,
 )
-from .kinds import identity_provider_login, may_share_without_asking, preview
+from .kinds import identity_provider_login, may_share_without_asking, normal_users, own_identity_login, preview
 from .logs import SECRET_FILTER
 from .vault import AUTO, Locked, Secret, Vault, VaultError
 
@@ -80,6 +80,16 @@ class EraseLimit(Protocol):
 
 class TooManyErases(Exception):
     """The person has set off as many erase notices as the cap allows."""
+
+
+# The tool result of a request for the person's own Google sign-in: what to do
+# instead, never the secret's fields (vault-identity-logins).
+OWN_IDENTITY_REFUSAL = (
+    "the vault never gives an agent the user's own Google sign-in: with it an agent could sign in as them "
+    "wherever their Google account is accepted. If a task needs them signed in to "
+    "Google in the browser, request a hand-off (the browser's request_handoff) so they sign in themselves in "
+    "the live view; don't ask for this secret again"
+)
 
 
 def wait_command(rid: str) -> str:
@@ -158,8 +168,9 @@ class Request:
     shared: tuple[str, ...] = ()
     values: dict[str, str] | None = field(default=None, repr=False)
     lost_to_lock: bool = False  # approved, but the vault locked before the agent collected
-    # A login for the identity provider (Google): the approval page warns that it
-    # signs in to every site that uses it. Only the person's pages show it.
+    # A login for the identity provider (Google) of another account than the
+    # stack's people (theirs is refused): the approval page warns that it signs
+    # in to every site that uses it. Only the person's pages show it.
     identity_provider: bool = False
 
 
@@ -194,10 +205,14 @@ class Service:
         notifier: Notifier,
         public_origin: str,
         sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
+        allowed_users: Iterable[str] = (),
     ):
         self.vault = vault
         self.notifier = notifier
         self._origin = public_origin
+        # The stack's people (ALLOWED_USERS), normalised: their own Google sign-in
+        # is never given to an agent (kinds.own_identity_login).
+        self.allowed_users = normal_users(allowed_users)
         # The wait between a notice's tries (tests advance their clock instead).
         self._sleep = sleep
         self._requests: dict[str, Request] = {}
@@ -254,6 +269,11 @@ class Service:
 
     def url(self, path: str) -> str:
         return f"{self._origin}{PREFIX}/{path}"
+
+    def own_identity(self, secret: Secret) -> bool:
+        """Whether this secret is the sign-in of one of the stack's people, which
+        agents never receive (kinds.own_identity_login)."""
+        return own_identity_login(secret.kind, secret.fields, self.allowed_users)
 
     def _locked_answer(self) -> dict[str, Any]:
         now = self.vault.now()
@@ -602,6 +622,14 @@ class Service:
             return self._locked_answer()
         if secret is None:
             return {"status": "refused", "error": f"no secret '{secret_id}' (see list_secrets)"}
+        if self.own_identity(secret):
+            # Before asking the person and whatever "without asking" says: with it an
+            # agent could complete the stack's Access sign-in as the person.
+            self.vault.audit(
+                "agent", "refused: the person's own Google sign-in", secret.id, f"{secret.name}. Purpose: {purpose}"
+            )
+            log.info("refused own identity login secret=%s", secret.id)
+            return {"status": "refused", "error": OWN_IDENTITY_REFUSAL}
         private = {f.key for f in secret.private_fields}
         wanted = private if not fields else {f for f in fields if isinstance(f, str)}
         public = wanted & {f.key for f in secret.public_fields}
@@ -650,7 +678,7 @@ class Service:
             delivery=delivery,
             reason=reason if delivery == TEXT else "",
             alias=alias,
-            identity_provider=identity_provider_login(secret.kind, secret.fields),
+            identity_provider=identity_provider_login(secret.kind, secret.fields, self.allowed_users),
         )
         self._requests[req.id] = req
         log.info("pending id=%s secret=%s fields=%s", req.id, secret.id, ",".join(keys))

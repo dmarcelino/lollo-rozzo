@@ -20,7 +20,7 @@ from lollo_common.auth import COOP, FORM, PAGE, Authenticator, AuthError, admit
 from lollo_common.executor import AGENT_ID, CONVERSATION_ID
 from lollo_common.limits import BodyLimit
 from lollo_common.lollo import stylesheet
-from lollo_common.text import encodable
+from lollo_common.text import encodable, visible
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
@@ -150,6 +150,11 @@ STATUS_TEXT = {
     "lost": ("bad", "Lost"),
 }
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def _clean(value: Any, repl: str) -> str:
+    """Form text without control characters (tab and newline kept) or invisible ones (`visible`)."""
+    return visible(_CONTROL.sub(repl, encodable(str(value))))
 _SEPARATORS = re.compile(r"[\s,;]+")
 
 
@@ -225,7 +230,7 @@ def parse_rule(
     """The submitted form as a Rule (for re-display) and what is wrong with it."""
     problems: list[str] = []
 
-    name = " ".join(_CONTROL.sub(" ", encodable(str(form.get("name", "")))).split())
+    name = " ".join(_clean(form.get("name", ""), " ").split())
     if not name:
         problems.append("Give the trigger a name.")
     elif len(name) > MAX_RULE_NAME:
@@ -273,7 +278,7 @@ def parse_rule(
     conversation = str(form.get("conversation", ""))
     if conversation == SPECIFIC:
         # Agents often quote what they print: `conv-...` or "conv-...".
-        typed = _CONTROL.sub("", encodable(str(form.get("conversation_id", "")))).strip().strip("`'\"").strip()
+        typed = _clean(form.get("conversation_id", ""), "").strip().strip("`'\"").strip()
         # Kept as typed (clipped) so a wrong one is shown again; saved only when valid.
         conversation = typed[:MAX_TYPED_CONVERSATION]
         if not typed:
@@ -296,7 +301,7 @@ def parse_rule(
         problems.append("Choose where the agent answers.")
         conversation = "new"
 
-    prompt = _CONTROL.sub("", encodable(str(form.get("prompt", ""))).replace("\r\n", "\n")).strip()
+    prompt = _clean(str(form.get("prompt", "")).replace("\r\n", "\n"), "").strip()
     if not prompt:
         problems.append("Say what the agent should do.")
     elif len(prompt) > MAX_RULE_PROMPT:

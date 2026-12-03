@@ -26,6 +26,12 @@ last=${*: -1}
 case $args in
   " build "*) exit "${STUB_BUILD_RC:-0}" ;;
   " pull "*) exit "${STUB_PULL_RC:-0}" ;;
+  # The engine's version (engine_dns_warn): STUB_ENGINE_VERSION, default one with
+  # the fix for CVE-2024-29018; fails with STUB_ENGINE_VERSION_RC.
+  " version --format {{.Server.Version}} ")
+    [[ ${STUB_ENGINE_VERSION_RC:-0} == 0 ]] || exit "$STUB_ENGINE_VERSION_RC"
+    echo "${STUB_ENGINE_VERSION:-27.3.1}"
+    ;;
   " version --format "*) echo "${STUB_PLATFORM:-linux/amd64}" ;;
   # The daemon's ID (STUB_DOCKER_ID) and name, which on macOS tells the VM apart
   # (colima, docker-desktop, orbstack), filled into the format; STUB_DOCKER_INFO_RC
@@ -298,6 +304,19 @@ case $args in
     project=${args#* label=com.docker.compose.project=}
     project=${project%% *}
     awk -v p="$project" '$1 == p { print $2 }' "$STUB_ROOT/containers.txt" 2>/dev/null
+    ;;
+  # Who holds Lettuce's port (bff_listener, a read-only exec into the BFF):
+  # prints $STUB_ROOT/bff-port-out, else the BFF listening on 8080 with a socket
+  # of its own; exits with STUB_BFF_PORT_RC. Touches none of exec's files.
+  *" exec -T bff sh -c "*)
+    if [[ -f $STUB_ROOT/bff-port-out ]]; then
+      cat "$STUB_ROOT/bff-port-out"
+    else
+      printf '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'
+      printf '   0: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 4242 1 0 100 0 0 10 0\n'
+      printf -- '--\nsocket:[4242]\n'
+    fi
+    exit "${STUB_BFF_PORT_RC:-0}"
     ;;
   *" letta agents list "*)
     cat >/dev/null # like `compose exec`, which forwards the caller's stdin

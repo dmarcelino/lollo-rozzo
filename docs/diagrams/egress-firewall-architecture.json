@@ -301,7 +301,7 @@
       "type": "external",
       "label": "Your private hosts",
       "sublabel": "model server, LAN machines",
-      "tag": "PIPELOCK_DIRECT",
+      "tag": "PIPELOCK_DIRECT, PIPELOCK_HOST",
       "pos": [
         860,
         280
@@ -452,7 +452,7 @@
       "items": [
         "The only way out of the app-server's namespace (letta-code, the agents' shells, the BFF, channel-gateway): it is on the internal networks agents and lettuce-ingress only, so a process that unsets HTTPS_PROXY or opens its own socket gets no route and no DNS answer",
         "Checks the destination of every connection: paste and file-drop blocklist, private and cloud-metadata addresses, data hidden in host names, 1200 requests per minute per site",
-        "Private addresses only for host.docker.internal and the PIPELOCK_DIRECT entries; SSH, git included, tunnels through it, and a tunnel's receipt carries its byte count",
+        "Private addresses only for the PIPELOCK_DIRECT entries and, with PIPELOCK_HOST=yes, host.docker.internal; SSH, git included, tunnels through it, and a tunnel's receipt carries its byte count",
         "Scans pages read through /fetch and plain-HTTP replies for prompt injection (a 403); private hosts listed by name or address skip that scan, so a local model's stream is not cut",
         "Every allow and block is a hash-chained receipt signed with the stack's own Ed25519 key"
       ]
@@ -465,7 +465,7 @@
         "Ports in PIPELOCK_DIRECT are not enforced: a listed host is reachable on any port",
         "The services agents call inside the stack are reached directly on the agents network, so pipelock never sees the vault's values or the executor's token",
         "Telegram is refused with lollo-pipelock (its client ignores the proxy); the BFF's remote pi worker cannot connect until Lettuce ships nc (issue #111)",
-        "Without the lollo-pipelock profile none of this applies: the app-server keeps the default network and no proxy is set"
+        "Without the lollo-pipelock profile none of this applies: the app-server keeps the default network and no proxy is set. New installs start with the profile on; lolloctl status, up and check warn about a stack with the vault, Google, Gmail triggers or News Radar but without it"
       ]
     },
     {

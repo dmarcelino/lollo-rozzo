@@ -23,7 +23,7 @@ import lxml.html
 from lollo_common.text import one_line
 from lxml import etree
 
-from .config import MAX_FIELD, MAX_INDEX_FILES, MAX_SUMMARY, MAX_URL, SITEMAPS_READ
+from .config import MAX_DECODE, MAX_FIELD, MAX_INDEX_FILES, MAX_SUMMARY, MAX_URL, SITEMAPS_READ
 from .fetch import Page
 from .spec import ITEM_FIELDS, Spec, split_selector
 
@@ -189,11 +189,15 @@ def outlet_of(title: str) -> tuple[str, str]:
 # Kinds whose text comes as the site stored it, HTML codes and tags included (JSON
 # APIs, JSON-LD); html, rss and ical text is already decoded.
 ENCODED_KINDS = ("json", "schema_org", "sitemap")
-MARKUP = re.compile(r"<[A-Za-z/!][^>]*>")
+# A candidate tag stops at the next "<", so the search is linear: with "[^>]*",
+# each "<a" of "<a<a<a..." without a ">" scanned to the end of the field.
+MARKUP = re.compile(r"<[A-Za-z/!][^<>]*>")
 
 
 def _plain(text: str) -> str:
-    """Text without HTML tags or codes: "<p>Doors &amp; more</p>" is "Doors & more"."""
+    """Text without HTML tags or codes: "<p>Doors &amp; more</p>" is "Doors & more".
+    Reads at most MAX_DECODE characters; one_line cuts the result further."""
+    text = text[:MAX_DECODE]
     if MARKUP.search(text):
         try:
             return lxml.html.fromstring(text).text_content()

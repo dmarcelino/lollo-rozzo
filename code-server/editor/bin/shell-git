@@ -3,16 +3,32 @@
 # would warn about it on stderr, which the extension reads.)
 # git.path for VS Code's git extension (settings.json): every git call runs in
 # the shell container (lollo-code-server-exec), never in the editor, which has
-# no git. A repository's own config runs code (core.fsmonitor, filters, hooks,
-# diff.external); in the shell it runs where agents already run theirs. The
-# extension spawns git in the repository; the workspaces are at /work in both
-# containers, and a call from anywhere else (its home folder, for merge-file
-# and safe.directory) runs in /, which is no repository in the shell. stdin,
-# stdout, stderr and the exit status pass through SSH; agent-env gives git the
-# container's environment (PATH for hooks), and the fixed variables keep git
-# from asking anything or opening an editor. SSH sends no environment, so the
-# extension's GIT_OPTIONAL_LOCKS (0 for status, which then never takes
-# index.lock while agents write the repository) goes in the command.
+# no git. The extension spawns git in the repository; the workspaces are at /work
+# in both containers, and a call from anywhere else (its home folder, for
+# merge-file and safe.directory) runs in /, which is no repository in the shell.
+# stdin, stdout, stderr and the exit status pass through SSH; agent-env gives git
+# the container's environment, and the fixed variables keep git from asking
+# anything or opening an editor. SSH sends no environment, so the extension's
+# GIT_OPTIONAL_LOCKS (0 for status, which then never takes index.lock while
+# agents write the repository) goes in the command.
+#
+# A repository's own config can run commands (core.fsmonitor even on git status,
+# filters, hooks, diff and merge drivers), and agents write the workspaces, so
+# Source Control runs none of them (code-server/README.md, "Rules"). The remote
+# command is GUARD below, from this read-only image on every call, never a file
+# in the shell, where whatever runs in the terminal could replace it. In the same
+# SSH call it refuses a repository whose git directory, common directory or work
+# tree is outside /work; lists the repository's own config (local and worktree
+# scope, included files followed) without running anything; and passes git a
+# command-scope override (GIT_CONFIG_COUNT/KEY/VALUE, which beats the
+# repository's config) for each key there that would run a command: the global
+# or system value when the shell has one, or else a value that runs nothing of
+# the repository's. A key with no such value (diff.external, diff.<driver>.command)
+# refuses the call and points at the terminal. core.fsmonitor, core.hooksPath,
+# protocol.ext.allow and the signing programs are always overridden. The shell's
+# own global and system config (Git LFS, say) still applies; git in the
+# terminal is unchanged. Each neutral value is tested with real git
+# (editor/tests/test.sh).
 set -euo pipefail
 
 dir=$PWD
@@ -21,10 +37,102 @@ if [[ $dir != /work && $dir != /work/* ]]; then
 fi
 locks=
 if [[ -v GIT_OPTIONAL_LOCKS ]]; then
-  locks=" GIT_OPTIONAL_LOCKS=$(printf '%q' "$GIT_OPTIONAL_LOCKS")"
+  locks=GIT_OPTIONAL_LOCKS=$GIT_OPTIONAL_LOCKS
 fi
+
+# Run by the shell's bash under agent-env as: bash -c GUARD shell-git LOCKS ARGS...
+read -r -d '' GUARD <<'EOF' || true
+set -euo pipefail
+locks=$1
+shift
+refuse() {
+  printf "fatal: Source Control: %s; use git in the terminal\n" "$1" >&2
+  exit 128
+}
+inside() {
+  local p
+  p=$(realpath -e -- "$1" 2>/dev/null) || return 1
+  [[ $p == /work || $p == /work/* ]]
+}
+K=(core.fsmonitor core.hooksPath protocol.ext.allow)
+V=(false /dev/null never)
+put() { K+=("$1"); V+=("$2"); }
+declare -A up=() own=() filters=()
+order=() helpers=()
+cred=
+if info=$(git rev-parse --path-format=absolute --git-dir --git-common-dir </dev/null 2>/dev/null); then
+  mapfile -t lines <<<"$info"
+  ((${#lines[@]} == 2)) || refuse "a repository path holds a line break"
+  inside "${lines[0]}" || refuse "this repository points outside the workspaces (${lines[0]})"
+  inside "${lines[1]}" || refuse "this repository points outside the workspaces (${lines[1]})"
+  # None in a bare repository or inside .git.
+  if top=$(git rev-parse --show-toplevel </dev/null 2>/dev/null); then
+    inside "$top" || refuse "this repository's work tree is outside the workspaces ($top)"
+  fi
+  mapfile -d "" -t list < <(git config --list --show-scope --includes -z </dev/null; printf "end=%s" "$?")
+  [[ ${list[-1]} == end=0 ]] || refuse "git cannot read this repository's config"
+  unset "list[-1]"
+  for ((i = 0; i + 1 < ${#list[@]}; i += 2)); do
+    scope=${list[i]} entry=${list[i + 1]}
+    key=${entry%%$'\n'*} val=
+    [[ $entry != *$'\n'* ]] || val=${entry#*$'\n'}
+    case $scope in
+      system | global)
+        up[$key]=$val
+        [[ ${key,,} != credential.*helper ]] || helpers+=("$key" "$val")
+        ;;
+      local | worktree)
+        [[ -v own[$key] ]] || order+=("$key")
+        own[$key]=$val
+        ;;
+    esac
+  done
+fi
+# keep KEY NEUTRAL -> the shell's own value of KEY, or else NEUTRAL
+keep() { if [[ -v up[$1] ]]; then put "$1" "${up[$1]}"; else put "$1" "$2"; fi; }
+for key in "${order[@]}"; do
+  case ${key,,} in
+    core.sshcommand) keep "$key" /usr/bin/ssh ;;
+    core.pager) keep "$key" cat ;;
+    pager.*) keep "$key" false ;;
+    core.askpass | core.alternaterefscommand | gpg.ssh.defaultkeycommand) keep "$key" "" ;;
+    sequence.editor) keep "$key" : ;;
+    core.gitproxy) put protocol.git.allow never ;;
+    credential.*helper) cred=1 ;;
+    filter.*.clean | filter.*.smudge | filter.*.process) keep "$key" ""; filters[${key%.*}]=1 ;;
+    filter.*.required) filters[${key%.*}]=1 ;;
+    diff.*.textconv) keep "$key" /usr/bin/cat ;;
+    merge.*.driver) keep "$key" "git merge-file --marker-size=%L %A %O %B" ;;
+    diff.external | diff.*.command)
+      [[ -v up[$key] ]] || refuse "this repository sets $key, which runs a command"
+      put "$key" "${up[$key]}"
+      ;;
+    remote.*.uploadpack | remote.*.receivepack) put protocol.file.allow never ;;
+    remote.*.vcs) [[ -z ${own[$key]} ]] || put "protocol.${own[$key]}.allow" never ;;
+    submodule.*.update) [[ ${own[$key]} != !* ]] || put "$key" checkout ;;
+  esac
+done
+for f in "${!filters[@]}"; do keep "$f.required" false; done
+if [[ -n $cred ]]; then
+  put credential.helper ""
+  for ((i = 0; i < ${#helpers[@]}; i += 2)); do put "${helpers[i]}" "${helpers[i + 1]}"; done
+fi
+# The signing programs by full path: a name would be looked up on PATH, which
+# ends with the agents' tools.
+pgp=${up[gpg.openpgp.program]-${up[gpg.program]-/usr/bin/gpg}}
+put gpg.program "$pgp"
+put gpg.openpgp.program "$pgp"
+put gpg.x509.program "${up[gpg.x509.program]-/usr/bin/gpgsm}"
+put gpg.ssh.program "${up[gpg.ssh.program]-/usr/bin/ssh-keygen}"
+set_env=(LC_ALL=C.UTF-8 LANGUAGE=en GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true)
+[[ -z $locks ]] || set_env+=("$locks")
+set_env+=("GIT_CONFIG_COUNT=${#K[@]}")
+for i in "${!K[@]}"; do set_env+=("GIT_CONFIG_KEY_$i=${K[i]}" "GIT_CONFIG_VALUE_$i=${V[i]}"); done
+exec env "${set_env[@]}" git "$@"
+EOF
+
 # The remote side runs this with bash -c.
-cmd="cd -- $(printf '%q' "$dir") && exec agent-env env LC_ALL=C.UTF-8 LANGUAGE=en GIT_TERMINAL_PROMPT=0 GIT_EDITOR=true$locks git"
+cmd="cd -- $(printf '%q' "$dir") && exec agent-env bash -c $(printf '%q' "$GUARD") shell-git $(printf '%q' "$locks")"
 for arg in "$@"; do
   cmd+=" $(printf '%q' "$arg")"
 done

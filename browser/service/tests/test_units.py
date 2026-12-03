@@ -15,7 +15,7 @@ from lollo_browser.audit import AuditLog, url_for_log
 from lollo_browser.config import ConfigError, Settings
 from lollo_browser.handoffs import Handoffs
 from lollo_browser.scrub import MASK, MAX_VALUES, Scrubber, ScrubFilter
-from lollo_browser.sessions import Sessions, SiteError, normalize_site
+from lollo_browser.sessions import Sessions, SiteError, identity_provider_verdict, normalize_site
 from lollo_browser.sites import UrlRefused, check_web_url, same_site_https, site_of
 
 from .conftest import SECRET, TOTP_KEY
@@ -268,11 +268,11 @@ def test_save_keeps_only_kept_and_touched_sites(tmp_path):
     assert {c["domain"] for c in saved["cookies"]} == {".example.com", "shop.example.com"}
     assert [o["origin"] for o in saved["origins"]] == ["https://shop.example.com"]
     assert "other.test" not in files[0].read_text()
-    state0, loaded = s.initial_state()
+    state0, loaded, _ = s.initial_state()
     assert loaded == {"example.com"} and len(state0["cookies"]) == 2
     s.forget("example.com")
     assert not list((tmp_path / "signins").glob("*.json"))
-    assert s.initial_state() == (None, frozenset())
+    assert s.initial_state() == (None, frozenset(), frozenset())
     assert s.save(state, {"example.com"}) == []
 
 
@@ -296,7 +296,7 @@ def test_initial_state_ignores_foreign_entries(tmp_path):
     data["cookies"].append(cookie("evil.test"))
     data["origins"].append({"origin": "https://evil.test", "localStorage": []})
     path.write_text(json.dumps(data))
-    state, _ = s.initial_state()
+    state, _, _ = s.initial_state()
     assert [c["domain"] for c in state["cookies"]] == ["example.com"] and state["origins"] == []
 
 
@@ -337,7 +337,7 @@ def test_a_tampered_sign_in_file_never_loads_a_denied_host(tmp_path):
     data["cookies"] += [cookie("alfred.example.com", "CF_Authorization"), cookie("ALFRED-LOLLO.example.com.", "z")]
     data["origins"].append({"origin": "https://alfred.example.com", "localStorage": []})
     path.write_text(json.dumps(data))
-    state, loaded = s.initial_state()
+    state, loaded, _ = s.initial_state()
     assert loaded == {"example.com"}
     assert [c["domain"] for c in state["cookies"]] == ["shop.example.com"] and state["origins"] == []
 
@@ -346,7 +346,7 @@ def test_without_a_deny_list_nothing_more_is_dropped(tmp_path):
     s = Sessions(tmp_path)
     s.set_keep_signed_in("example.com", True)
     s.save({"cookies": [cookie("alfred.example.com")], "origins": []}, {"example.com"})
-    state, _ = s.initial_state()
+    state, _, _ = s.initial_state()
     assert [c["domain"] for c in state["cookies"]] == ["alfred.example.com"]
 
 
@@ -426,6 +426,50 @@ def test_a_hand_off_being_approved():
     assert c.status == "declined" and c.note == "the task ended"
 
 
+def test_every_way_a_hand_off_ends_tells_the_service_once():
+    """A held checkout's freeze lifts through on_finish: answered, approved,
+    expired, its task ended (also while being approved), or withdrawn."""
+    now = [0.0]
+    h = Handoffs(clock=lambda: now[0], ttl=100)
+    finished: list[tuple[str, str]] = []
+    h.on_finish = lambda x: finished.append((x.id, x.status))
+
+    def new(task: str = "task-1"):
+        return h.request(task, "t1", "checkout", "https://shop.example.com/", kind="checkout")
+
+    done, declined, approved, expired, withdrawn = (new() for _ in range(5))
+    ended = new("task-2")
+    h.answer(done.id, done=True)
+    h.answer(declined.id, done=False)
+    h.claim_approval(approved.id)
+    h.approve(approved, by="alfred@gmail.com")
+    assert h.withdraw(withdrawn.id, "the agent closed the tab it was held on") is withdrawn
+    assert withdrawn.status == "withdrawn" and withdrawn.note.startswith("the agent closed")
+    assert h.withdraw(withdrawn.id, "again") is None  # once
+    h.end_task("task-2")
+    assert ended.status == "declined"
+    now[0] = 120
+    h.expire()
+    assert expired.status == "no answer"
+    # Being approved when its task ends: it ends when the press is done.
+    racing = new("task-3")
+    h.claim_approval(racing.id)
+    assert h.withdraw(racing.id, "closed") is None  # never while the browser places it
+    h.end_task("task-3")
+    assert racing.id not in dict(finished)
+    h.release(racing)
+    assert dict(finished) == {
+        done.id: "done",
+        declined.id: "declined",
+        approved.id: "approved",
+        withdrawn.id: "withdrawn",
+        expired.id: "no answer",
+        ended.id: "declined",
+        racing.id: "declined",
+    }
+    assert len(finished) == len(dict(finished))
+
+
 # ── configuration ────────────────────────────────────────────────────────────
 
 
@@ -497,3 +541,64 @@ def test_start_needs_a_notify_token(monkeypatch, tmp_path, capsys, token):
         entry.main()
     assert exit_info.value.code == 2 and "NOTIFY_TOKEN" in capsys.readouterr().err
     assert (tmp_path / "push.json").exists()
+
+
+# ── the kept identity provider sign-in's limit (identity_provider_verdict) ───
+
+AUTH = "https://accounts.google.com/o/oauth2/v2/auth?client_id=x&redirect_uri=https://shop.test/cb&scope="
+
+
+@pytest.mark.parametrize(
+    "method,url,verdict",
+    [
+        ("GET", "https://accounts.google.com/v3/signin/identifier", None),
+        ("POST", "https://accounts.google.com/v3/signin/_/AccountsSignInUi/data/batchexecute", None),
+        ("GET", "https://accounts.google.com/gsi/client", None),
+        ("GET", "https://www.google.com/recaptcha/api.js?render=x", None),
+        ("GET", "https://apis.google.com/js/platform.js", None),
+        ("GET", "https://mail.google.com/mail/u/0/", "host"),
+        ("GET", "https://drive.google.com/", "host"),
+        ("GET", "https://myaccount.google.com/", "host"),
+        ("GET", "https://google.com/", "host"),
+        ("GET", "https://www.google.com/search?q=x", "host"),
+        ("GET", "https://www.google.com/recaptchaX", "host"),
+        ("GET", "https://apis.google.com/drive/v3/files", "host"),
+        ("GET", "https://evil.example.com/www.google.com/recaptcha/", None),
+        # Hosts that only end in google.com, without the dot, are other sites.
+        ("GET", "https://notgoogle.com/", None),
+        ("GET", "https://accounts.google.com.evil.test/", None),
+        # Mixed case and a trailing dot are the same host.
+        ("GET", "https://MAIL.Google.COM/", "host"),
+        ("GET", "https://mail.google.com./", "host"),
+        ("GET", "https://Accounts.Google.com./v3/signin/identifier", None),
+        ("GET", "wss://mail.google.com/socket", "host"),
+        # Authorisation requests: identity scopes only.
+        ("GET", AUTH + "openid%20email%20profile", None),
+        ("GET", AUTH + "openid+https://www.googleapis.com/auth/userinfo.email", None),
+        ("GET", AUTH.replace("/v2/auth", "/auth") + "email", None),
+        ("GET", AUTH + "openid%20https://mail.google.com/", "scope"),
+        ("GET", AUTH + "https://www.googleapis.com/auth/gmail.send", "scope"),
+        ("GET", AUTH + "", "scope"),
+        ("GET", "https://accounts.google.com/o/oauth2/v2/auth?client_id=x", "scope"),
+        ("GET", "https://accounts.google.com/o/oauth2/v2/auth?request_uri=urn:x&scope=openid", "scope"),
+        ("POST", "https://accounts.google.com/o/oauth2/v2/auth", "scope"),
+        ("POST", AUTH + "openid", "scope"),
+        ("GET", "https://accounts.google.com/signin/oauth?client_id=x&scope=openid%20email", None),
+        ("GET", "https://accounts.google.com/signin/oauth?client_id=x", "scope"),
+        # Any page of the sign-in host that names scopes is an authorisation request.
+        ("GET", "https://accounts.google.com/signin/oauth/consent?scope=https://mail.google.com/", "scope"),
+        ("GET", "https://accounts.google.com/AccountChooser?scope=openid&scope=https://mail.google.com/", "scope"),
+        # Google's own pages further along the flow carry its state, not scopes.
+        ("GET", "https://accounts.google.com/signin/oauth/id?authuser=0&part=opaque", None),
+        # Not a URL of the provider at all.
+        ("GET", "about:blank", None),
+        ("GET", "https://shop.test/?scope=https://mail.google.com/", None),
+    ],
+)
+def test_identity_provider_verdict(method, url, verdict):
+    assert identity_provider_verdict(method, url) == verdict
+
+
+def test_identity_provider_verdict_only_for_the_limited_sites():
+    assert identity_provider_verdict("GET", "https://mail.google.com/", sites=()) is None
+    assert identity_provider_verdict("GET", "https://mail.google.com/", sites={"google.com"}) == "host"

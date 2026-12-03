@@ -18,7 +18,7 @@ You host it yourself, on one Linux machine or Mac with Docker, for yourself or f
 Nobody can reach another person's stack; the one piece stacks share, the document tools' converter, is [covered in its guide](docs/doc-tools.md#security-model). **Cloudflare authenticates the people; Docker separates the assistants.** The host publishes no ports: each stack's `cloudflared` connects outbound. [How it works](docs/architecture.md) explains the design, the two addresses, what runs and where the data lives, and its [glossary](docs/architecture.md#glossary) explains the terms these docs use.
 
 ## Batteries included
-Each extra is a Compose profile whose name starts with `lollo-`. Profiles are global: `lolloctl profiles <list>` turns them on or off for every stack at once.
+Each extra is a Compose profile whose name starts with `lollo-`. Profiles are global: `lolloctl profiles <list>` turns them on or off for every stack at once. A new install starts with the vault and the egress proxy (`lollo-vault`, `lollo-pipelock`) on; the other extras are added with `lolloctl profiles`.
 
 | Profile | What each person gets | Guide |
 |---|---|---|
@@ -33,7 +33,7 @@ Each extra is a Compose profile whose name starts with `lollo-`. Profiles are gl
 With any of the vault, Gmail triggers, News Radar, the code editor or the browser on, the lollo address has a landing page linking to the pages that are on. With the vault, the browser, Gmail triggers or News Radar on, it also has a Notifications page, where each person turns the lollo's notifications on once per device ([Notifications](docs/notifications.md)). Lettuce's own profiles add more: web search (`search`) and Gmail, Calendar, Tasks and Contacts for the agents (`google`); `cloudflared` is required. They are described in Lettuce's `docs/CONFIGURATION.md`, and summarised in [operations.md](docs/operations.md#optional-features).
 
 ## Requirements
-- A Linux host (`amd64` or `arm64`) with Docker Engine 25 or later, or a Mac with Colima, Docker Desktop or OrbStack and bash 4 or later (`brew install bash`; [macOS notes](docs/operations.md#running-on-macos)). That is all it needs: `lolloctl` runs from its own image, which brings Docker Compose and every other tool. The document tools (`lollo-doc-tools`) need an `amd64` host, so not an Apple silicon Mac.
+- A Linux host (`amd64` or `arm64`) with Docker Engine 25.0.5 or later (26.0.0 or later is best; with an older engine, agents behind `lollo-pipelock` may reach outside DNS, CVE-2024-29018, and `lolloctl` warns), or a Mac with Colima, Docker Desktop or OrbStack and bash 4 or later (`brew install bash`; [macOS notes](docs/operations.md#running-on-macos)). That is all it needs: `lolloctl` runs from its own image, which brings Docker Compose and every other tool. The document tools (`lollo-doc-tools`) need an `amd64` host, so not an Apple silicon Mac.
 - A domain whose DNS is on Cloudflare. The free plan is enough.
 - Cloudflare Zero Trust. The free plan covers up to 50 users; Cloudflare asks for payment details even for it, and charges nothing.
 - A Google Cloud OAuth client for the Google login method (free).
@@ -59,7 +59,7 @@ With any of the vault, Gmail triggers, News Radar, the code editor or the browse
    $EDITOR ~/lollo-rozzo/stacks.conf  # one line per person: alfred alfred@gmail.com
    lolloctl apply                  # shows the plan, then creates and starts every stack
    ```
-   The example's `PROFILES=cloudflared,search` is a working start (web search for the agents); add the [extras](#batteries-included) you want, e.g. `cloudflared,search,lollo-vault`. You can change the list later with `lolloctl profiles`.
+   The example's `PROFILES=cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock` is Lettuce's suggested list plus each person's vault and the agents' egress proxy, which records where agents connect and refuses private addresses (it does not stop data going to a public site). So list a model server or SSH target on your LAN in `PIPELOCK_DIRECT` first, and set `PIPELOCK_HOST=yes` for a model server on this host ([egress proxy](docs/egress-firewall.md#turning-it-on)). Add the other [extras](#batteries-included) you want; `telegram` and `pi` cannot run beside `lollo-pipelock` yet, so drop it to use them. You can change the list later with `lolloctl profiles`.
 4. Each person opens their URL, signs in with Google, and connects a model provider in Lettuce under **Settings -> Providers & models**. One API key per person keeps spending separate. Send them **[docs/user-guide.md](docs/user-guide.md)**.
 
 Developing Lollo Rozzo runs `./lolloctl` from a clone instead, which builds every image itself and keeps its data in the clone's `data/`: [CONTRIBUTING.md](CONTRIBUTING.md).

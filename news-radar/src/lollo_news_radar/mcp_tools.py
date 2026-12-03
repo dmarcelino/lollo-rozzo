@@ -98,9 +98,9 @@ def build_server(service: Service) -> MCPServer:
     @server.tool(
         description="Save a source (create or replace) from a spec that passed source_test in the last 15 "
         "minutes. Or, with name and revert (1 = the previous spec), bring back one of its last 5 specs. A change "
-        "that moves a source an active monitor uses to a site the person has not confirmed is held: the source "
-        "keeps its current spec until the person confirms the move on the News Radar page (the answer gives the "
-        "link to pass on).",
+        "that gives a source an active monitor uses a new URL, on the same site or another, is held: the source "
+        "keeps its current spec until the person confirms the change on the News Radar page (the answer gives the "
+        "link to pass on). A change that keeps the URL (selectors, interval) applies at once.",
         annotations=ToolAnnotations(title="Save a source", read_only_hint=False, open_world_hint=False),
     )
     async def source_put(
@@ -166,8 +166,8 @@ def build_server(service: Service) -> MCPServer:
         "A saved monitor is replaced whole: send back every field this tool takes, as monitor_list gives them, "
         "changing only what was asked; a field left out goes back to its default. conversation and set_up_in are the "
         "exception: a saved monitor keeps them, so leave both out unless the person asks where reports go. Saving also "
-        "unpauses a paused monitor. A new monitor, or one given a source on a site the person has not confirmed, "
-        "awaits confirmation: it reports only once the person confirms it on the News Radar page, so give them the "
+        "unpauses a paused monitor. A new monitor, or one given a source reading a URL the person has not confirmed "
+        "for it, awaits confirmation (removing sources or changing other settings does not): it reports only once the person confirms it on the News Radar page, so give them the "
         "confirm_at link the answer holds; saving again never confirms it. "
         "sources: source names. schedule: numeric 5-field cron in the stack's timezone (not "
         "UTC), several joined with ';' (e.g. '0 9 * * 1-5' for 9:00 Monday to Friday); leave it out for the admin's "

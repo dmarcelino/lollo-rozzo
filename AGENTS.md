@@ -89,7 +89,7 @@ The "Build and test" sections are the one list of checks; this table only links 
 
 ### Sensitive data ([CONTRIBUTING.md](CONTRIBUTING.md#sensitive-data))
 - Never commit secrets or values from `config.env`, `stack.env` or `.secrets/`, nor real emails, names, domains, Cloudflare ids, IPs or `/home/<user>` paths: not in code, tests, docs, commits or PR descriptions.
-- Use the placeholders: `alfred`, `hal`, `lucius`, `alfred@gmail.com`, `hal@example.com`, `example.com`, the stub ids. Redact pasted output.
+- Use the placeholders: `alfred`, `hal`, `lucius`, `lollito` (a local test stack), `alfred@gmail.com`, `hal@example.com`, `example.com`, the stub ids. Redact pasted output.
 - Review the staged diff before committing; add new instance files to `.gitignore`.
 
 ## Commands
@@ -116,3 +116,5 @@ tests/run-sidecar.sh browser           # the browser's service (pytest in its im
 tests/run-sidecar.sh notifications   # the notifications service (pytest in its image's `test` stage), plus its service worker's tests (node --test in `tests/run-sidecar.sh`'s `NODE_IMAGE`) when no args are given
 ```
 The same block is in [CONTRIBUTING.md](CONTRIBUTING.md#building-and-testing); keep both and `.github/workflows/ci.yml` in step, and every CI job in `ci-passed`'s `needs` (the one check the `main` ruleset requires; `tests/run.sh test_ci_gate_` checks it). The CLI has no build step; from a clone `lolloctl up` builds the sidecar images, and a release pulls them. A clone's instance data is in its untracked `data/` (`config.env`, `stacks.conf`, `.secrets/`, `upstream/`, `stacks/`), never committed.
+
+To try a change in a whole running stack, through the Lettuce UI and with a model answering, follow [tests/local-stack.md](tests/local-stack.md): on a Docker engine that runs no real stack, with the test stack named `lollito`.
