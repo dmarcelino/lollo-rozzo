@@ -7,7 +7,7 @@
 ## Requirements
 
 ### Requirement: Container-derived values are printed inert
-When `lolloctl` puts a value read from a container into its own messages (agent names and ids, MCP server names, the lists it prints from them), it SHALL first replace every C0 control character, DEL, C1 control character and Unicode bidirectional override or isolate with a visible escape.
+When `lolloctl` puts a value read from a container into its own messages (agent names and ids, MCP server names, the lists it prints from them), it SHALL first replace every C0 control character, DEL, C1 control character and Unicode format character (category Cf: bidirectional overrides, isolates and marks, zero-width characters, the tag block and the rest) with a visible escape.
 
 #### Scenario: An agent name with an escape sequence
 - **WHEN** an agent is named `lucius` followed by ESC `[2K` and a fake instruction, and the operator runs `lolloctl toolbox alfred lucius`
@@ -24,6 +24,14 @@ When `lolloctl` puts a value read from a container into its own messages (agent 
 #### Scenario: Ordinary non-ASCII text
 - **WHEN** an agent is named `Lúcio Café`
 - **THEN** it is printed unchanged
+
+#### Scenario: Hidden tag text
+- **WHEN** a skill's name is `notes` followed by tag characters that spell an instruction
+- **THEN** the audit's report shows each tag character as an escape such as `\u{e0069}`
+
+#### Scenario: A zero-width space
+- **WHEN** an MCP server's name holds U+200B between two letters
+- **THEN** the printed name shows `\u{200b}`
 
 ### Requirement: Error output of lolloctl's own calls into the app-server is filtered
 For the non-interactive commands `lolloctl` runs inside the app-server (listing agents, installing skills or the executor, editing Settings -> MCP), it SHALL pass their error output through the same filter before printing it.

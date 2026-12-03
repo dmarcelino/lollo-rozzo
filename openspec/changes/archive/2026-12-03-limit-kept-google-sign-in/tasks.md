@@ -34,7 +34,7 @@ Before starting, read the "Rules" of `browser/README.md` and "Writing docs" in `
 
 - [x] 6.1 `docs/browser.md`: rewrite the lines on keeping `google.com` (what it gives, the limit, the switch, what the limit does not cover: sites reached through Google sign-in, Google's services on other domains, hand-off sign-ins), and add the behaviour change for stacks that already keep it. Keep the file name and the headings that `lolloctl` cites. Verify: `node scripts/check-doc-links.mjs` reports 0 problems.
 - [x] 6.2 `browser/README.md`: update "The identity provider's site asks first" under "Tasks, sessions and kept sign-ins", add the limit with its two layers and its tests, and add a line to "Rules" that the limit is the service's and never the engine's or a context `proxy`. Update the folder's diagram only if it shows request handling. Verify: `node scripts/check-doc-links.mjs` reports 0 problems.
-- [ ] 6.3 Add the behaviour change to `release/NOTES.md` if a release is being prepared; otherwise note it in the pull request description. Verify: the text names the switch and where it is.
+- [x] 6.3 Add the behaviour change to `release/NOTES.md` if a release is being prepared; otherwise note it in the pull request description. Verify: the text names the switch and where it is.
 
 ## 7. Integration checks
 
