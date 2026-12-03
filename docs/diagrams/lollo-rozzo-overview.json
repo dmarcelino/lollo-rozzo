@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "f9102cf420716fbe184a5c4056390d6b6fd63a87"
+      "revision": "9c5fef595d64922b55f450d976e5e6147a5c388b"
     }
   },
   "components": [
@@ -102,8 +102,8 @@
         },
         {
           "path": "lib/cloudflare.sh",
-          "line": 164,
-          "end_line": 188,
+          "line": 165,
+          "end_line": 189,
           "label": "tunnel ingress"
         },
         {
@@ -135,8 +135,8 @@
         },
         {
           "path": "compose/pipelock-proxy.yml",
-          "line": 92,
-          "end_line": 94,
+          "line": 94,
+          "end_line": 96,
           "label": "proxied by pipelock"
         }
       ]
@@ -191,8 +191,8 @@
         },
         {
           "path": "lolloctl",
-          "line": 401,
-          "end_line": 411,
+          "line": 415,
+          "end_line": 425,
           "label": "sync_executor"
         },
         {
@@ -224,8 +224,8 @@
         },
         {
           "path": "compose/pipelock-proxy.yml",
-          "line": 89,
-          "end_line": 91,
+          "line": 91,
+          "end_line": 93,
           "label": "proxied by pipelock"
         }
       ]
@@ -329,8 +329,8 @@
         },
         {
           "path": "lolloctl",
-          "line": 532,
-          "end_line": 539,
+          "line": 547,
+          "end_line": 554,
           "label": "image lolloctl builds"
         }
       ]
@@ -472,7 +472,7 @@
         {
           "path": "compose/outlook.yml",
           "line": 1,
-          "end_line": 61,
+          "end_line": 63,
           "label": "service, hardening and volume"
         },
         {
@@ -615,9 +615,9 @@
       "sources": [
         {
           "path": "docs/architecture.md",
-          "line": 54,
+          "line": 55,
           "label": "the stack's data",
-          "end_line": 76
+          "end_line": 77
         },
         {
           "path": "compose/code-server.yml",
