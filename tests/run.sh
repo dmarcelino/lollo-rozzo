@@ -7864,7 +7864,7 @@ test_shared_project_is_not_a_stack_named_shared() {
 code_config() {
   local st=$D/stacks/alfred/state
   config_edit '.services["lollo-code-server"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],
-      "environment":'"$LOLLO_ENV"',"networks":{"agents":null,"default":null},
+      "environment":'"$LOLLO_ENV"',"networks":{"default":null},
       "volumes":[{"type":"volume","source":"code-server-sock","target":"/run/code-server","read_only":true,"volume":{}}]}
     | .services["lollo-code-server-editor"] = {"read_only":true,"cap_drop":["ALL"],"user":"0","tmpfs":["/tmp"],
       "command":["--socket","/run/code-server/editor.sock","--socket-mode","666","--auth","none","--disable-proxy",
