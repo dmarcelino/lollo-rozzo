@@ -15,7 +15,7 @@ ARG OFFICEAGENT_SHA256_AMD64=649c23c82102a619653f283d2ddc65986a85da998963b16c1a1
 ARG OFFICEAGENT_SHA256_ARM64=9a1a39e5f39fd396c5555696824d71dfedf368af61928f1da5346c312eeb934c
 ARG PYTHON_VERSION=3.14.10
 
-FROM ghcr.io/astral-sh/uv:0.13.9 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
 # Debian 12, like the app-server: what runs here runs there.
 FROM debian:12-slim AS base
