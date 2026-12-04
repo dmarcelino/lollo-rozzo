@@ -2,14 +2,16 @@
 # The browser (browser/, docs/browser.md): a Chromium agents drive to act on
 # sites for the person, which the person watches, takes over and limits from
 # /browser/ on the lollo host. Opt-in behind the `lollo-browser` profile, which
-# needs `lollo-pipelock` (profile_unmet); without it this file adds nothing
-# but `browser` to lollo-pipelock's networks, where pipelock is then alone.
+# needs `lollo-pipelock` (profile_unmet: agents are confined whenever the
+# browser runs); without it this file adds nothing.
 #
-# Two containers. lollo-browser-engine runs Chromium (sandbox on) and its
+# Three containers. lollo-browser-engine runs Chromium (sandbox on) and its
 # display, where hostile pages run: it holds no data at rest, mounts nothing,
 # and its only network is `browser`, internal, shared with lollo-browser and
-# lollo-pipelock, so its only way out is pipelock, which refuses private
-# addresses. lollo-browser drives it (the agents' MCP server at
+# lollo-browser-pipelock, the browser's own pipelock, so that is its only way
+# out. It refuses every private address: it never gets the private
+# destinations the agents' lollo-pipelock may reach (PIPELOCK_ROLE=browser,
+# and no PIPELOCK_ALLOW_PRIVATE). lollo-browser drives it (the agents' MCP server at
 # http://lollo-browser:8000/mcp, the person's page at /browser/, which the
 # tunnel forwards and which needs a Cloudflare Access JWT of the lollo's own
 # Access application) and keeps the settings, audit log and kept sign-ins on
@@ -22,8 +24,9 @@
 # `lolloctl check` refuses a stack where either service loses its hardening,
 # the engine another network, its seccomp profile or its sandbox, the
 # `browser` network a member or `internal`, another service mounts
-# browser-data, or pipelock or the engine lacks the stack's own hosts in
-# LOLLO_DENY_HOSTS (check_browser, check_stack).
+# browser-data or browser-pipelock-data, the browser's pipelock its role or
+# gains PIPELOCK_ALLOW_PRIVATE, or that pipelock or the engine lacks the
+# stack's own hosts in LOLLO_DENY_HOSTS (check_browser, check_stack).
 # Relative paths resolve against --project-directory (upstream/docker).
 services:
   lollo-browser-engine:
@@ -35,8 +38,8 @@ services:
       # The path of the control WebSocket and the display's password: only
       # lollo-browser and the engine get it.
       BROWSER_ENGINE_SECRET: ${BROWSER_ENGINE_SECRET:-}
-      BROWSER_PROXY: http://lollo-pipelock:8888
-      # Blocked by Chromium's policy too, as well as by pipelock (pipelock.yml).
+      BROWSER_PROXY: http://lollo-browser-pipelock:8888
+      # Blocked by Chromium's policy too, as well as by lollo-browser-pipelock.
       LOLLO_DENY_HOSTS: ${LOLLO_DENY_HOSTS:-}
       TZ: ${TZ:-UTC}
     networks:
@@ -80,7 +83,8 @@ services:
       # Kept sign-ins never save nor load these hosts' cookies or storage.
       LOLLO_DENY_HOSTS: ${LOLLO_DENY_HOSTS:-}
       TZ: ${TZ:-UTC}
-    # default: the app-server (/mcp) and cloudflared (/browser/); browser: the engine.
+    # default: cloudflared (/browser/); agents (networks.yml): the app-server
+    # (/mcp); browser: the engine.
     networks:
       - default
       - browser
@@ -98,16 +102,37 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # The engine's only way out. Naming a network drops the implicit default, so
-  # it is listed too.
-  lollo-pipelock:
+  # The engine's only way out: the pipelock image in its browser role, on
+  # `browser` and on `default`, its own way out. Never on `agents`, and never
+  # given PIPELOCK_ALLOW_PRIVATE: the entrypoint refuses to start with it.
+  lollo-browser-pipelock:
+    profiles: ["lollo-browser"]
+    build:
+      context: ${LOLLO_HOME:?LOLLO_HOME is not set}/pipelock
+    image: ${LOLLO_IMAGE_PIPELOCK:-lollo-pipelock:local}
+    environment:
+      TZ: ${TZ:-UTC}
+      PIPELOCK_ROLE: browser
+      # Every stack's Lettuce and lollo hosts and the Access team domain:
+      # lolloctl's (deny_hosts), never stack.env's.
+      LOLLO_DENY_HOSTS: ${LOLLO_DENY_HOSTS:-}
     networks:
       - default
       - browser
+    volumes:
+      - browser-pipelock-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 256
+    restart: unless-stopped
 
 networks:
   # The engine's own network: no route out of the host, so Chromium's every
-  # request goes through lollo-pipelock.
+  # request goes through lollo-browser-pipelock.
   browser:
     internal: true
 
@@ -115,3 +140,7 @@ volumes:
   # Deleted by `lolloctl remove` (compose down -v). Never backed up: it holds
   # live sign-ins (BACKUP_VOLUMES in lolloctl).
   browser-data:
+  # The browser's pipelock's receipt signing key and receipts. Deleted with the
+  # stack; `lolloctl backup` copies it read-only, `lolloctl receipts --browser`
+  # reads it.
+  browser-pipelock-data:

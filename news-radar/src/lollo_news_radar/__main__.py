@@ -26,7 +26,8 @@ def main() -> None:
     except (ConfigError, ValueError) as e:
         print(f"news-radar: {e}", file=sys.stderr)
         sys.exit(2)
-    service = Service(Store(settings.db_path), Fetcher(), settings, notifier)
+    # Through the agents' pipelock with the lollo-pipelock profile (NEWS_RADAR_PROXY).
+    service = Service(Store(settings.db_path), Fetcher(proxy=settings.proxy), settings, notifier)
     app = create_app(service, Authenticator(settings), settings.executor_token)
     uvicorn.run(
         app,

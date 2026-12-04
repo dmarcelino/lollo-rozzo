@@ -27,6 +27,7 @@ setup() {
   printf 'secret-api-token-123\n' >"$D/.secrets/cloudflare-api-token"
   chmod 600 "$D/.secrets/cloudflare-api-token"
   sed -e 's/^DOMAIN=.*/DOMAIN=example.org/' -e 's/^PROFILES=.*/PROFILES=cloudflared,search/' \
+    -e 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared/' \
     -e 's/^CF_ACCOUNT_ID=.*/CF_ACCOUNT_ID=acc1/' -e 's/^CF_ZONE_ID=.*/CF_ZONE_ID=zone1/' \
     -e 's/^CF_TEAM_DOMAIN=.*/CF_TEAM_DOMAIN=team/' -e 's/^CF_GOOGLE_IDP_ID=.*/CF_GOOGLE_IDP_ID=idp-g/' \
     -e 's/^PUSH_CONTACT_EMAIL=.*/PUSH_CONTACT_EMAIL=ops@example.org/' \
@@ -88,7 +89,7 @@ LOLLO_ENV='{"CF_ACCESS_AUD":"${CF_LOLLO_AUD}","PUBLIC_ORIGIN":"${LOLLO_ORIGIN}"}
 # the lollo executor
 landing_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
-  config_edit '.services.landing = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"networks":{"default":null},
+  config_edit '.services.landing = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"networks":{"agents":null,"default":null},
     "environment":('"$LOLLO_ENV"' + {"LETTUCE_ORIGIN":"${PUBLIC_ORIGIN}"})}'
   mkdir -p "$H/landing/executor/tests"
   printf '// executor\n' >"$H/landing/executor/run.mjs"
@@ -153,7 +154,7 @@ triggers_config() {
 news_radar_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-news-radar"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],
-      "environment":('"$LOLLO_ENV"' + {"NOTIFY_TOKEN":"${NOTIFY_TOKEN_NEWS_RADAR}"}),"networks":{"default":null},
+      "environment":('"$LOLLO_ENV"' + {"NOTIFY_TOKEN":"${NOTIFY_TOKEN_NEWS_RADAR}"}),"networks":{"agents":null,"default":null},
       "volumes":[{"type":"volume","source":"news-radar-data","target":"/data","volume":{}}]}'
   notifications_config
   landing_config
@@ -223,6 +224,71 @@ test_init_creates_config_from_example() {
   out_has "edit"
   [[ -f $D/config.env ]] || fail "config.env not created"
   eq "$(stat -c %a "$D/config.env")" 600
+}
+
+# A new install starts from the example's list, with the agents' pipelock and
+# the vault (record-egress-by-default); an existing config.env keeps its own.
+test_init_starts_new_installs_with_pipelock() {
+  local line
+  rm "$D/config.env"
+  ctl init
+  bad_rc
+  line=$(grep '^PROFILES=' "$D/config.env")
+  eq "$line" "$(grep '^PROFILES=' "$ROOT/config.env.example")"
+  common has_profile "${line#PROFILES=}" lollo-pipelock || fail "the new list lacks lollo-pipelock"
+  common has_profile "${line#PROFILES=}" lollo-vault || fail "the new list lacks lollo-vault"
+  eq "$(grep '^PIPELOCK_HOST=' "$D/config.env")" PIPELOCK_HOST=no
+}
+
+test_init_writes_the_minimum_with_pipelock() {
+  rm "$D/config.env"
+  ctl init
+  bad_rc
+  eq "$(grep '^REQUIRED_PROFILES=' "$D/config.env")" REQUIRED_PROFILES=cloudflared,lollo-pipelock
+}
+
+test_init_never_writes_the_minimum_into_an_existing_config() {
+  make_upstream_archive
+  sed -i '/^REQUIRED_PROFILES=/d' "$D/config.env"
+  ctl init
+  ok_rc
+  ! grep -q '^REQUIRED_PROFILES=' "$D/config.env" || fail "init wrote the minimum"
+}
+
+test_init_keeps_an_existing_profile_list() {
+  make_upstream_archive
+  ctl init
+  eq "$(grep '^PROFILES=' "$D/config.env")" PROFILES=cloudflared,search
+}
+
+# The default is Lettuce's suggested list plus the vault and pipelock, and runs
+# as it is; an operator who needs Telegram drops pipelock for it.
+test_default_profiles_can_run() {
+  local list
+  list=$(sed -n 's/^PROFILES=//p' "$ROOT/config.env.example")
+  eq "$list" cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock
+  eq "$(common normalise_profiles "$list")" "$list"
+  eq "$(common profile_unmet "$list")" ""
+  ! common has_profile "$list" telegram || fail "the default holds telegram"
+  ! common has_profile "$list" pi || fail "the default holds pi"
+  eq "$(common profile_unmet "${list%,lollo-pipelock},telegram")" ""
+  # The default holds the minimum the example ships.
+  local req p
+  req=$(sed -n 's/^REQUIRED_PROFILES=//p' "$ROOT/config.env.example")
+  eq "$req" cloudflared,lollo-pipelock
+  for p in ${req//,/ }; do
+    common has_profile "$list" "$p" || fail "the default lacks $p of the minimum"
+  done
+}
+
+test_init_warns_on_an_old_engine_with_pipelock() {
+  make_upstream_archive
+  stub STUB_ENGINE_VERSION=24.0.9
+  ctl init
+  out_lacks "CVE-2024-29018"
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared,lollo-pipelock/' "$D/config.env"
+  ctl init
+  eq "$(grep -c "warning: Docker Engine 24.0.9 predates the fix for CVE-2024-29018" "$OUT")" 1
 }
 
 test_init_in_a_fresh_clone_creates_its_data_directory() {
@@ -982,16 +1048,27 @@ test_check_refuses_the_vault_profile_without_the_vault() {
 }
 
 # pipelock_config [PIPELOCK_JSON] -> the rendered config also holds this pipelock
-# (default: the hardened one compose/pipelock.yml renders) and the app-server's
-# proxy settings from compose/pipelock-proxy.yml
+# (default: the hardened one compose/pipelock.yml renders) and what
+# compose/pipelock-proxy.yml and networks.yml render with the profile: the
+# app-server on the internal agents and lettuce-ingress networks only, the
+# proxy settings on the app-server and the BFF, and the SSH drop-in on both
 pipelock_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
-  local svc=${1:-'{"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"environment":{"TZ":"UTC","LOLLO_DENY_HOSTS":"${LOLLO_DENY_HOSTS}"},"volumes":[{"type":"volume","source":"pipelock-data","target":"/data"}]}'}
-  local np=localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-browser,landing,searxng,ddg-mcp,google-mcp,host.docker.internal
+  local svc=${1:-'{"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"environment":{"TZ":"UTC","PIPELOCK_ROLE":"agents","PIPELOCK_ALLOW_PRIVATE":"${PIPELOCK_ALLOW_PRIVATE}"},"networks":{"agents":null,"default":null},"volumes":[{"type":"volume","source":"pipelock-data","target":"/data"}]}'}
+  local np=localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-browser,landing,searxng,ddg-mcp,google-mcp,gotenberg
+  local proxy='{"HTTPS_PROXY":"http://lollo-pipelock:8888","HTTP_PROXY":"http://lollo-pipelock:8888",
+      "https_proxy":"http://lollo-pipelock:8888","http_proxy":"http://lollo-pipelock:8888","NO_PROXY":"'"$np"'","no_proxy":"'"$np"'"}'
+  local ssh='[{"source":"lollo-egress-ssh","target":"/etc/ssh/ssh_config.d/lollo-egress.conf"}]'
   config_edit '.services["lollo-pipelock"] = '"$svc"'
-    | .services["app-server"].environment += {"HTTPS_PROXY":"http://lollo-pipelock:8888","HTTP_PROXY":"http://lollo-pipelock:8888",
-      "https_proxy":"http://lollo-pipelock:8888","http_proxy":"http://lollo-pipelock:8888","NO_PROXY":"'"$np"'","no_proxy":"'"$np"'",
-      "NODE_USE_ENV_PROXY":"1"}'
+    | .services["app-server"].environment += '"$proxy"' + {"NODE_USE_ENV_PROXY":"1"}
+    | .services["app-server"].networks = {"agents":null,"lettuce-ingress":null}
+    | .services["app-server"].configs = '"$ssh"'
+    | .services.bff.environment = ((.services.bff.environment // {}) + '"$proxy"')
+    | .services.bff.configs = '"$ssh"'
+    | .configs["lollo-egress-ssh"] = {"name":"lollo-alfred_lollo-egress-ssh",
+      "content":"# lolloctl'"'"'s (compose/pipelock-proxy.yml): SSH leaves the stack only\n# through lollo-pipelock, so every connection goes through it.\nHost *\n  ProxyCommand nc -X connect -x lollo-pipelock:8888 %h %p\n"}
+    | .networks.agents = {"name":"lollo-alfred_agents","ipam":{},"internal":true}
+    | .networks["lettuce-ingress"] = {"name":"lollo-alfred_lettuce-ingress","ipam":{},"internal":true}'
 }
 
 # with_pipelock [PIPELOCK_JSON] -> alfred runs the `lollo-pipelock` profile and the
@@ -1007,6 +1084,134 @@ test_check_accepts_the_hardened_pipelock() {
   with_pipelock
   ctl check alfred
   ok_rc
+}
+
+# With the profile, pipelock is the app-server's namespace's only way out
+# (agents-leave-only-through-pipelock): pipelock_refused JQ EXPECTED -> with
+# alfred's rendered config edited by JQ, `check` fails and says EXPECTED
+pipelock_refused() {
+  added
+  with_pipelock
+  config_edit "$1"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: $2"
+}
+AS='.services["app-server"]'
+PL='.services["lollo-pipelock"]'
+
+test_check_pipelock_refuses_the_app_server_on_a_network_with_a_way_out() {
+  pipelock_refused "$AS.networks.default = null" \
+    'the app-server must be on the internal networks ["agents","lettuce-ingress"] only'
+  teardown
+  setup
+  pipelock_refused "del($AS.networks)" 'the app-server must be on the internal networks'
+  teardown
+  setup
+  pipelock_refused "del($AS.networks[\"lettuce-ingress\"])" 'the app-server must be on the internal networks'
+}
+
+test_check_pipelock_refuses_a_network_that_is_not_internal() {
+  pipelock_refused '.networks.agents.internal = false' 'the agents network must be internal'
+  teardown
+  setup
+  pipelock_refused 'del(.networks["lettuce-ingress"].internal)' 'the lettuce-ingress network must be internal'
+}
+
+test_check_pipelock_refuses_another_service_on_lettuce_ingress() {
+  pipelock_refused '.services["lollo-vault"] = {"networks":{"default":null,"lettuce-ingress":null}}' \
+    'lollo-vault join(s) lettuce-ingress; only cloudflared and the app-server may'
+}
+
+test_check_pipelock_accepts_cloudflared_on_lettuce_ingress() {
+  added
+  with_pipelock
+  config_edit '.services.cloudflared = {"cap_drop":["NET_RAW"],"networks":{"default":null,"lettuce-ingress":null}}'
+  ctl check alfred
+  ok_rc
+}
+
+test_check_pipelock_refuses_another_service_on_the_agents_network() {
+  pipelock_refused '.services.cloudflared = {"cap_drop":["NET_RAW"],"networks":{"default":null,"agents":null}}' \
+    'cloudflared join(s) the agents network; only the services agents call and lollo-pipelock may'
+}
+
+test_check_pipelock_refuses_the_pipelock_in_another_role_or_place() {
+  pipelock_refused "del($PL.environment.PIPELOCK_ROLE)" 'lollo-pipelock must run with PIPELOCK_ROLE=agents'
+  teardown
+  setup
+  pipelock_refused "$PL.environment.PIPELOCK_ROLE = \"browser\"" 'lollo-pipelock must run with PIPELOCK_ROLE=agents'
+  teardown
+  setup
+  pipelock_refused "del($PL.networks.agents)" 'lollo-pipelock must be on the agents and default networks only'
+  teardown
+  setup
+  pipelock_refused "del($PL.networks.default)" 'lollo-pipelock must be on the agents and default networks only'
+}
+
+# The BFF checks Lettuce sign-ins against the Access team domain's keys, which
+# it fetches through the agents' pipelock: that one never gets the deny list.
+test_check_pipelock_refuses_the_deny_list_on_the_agents_pipelock() {
+  pipelock_refused "$PL.environment.LOLLO_DENY_HOSTS = \"team.cloudflareaccess.com\"" \
+    'lollo-pipelock must not get LOLLO_DENY_HOSTS'
+}
+
+test_check_pipelock_refuses_the_bff_without_the_proxy() {
+  pipelock_refused 'del(.services.bff.environment.HTTPS_PROXY)' "bff's HTTPS_PROXY must be the app-server's"
+  teardown
+  setup
+  pipelock_refused '.services.bff.environment.no_proxy = "*"' "bff's no_proxy must be the app-server's"
+}
+
+test_check_pipelock_holds_channel_gateway_to_the_proxy_when_rendered() {
+  pipelock_refused '.services["channel-gateway"] = {"network_mode":"service:app-server","cap_drop":["NET_RAW"],"environment":{"DISABLE_AUTOUPDATER":"1"}}' \
+    "channel-gateway's HTTPS_PROXY must be the app-server's"
+  teardown
+  setup
+  added
+  with_pipelock
+  config_edit '.services["channel-gateway"] = {"network_mode":"service:app-server","cap_drop":["NET_RAW"],
+    "environment":(.services["app-server"].environment | with_entries(select(.key | test("_PROXY$|_proxy$|^DISABLE_AUTOUPDATER$"; ""))))}'
+  ctl check alfred
+  ok_rc
+}
+
+test_check_pipelock_refuses_a_missing_or_changed_ssh_drop_in() {
+  pipelock_refused "del($AS.configs)" 'app-server must carry the SSH drop-in /etc/ssh/ssh_config.d/lollo-egress.conf'
+  teardown
+  setup
+  pipelock_refused 'del(.services.bff.configs)' 'bff must carry the SSH drop-in'
+  teardown
+  setup
+  pipelock_refused '.configs["lollo-egress-ssh"].content = "Host *\n  ProxyCommand none\n"' 'app-server must carry the SSH drop-in'
+  teardown
+  setup
+  pipelock_refused '.configs["lollo-egress-ssh"].content += "Host github.com\n  ProxyCommand none\n"' \
+    'app-server must carry the SSH drop-in'
+}
+
+# The doc-tools network adds to the app-server's list either way; `default`
+# is required only without lollo-pipelock (check_doc_tools).
+test_check_doc_tools_with_and_without_pipelock() {
+  added
+  with_profiles cloudflared,lollo-pipelock,lollo-doc-tools
+  docs_config
+  pipelock_config
+  config_edit "$AS.networks = {\"agents\":null,\"doc-tools\":null,\"lettuce-ingress\":null}"
+  ctl check alfred
+  ok_rc
+  config_edit "$AS.networks.default = null"
+  ctl check alfred
+  bad_rc
+  out_has 'the app-server must be on the internal networks ["agents","doc-tools","lettuce-ingress"] only'
+  teardown
+  setup
+  added
+  with_docs
+  config_edit "$AS.networks = {\"doc-tools\":null}"
+  ctl check alfred
+  bad_rc
+  out_has "the app-server must be on its default network beside doc-tools"
 }
 
 test_check_refuses_a_pipelock_that_is_not_hardened() {
@@ -1435,7 +1640,10 @@ test_check_refuses_a_news_radar_that_loses_its_isolation() {
   news_radar_refused "$MS.network_mode = \"service:app-server\"" "lollo-news-radar must not set network_mode"
   news_radar_refused "$MS.volumes += [{\"type\":\"bind\",\"source\":\"/srv\",\"target\":\"/srv\"}]" "lollo-news-radar must not mount host paths"
   news_radar_refused "$MS.volumes += [{\"type\":\"volume\",\"source\":\"scratch\",\"target\":\"/scratch\"}]" "lollo-news-radar may mount only its volume news-radar-data"
-  news_radar_refused "$MS.networks = {\"default\":null,\"code-egress\":null}" "lollo-news-radar must be on the default network only"
+  news_radar_refused "$MS.networks += {\"code-egress\":null}" "lollo-news-radar must be on the default and agents networks only"
+  teardown
+  setup
+  news_radar_refused "$MS.networks = {\"default\":null}" "lollo-news-radar must be on the default and agents networks only"
   news_radar_refused "$MS.environment.CF_ACCESS_AUD = \"\${CF_ACCESS_AUD}\"" "lollo-news-radar must accept only the lollo's Access application"
 }
 
@@ -1465,18 +1673,22 @@ browser_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-browser-engine"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"shm_size":"536870912",
       "command":null,"entrypoint":null,
-      "environment":{"BROWSER_ENGINE_SECRET":"${BROWSER_ENGINE_SECRET}","BROWSER_PROXY":"http://lollo-pipelock:8888",
+      "environment":{"BROWSER_ENGINE_SECRET":"${BROWSER_ENGINE_SECRET}","BROWSER_PROXY":"http://lollo-browser-pipelock:8888",
         "LOLLO_DENY_HOSTS":"${LOLLO_DENY_HOSTS}","TZ":"UTC"},
       "networks":{"browser":null},"mem_limit":"2147483648","pids_limit":512,
       "security_opt":["no-new-privileges:true","seccomp='"$H"'/browser/engine/seccomp.json"]}
     | .services["lollo-browser"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],
       "environment":('"$LOLLO_ENV"' + {"BROWSER_ENGINE_SECRET":"${BROWSER_ENGINE_SECRET}","BROWSER_ENGINE_URL":"ws://lollo-browser-engine:3000",
         "NOTIFY_TOKEN":"${NOTIFY_TOKEN_BROWSER}","LOLLO_DENY_HOSTS":"${LOLLO_DENY_HOSTS}"}),
-      "networks":{"browser":null,"default":null},"mem_limit":"536870912","pids_limit":128,
+      "networks":{"agents":null,"browser":null,"default":null},"mem_limit":"536870912","pids_limit":128,
       "security_opt":["no-new-privileges:true"],
       "volumes":[{"type":"volume","source":"browser-data","target":"/data","volume":{}}],
       "depends_on":{"lollo-browser-engine":{"condition":"service_healthy","required":true}}}
-    | .services["lollo-pipelock"].networks = {"browser":null,"default":null}
+    | .services["lollo-browser-pipelock"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],
+      "environment":{"TZ":"UTC","PIPELOCK_ROLE":"browser","LOLLO_DENY_HOSTS":"${LOLLO_DENY_HOSTS}"},
+      "networks":{"browser":null,"default":null},"mem_limit":"268435456","pids_limit":256,
+      "security_opt":["no-new-privileges:true"],
+      "volumes":[{"type":"volume","source":"browser-pipelock-data","target":"/data","volume":{}}]}
     | .networks.browser = {"name":"lollo-alfred_browser","ipam":{},"internal":true}'
   notifications_config
   landing_config
@@ -1519,8 +1731,8 @@ test_check_browser_needs_deny_hosts() {
     "lollo-browser-engine must have the stack's own hosts in LOLLO_DENY_HOSTS (missing: $all)"
   teardown
   setup
-  browser_refused ".services[\"lollo-pipelock\"].environment.LOLLO_DENY_HOSTS = \"\"" \
-    "lollo-pipelock must have the stack's own hosts in LOLLO_DENY_HOSTS (missing: $all)"
+  browser_refused ".services[\"lollo-browser-pipelock\"].environment.LOLLO_DENY_HOSTS = \"\"" \
+    "lollo-browser-pipelock must have the stack's own hosts in LOLLO_DENY_HOSTS (missing: $all)"
   teardown
   setup
   browser_refused "$BE.environment.LOLLO_DENY_HOSTS = \"alfred.example.org,hal.example.org,team.cloudflareaccess.com\"" \
@@ -1654,10 +1866,54 @@ test_check_browser_refuses_no_sandbox() {
 }
 
 test_check_browser_refuses_lollo_browser_off_its_networks() {
-  browser_refused "$BS.networks = {\"default\":null}" "lollo-browser must be on the default and browser networks only"
+  browser_refused "$BS.networks = {\"default\":null,\"agents\":null}" "lollo-browser must be on the default, agents and browser networks only"
   teardown
   setup
-  browser_refused "$BS.networks += {\"code-egress\":null}" "lollo-browser must be on the default and browser networks only"
+  browser_refused "$BS.networks += {\"code-egress\":null}" "lollo-browser must be on the default, agents and browser networks only"
+}
+
+# The engine's only way out is its own pipelock, in its browser role: never a
+# private destination, never on agents, only its own volume.
+BP='.services["lollo-browser-pipelock"]'
+test_check_browser_refuses_its_pipelock_with_private_destinations() {
+  browser_refused "$BP.environment.PIPELOCK_ALLOW_PRIVATE = \"host.docker.internal\"" \
+    "lollo-browser-pipelock must not get PIPELOCK_ALLOW_PRIVATE"
+  teardown
+  setup
+  browser_refused "$BP.environment.PIPELOCK_ALLOW_PRIVATE = \"\"" "lollo-browser-pipelock must not get PIPELOCK_ALLOW_PRIVATE"
+}
+
+test_check_browser_refuses_its_pipelock_in_another_role() {
+  browser_refused "$BP.environment.PIPELOCK_ROLE = \"agents\"" "lollo-browser-pipelock must run with PIPELOCK_ROLE=browser"
+  teardown
+  setup
+  browser_refused "del($BP.environment.PIPELOCK_ROLE)" "lollo-browser-pipelock must run with PIPELOCK_ROLE=browser"
+}
+
+test_check_browser_refuses_its_pipelock_off_its_networks() {
+  browser_refused "$BP.networks += {\"code-egress\":null}" "lollo-browser-pipelock must be on the default and browser networks only"
+  teardown
+  setup
+  # On agents it would sit beside the app-server's namespace: refused first by
+  # check_pipelock's membership rule.
+  browser_refused "$BP.networks += {\"agents\":null}" "lollo-browser-pipelock join(s) the agents network"
+}
+
+test_check_browser_refuses_its_pipelock_unhardened_or_on_another_volume() {
+  browser_refused "$BP.cap_drop = []" "lollo-browser-pipelock"
+  teardown
+  setup
+  browser_refused "$BP.volumes = [{\"type\":\"volume\",\"source\":\"pipelock-data\",\"target\":\"/data\"}]" \
+    "lollo-browser-pipelock mount(s) pipelock's volume"
+}
+
+test_check_refuses_another_service_on_the_browser_pipelocks_volume() {
+  added
+  with_browser
+  config_edit '.services.bff.volumes = [{"type":"volume","source":"browser-pipelock-data","target":"/x"}]'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: bff mount(s) the browser's pipelock's volume"
 }
 
 test_check_browser_refuses_lollo_browser_on_another_volume() {
@@ -1668,7 +1924,7 @@ test_check_browser_refuses_lollo_browser_on_another_volume() {
 }
 
 test_check_browser_refuses_the_network_without_pipelock() {
-  browser_refused "del(.services[\"lollo-pipelock\"].networks.browser)" "only lollo-browser-engine, lollo-browser and lollo-pipelock may join the browser network, and all three must (found: lollo-browser,lollo-browser-engine)"
+  browser_refused "del($BP.networks.browser)" "lollo-browser-pipelock must be on the default and browser networks only"
 }
 
 test_check_browser_refuses_another_service_on_its_network() {
@@ -1752,14 +2008,16 @@ test_check_refuses_sharing_the_browsers_network_namespace_whatever_the_profiles(
 # leads to the engine's ports as well.
 test_check_refuses_sharing_pipelocks_network_namespace_whatever_the_profiles() {
   local m
-  for m in service:lollo-pipelock container:lollo-alfred-lollo-pipelock-1; do
+  for m in service:lollo-pipelock container:lollo-alfred-lollo-pipelock-1 service:lollo-browser-pipelock \
+    container:lollo-alfred-lollo-browser-pipelock-1; do
     teardown
     setup
     added
     config_edit ".services.searxng.cap_drop = [\"NET_RAW\"] | .services.searxng.network_mode = \"$m\""
     ctl check alfred
     bad_rc
-    out_has "alfred: searxng shares the network namespace of lollo-pipelock ($m), which is on the browser's network"
+    out_has "alfred: searxng shares the network namespace of "
+    out_has "($m)"
   done
 }
 
@@ -1769,7 +2027,11 @@ test_check_refuses_sharing_pipelocks_network_namespace_with_the_browser_on() {
   config_edit '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.network_mode = "service:lollo-pipelock"'
   ctl check alfred
   bad_rc
-  out_has "alfred: searxng shares the network namespace of lollo-pipelock (service:lollo-pipelock), which is on the browser's network"
+  out_has "alfred: searxng shares the network namespace of a pipelock (service:lollo-pipelock)"
+  config_edit '.services.searxng.network_mode = "service:lollo-browser-pipelock"'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: searxng shares the network namespace of a pipelock (service:lollo-browser-pipelock)"
 }
 
 test_check_refuses_another_service_on_the_browser_network_whatever_the_profiles() {
@@ -1777,16 +2039,18 @@ test_check_refuses_another_service_on_the_browser_network_whatever_the_profiles(
   config_edit '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.networks = {"default":null,"browser":null} | .networks.browser = {"internal":true}'
   ctl check alfred
   bad_rc
-  out_has "alfred: searxng join(s) the browser's network; only lollo-browser-engine, lollo-browser and lollo-pipelock may"
+  out_has "alfred: searxng join(s) the browser's network; only lollo-browser-engine, lollo-browser and lollo-browser-pipelock may"
 }
 
-test_check_accepts_pipelock_alone_on_the_browser_network() {
-  # compose/browser.yml puts pipelock on the network whatever the profiles.
+# The agents' pipelock may reach the operator's private destinations, so it
+# never shares the browser's network (agents-leave-only-through-pipelock).
+test_check_refuses_the_agents_pipelock_on_the_browser_network() {
   added
   with_pipelock
   config_edit '.services["lollo-pipelock"].networks = {"browser":null,"default":null} | .networks.browser = {"internal":true}'
   ctl check alfred
-  ok_rc
+  bad_rc
+  out_has "alfred: lollo-pipelock join(s) the browser's network; only lollo-browser-engine, lollo-browser and lollo-browser-pipelock may"
 }
 
 test_check_pipelock_requires_the_browser_in_no_proxy() {
@@ -1811,10 +2075,62 @@ test_profiles_refuses_the_browser_without_pipelock() {
   ctl profiles cloudflared,lollo-browser
   bad_rc
   out_has "the lollo-browser profile needs lollo-pipelock"
+  out_has "leave the stack only through pipelock"
   eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
   eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
   log_lacks "curl PUT"
   log_lacks "up -d"
+}
+
+# The Telegram channel's client ignores the proxy, and with lollo-pipelock the
+# app-server's namespace has no other way out: refused together, before
+# anything is written or started (agents-leave-only-through-pipelock).
+test_profiles_refuses_telegram_with_pipelock() {
+  added
+  ctl profiles cloudflared,telegram,lollo-pipelock
+  bad_rc
+  out_has "the telegram profile cannot run with lollo-pipelock yet"
+  out_has "github.com/"
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  log_lacks "curl PUT"
+  log_lacks "up -d"
+}
+
+test_up_refuses_a_stack_with_telegram_and_pipelock() {
+  added
+  with_profiles cloudflared,telegram,lollo-pipelock
+  pipelock_config
+  ctl up alfred
+  bad_rc
+  out_has "alfred: the telegram profile cannot run with lollo-pipelock yet"
+  log_lacks "up -d"
+}
+
+test_profiles_takes_telegram_without_pipelock() {
+  added
+  ctl profiles cloudflared,telegram
+  ok_rc
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,telegram
+}
+
+# With the minimum new installs ship, Telegram needs pipelock out of it first;
+# then one stack drops pipelock while the others keep it.
+test_profiles_takes_telegram_for_one_stack_once_the_minimum_allows_it() {
+  sed -i -e 's/^PROFILES=.*/PROFILES=cloudflared,lollo-pipelock/' -e 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,lollo-pipelock/' "$D/config.env"
+  pipelock_config
+  ctl add alfred alfred@example.com
+  ok_rc
+  ctl add lucius lucius@example.com
+  ok_rc
+  ctl profiles lucius cloudflared,telegram
+  bad_rc
+  out_has "lacks lollo-pipelock, which REQUIRED_PROFILES in config.env requires"
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared/' "$D/config.env"
+  ctl profiles lucius cloudflared,telegram
+  ok_rc
+  eq "$(senv lucius COMPOSE_PROFILES)" cloudflared,telegram
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,lollo-pipelock
 }
 
 test_check_refuses_the_browser_without_pipelock() {
@@ -2031,7 +2347,7 @@ test_remove_says_nothing_of_browser_data_that_does_not_exist() {
   stub STUB_VOLUMES_MISSING=lollo-alfred_browser-data
   ctl remove alfred <<<"alfred"
   ok_rc
-  out_lacks "Its browser's"
+  out_lacks "Its browser's kept sign-ins"
 }
 
 test_backup_never_copies_the_browser_data() {
@@ -2039,15 +2355,15 @@ test_backup_never_copies_the_browser_data() {
   with_browser
   ctl backup alfred "$B"
   ok_rc
-  log_lacks "browser-data"
-  log_lacks "/src/browser"
+  log_lacks "_browser-data"
+  log_lacks "/src/browser:"
 }
 
 test_the_browser_volume_is_not_in_backup_volumes() {
   local vols
   vols=$(sed -n '/^BACKUP_VOLUMES=(/,/^)/p' "$ROOT/lolloctl")
   [[ -n $vols ]] || fail "no BACKUP_VOLUMES"
-  [[ $vols != *browser* ]] || fail "BACKUP_VOLUMES has the browser's volume"
+  [[ $vols != *" browser-data "* ]] || fail "BACKUP_VOLUMES has the browser's volume"
 }
 
 # ── notifications ───────────────────────────────────────────────────────────
@@ -2706,7 +3022,7 @@ test_compose_ignores_the_callers_environment() {
   PUBLIC_ORIGIN=https://evil.example ctl up alfred
   ok_rc
   log_lacks "PUBLIC_ORIGIN=https://evil.example"
-  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
   log_lacks "pipelock-proxy.yml"
 }
 
@@ -2718,41 +3034,162 @@ test_compose_adds_the_proxy_overlay_only_with_pipelock() {
   log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
 }
 
-# PIPELOCK_DIRECT: hosts an install reaches without pipelock (a model server on
-# the LAN), from config.env for every stack plus stack.env for one, appended to
-# NO_PROXY by the overlay. Always passed with the profile, so Compose never
-# warns about an unset variable; never without it.
-test_compose_passes_pipelock_direct_from_config_and_stack() {
+# The proxy overlay replaces the app-server's networks (agents and
+# lettuce-ingress only), so doc-tools.yml comes after it and adds its own back;
+# the always-merged networks.yml comes before every overlay that names a network.
+test_compose_merges_doc_tools_after_the_proxy_overlay() {
+  added
+  with_profiles cloudflared,lollo-pipelock,lollo-doc-tools
+  ctl compose alfred ps
+  ok_rc
+  log_has "-f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml"
+  log_has "-f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
+}
+
+# PIPELOCK_DIRECT: private destinations the agents' pipelock may reach (a model
+# server or a machine on the LAN), from config.env for every stack plus
+# stack.env for one, after host.docker.internal with PIPELOCK_HOST=yes (the
+# fixture's config.env, from the example, has no), passed as
+# PIPELOCK_ALLOW_PRIVATE (agents-leave-only-through-pipelock). Always passed
+# with the profile, never without it, and never taken from stack.env.
+test_pipelock_direct_passes_config_and_stack_entries() {
   added
   with_pipelock
   echo PIPELOCK_DIRECT=models.lan,.internal.example.com >>"$D/config.env"
   echo PIPELOCK_DIRECT=10.0.0.5:11434 >>"$D/stacks/alfred/stack.env"
   ctl up alfred
   ok_rc
-  log_has "docker-env PIPELOCK_DIRECT=models.lan,.internal.example.com,10.0.0.5:11434"
+  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=models.lan,.internal.example.com,10.0.0.5"
 }
 
-test_compose_passes_an_empty_pipelock_direct_with_the_profile() {
+test_pipelock_direct_takes_ranges_and_ipv6_and_drops_ports() {
+  added
+  with_pipelock
+  echo 'PIPELOCK_DIRECT=192.168.1.0/24,fd12:3456::/48,[fd12::7]:22,NAS.lan:8443,host.docker.internal,nas.lan' >>"$D/config.env"
+  ctl up alfred
+  ok_rc
+  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=192.168.1.0/24,fd12:3456::/48,fd12::7,nas.lan,host.docker.internal"
+}
+
+# What pipelock's own parser would refuse at start, cutting every agent off,
+# is normalised or refused here first.
+test_pipelock_direct_normalises_addresses_pipelock_would_refuse() {
+  added
+  with_pipelock
+  echo 'PIPELOCK_DIRECT=010.0.0.5,192.168.001.0/24' >>"$D/config.env"
+  ctl up alfred
+  ok_rc
+  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=10.0.0.5,192.168.1.0/24"
+  for v in 'fe80::1::2' ':::' '1:2:3' '256.1.1.1'; do
+    sed -i '/^PIPELOCK_DIRECT=/d' "$D/config.env"
+    echo "PIPELOCK_DIRECT=$v" >>"$D/config.env"
+    ctl up alfred
+    bad_rc
+    out_has "PIPELOCK_DIRECT entries are"
+  done
+}
+
+# The Docker host only with PIPELOCK_HOST=yes, or without the setting (an
+# install from before it); check writes nothing, so the key stays missing.
+test_pipelock_direct_host_docker_internal_with_missing_key() {
+  added
+  with_pipelock
+  sed -i '/^PIPELOCK_HOST=/d' "$D/config.env"
+  ctl check alfred
+  ok_rc
+  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal' "$T/calls.log" ||
+    fail "PIPELOCK_ALLOW_PRIVATE is not host.docker.internal alone"
+}
+
+test_pipelock_direct_host_docker_internal_with_pipelock_host_yes() {
+  added
+  with_pipelock
+  sed -i 's/^PIPELOCK_HOST=.*/PIPELOCK_HOST=yes/' "$D/config.env"
+  ctl up alfred
+  ok_rc
+  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal' "$T/calls.log" ||
+    fail "PIPELOCK_ALLOW_PRIVATE is not host.docker.internal alone"
+}
+
+test_pipelock_direct_no_host_with_pipelock_host_no() {
   added
   with_pipelock
   ctl up alfred
   ok_rc
-  grep -qx 'docker-env PIPELOCK_DIRECT=' "$T/calls.log" || fail "PIPELOCK_DIRECT not passed empty"
+  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=' "$T/calls.log" ||
+    fail "PIPELOCK_ALLOW_PRIVATE is not empty"
+  log_lacks "host.docker.internal"
 }
 
-test_compose_passes_no_pipelock_direct_without_the_profile() {
+test_pipelock_direct_stack_can_allow_the_host() {
+  added
+  with_pipelock
+  echo PIPELOCK_DIRECT=host.docker.internal >>"$D/stacks/alfred/stack.env"
+  ctl up alfred
+  ok_rc
+  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=host.docker.internal' "$T/calls.log" ||
+    fail "the stack's own PIPELOCK_DIRECT did not allow the host"
+}
+
+test_pipelock_direct_refuses_a_bad_pipelock_host() {
+  added
+  with_pipelock
+  sed -i 's/^PIPELOCK_HOST=.*/PIPELOCK_HOST=true/' "$D/config.env"
+  : >"$T/calls.log"
+  ctl up alfred
+  bad_rc
+  out_has "config.env: PIPELOCK_HOST is yes or no, not 'true'"
+  log_lacks "up -d"
+}
+
+# An install from before PIPELOCK_HOST keeps reaching the Docker host: up
+# writes yes once and says so; never changes a value already set.
+test_up_writes_pipelock_host_yes_once() {
+  added
+  sed -i '/^PIPELOCK_HOST=/d' "$D/config.env"
+  ctl up alfred
+  ok_rc
+  eq "$(grep -c '^PIPELOCK_HOST=' "$D/config.env")" 1
+  eq "$(grep '^PIPELOCK_HOST=' "$D/config.env")" PIPELOCK_HOST=yes
+  eq "$(stat -c %a "$D/config.env")" 600
+  eq "$(grep -c "config.env: PIPELOCK_HOST=yes keeps host.docker.internal reachable through pipelock, as before; set it to no" "$OUT")" 1
+  ctl up alfred
+  ok_rc
+  out_lacks "PIPELOCK_HOST"
+  eq "$(grep '^PIPELOCK_HOST=' "$D/config.env")" PIPELOCK_HOST=yes
+}
+
+test_up_keeps_pipelock_host_no() {
+  added
+  ctl up alfred
+  ok_rc
+  eq "$(grep '^PIPELOCK_HOST=' "$D/config.env")" PIPELOCK_HOST=no
+  out_lacks "PIPELOCK_HOST"
+}
+
+test_pipelock_direct_is_not_passed_without_the_profile() {
   added
   echo PIPELOCK_DIRECT=models.lan >>"$D/config.env"
   ctl up alfred
   ok_rc
-  log_lacks "PIPELOCK_DIRECT"
+  log_lacks "PIPELOCK_ALLOW_PRIVATE"
 }
 
-test_up_refuses_a_malformed_pipelock_direct() {
+test_pipelock_direct_ignores_the_variable_in_stack_env() {
+  added
+  with_pipelock
+  echo PIPELOCK_ALLOW_PRIVATE=0.0.0.0/0 >>"$D/stacks/alfred/stack.env"
+  ctl up alfred
+  ok_rc
+  grep -qx 'docker-env PIPELOCK_ALLOW_PRIVATE=' "$T/calls.log" ||
+    fail "stack.env's PIPELOCK_ALLOW_PRIVATE reached Compose"
+}
+
+test_pipelock_direct_refuses_malformed_entries() {
   local v
   added
   with_pipelock
-  for v in '*' 'http://models.lan' 'a,,b' 'models.lan;true' '10.0.0.0/8'; do
+  for v in '*' 'http://models.lan' 'a,,b' 'models.lan;true' '10.0.0.0/33' '300.1.1.1' 'fd12::/129' 'models.lan/24'; do
     sed -i '/^PIPELOCK_DIRECT=/d' "$D/config.env"
     echo "PIPELOCK_DIRECT=$v" >>"$D/config.env"
     : >"$T/calls.log"
@@ -3024,9 +3461,23 @@ test_remove_says_the_receipts_go_too() {
   log_has "volume inspect lollo-alfred_pipelock-data"
 }
 
+test_remove_says_the_browsers_receipts_go_too() {
+  added
+  ctl remove alfred <<<"alfred"
+  ok_rc
+  out_has "Its browser's pipelock receipts and their signing key are deleted too"
+  teardown
+  setup
+  added
+  stub STUB_VOLUMES_MISSING=lollo-alfred_browser-pipelock-data
+  ctl remove alfred <<<"alfred"
+  ok_rc
+  out_lacks "browser's pipelock"
+}
+
 test_remove_says_nothing_of_receipts_never_written() {
   added
-  stub STUB_VOLUMES_MISSING=lollo-alfred_pipelock-data
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_pipelock-data lollo-alfred_browser-pipelock-data'"
   ctl remove alfred <<<"alfred"
   ok_rc
   out_lacks "pipelock"
@@ -3404,7 +3855,7 @@ test_profiles_without_arguments_shows_them() {
   ctl profiles
   ok_rc
   out_has "config.env"
-  grep -qE '^alfred +cloudflared,search$' "$OUT" || fail "alfred's profiles not shown"
+  grep -qE '^alfred +cloudflared,search \(default\)$' "$OUT" || fail "alfred's profiles not shown"
   log_lacks "up -d"
 }
 
@@ -3414,6 +3865,200 @@ test_profiles_view_needs_only_config() {
   ctl profiles
   ok_rc
   out_has "cloudflared,search"
+}
+
+# Two stacks, alfred on the default (cloudflared,search) and hal on its own list.
+own_hal() {
+  added
+  ctl add hal hal@example.com --profiles cloudflared
+  ok_rc
+  : >"$T/calls.log"
+}
+# tunnel_puts -> how many tunnel configurations were put
+tunnel_puts() { grep -c '^curl PUT /accounts/acc1/cfd_tunnel/[^ ]*/configurations' "$T/calls.log" || true; }
+
+test_profiles_shows_own_and_default_stacks() {
+  own_hal
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared/' "$D/config.env"
+  ctl profiles
+  ok_rc
+  grep -qE '^minimum \(REQUIRED_PROFILES\) +cloudflared$' "$OUT" || fail "the minimum not shown"
+  grep -qE '^default \(config.env\) +cloudflared,search$' "$OUT" || fail "the default not shown"
+  grep -qE '^alfred +cloudflared,search \(default\)$' "$OUT" || fail "alfred not shown as default"
+  grep -qE '^hal +cloudflared \(own\)$' "$OUT" || fail "hal not shown as own"
+}
+
+test_profiles_refuses_an_unknown_stack() {
+  added
+  ctl profiles nobody cloudflared
+  bad_rc
+  out_has "no stack 'nobody'"
+  log_lacks "up -d"
+  ctl profiles alfred
+  bad_rc
+  out_has "usage: lolloctl profiles alfred <profile>,<profile>...|default"
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
+}
+
+test_profiles_default_skips_stacks_with_their_own_list() {
+  own_hal
+  containers hal app-server bff cloudflared
+  ctl profiles cloudflared,search,google
+  ok_rc
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search,google
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search,google
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared
+  eq "$(conf_profiles hal)" cloudflared
+  eq "$(starts alfred)" 1
+  eq "$(starts hal)" 0
+  log_lacks " rm -sf"
+  out_has "https://alfred.example.org/api/google/oauth/callback"
+  out_lacks "https://hal.example.org/api/google/oauth/callback"
+  # Every stack's routes, as before: a re-run repairs them all.
+  eq "$(tunnel_puts)" 2
+}
+
+test_profiles_default_names_stacks_with_their_own_list() {
+  own_hal
+  ctl profiles cloudflared,search,google
+  ok_rc
+  out_has "profiles for every stack that follows the default: cloudflared,search,google"
+  out_has "these keep their own lists: hal"
+}
+
+test_profiles_name_sets_one_stack() {
+  own_hal
+  ctl profiles alfred cloudflared,search,google
+  ok_rc
+  eq "$(conf_profiles alfred)" cloudflared,search,google
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search,google
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared
+  eq "$(starts alfred)" 1
+  eq "$(starts hal)" 0
+  eq "$(tunnel_puts)" 1
+  log_lacks "-p lollo-hal "
+  out_has "alfred: its own profiles: cloudflared,search,google"
+  # The same list again changes and restarts nothing.
+  : >"$T/calls.log"
+  ctl profiles alfred cloudflared,search,google
+  ok_rc
+  out_has "alfred: profiles are already cloudflared,search,google; nothing to change"
+  eq "$(starts alfred)" 0
+}
+
+test_profiles_name_default_drops_the_column() {
+  own_hal
+  containers hal app-server bff cloudflared
+  ctl profiles hal default
+  ok_rc
+  eq "$(conf_profiles hal)" ""
+  eq "$(conf_line hal)" hal@example.com
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,search
+  eq "$(starts hal)" 1
+  eq "$(starts alfred)" 0
+  out_has "hal: follows the default profiles: cloudflared,search"
+}
+
+test_profiles_name_default_drops_a_column_equal_to_the_default() {
+  added
+  ctl profiles alfred cloudflared,search
+  ok_rc
+  eq "$(conf_profiles alfred)" cloudflared,search
+  eq "$(starts alfred)" 0
+  ctl profiles alfred default
+  ok_rc
+  eq "$(conf_profiles alfred)" ""
+}
+
+test_profiles_name_removes_only_that_stacks_dropped_services() {
+  own_hal
+  sed -i 's/^hal .*/hal  hal@example.com  cloudflared,search/' "$D/stacks.conf"
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,search/' "$D/stacks/hal/stack.env"
+  containers alfred app-server bff cloudflared searxng ddg-mcp
+  containers hal app-server bff cloudflared searxng ddg-mcp
+  ctl profiles hal cloudflared
+  ok_rc
+  grep -q '^docker compose -p lollo-hal .* rm -sf ddg-mcp searxng$' "$T/calls.log" || fail "hal's dropped services not removed"
+  log_lacks "-p lollo-alfred"
+}
+
+test_profiles_name_refuses_a_list_below_the_minimum() {
+  own_hal
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,search/' "$D/config.env"
+  ctl profiles hal cloudflared,google
+  bad_rc
+  out_has "lacks search, which REQUIRED_PROFILES in config.env requires"
+  eq "$(conf_profiles hal)" cloudflared
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared
+  log_lacks "up -d"
+  ctl profiles cloudflared,google
+  bad_rc
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
+}
+
+# The minimum raised by hand: hal, below it, is refused until `profiles` gives it a list.
+test_profiles_name_repairs_a_stack_below_a_raised_minimum() {
+  own_hal
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,search/' "$D/config.env"
+  ctl up hal
+  bad_rc
+  out_has "set its list with: lolloctl profiles hal <list>"
+  ctl profiles hal cloudflared,search
+  ok_rc
+  eq "$(starts hal)" 1
+  ctl check hal
+  ok_rc
+}
+
+test_add_with_profiles_writes_the_column() {
+  ctl add hal hal@example.com --profiles "cloudflared, codex"
+  ok_rc
+  eq "$(conf_line hal)" hal@example.com
+  eq "$(conf_profiles hal)" cloudflared,codex
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,codex
+  ctl check hal
+  ok_rc
+}
+
+test_add_without_profiles_follows_the_default() {
+  ctl add hal hal@example.com
+  ok_rc
+  eq "$(conf_profiles hal)" ""
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,search
+}
+
+test_add_refuses_a_bad_profile_list_before_any_call() {
+  local a
+  for a in "--profiles search" "--profiles cloudflared,lollo-browser" "--profile cloudflared"; do
+    # shellcheck disable=SC2086 # two words on purpose
+    ctl add hal hal@example.com $a
+    bad_rc
+  done
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,google/' "$D/config.env"
+  ctl add hal hal@example.com --profiles cloudflared
+  bad_rc
+  out_has "lacks google"
+  log_lacks "curl "
+  [[ ! -e $D/stacks/hal ]] || fail "a stack directory was made"
+}
+
+test_add_prints_the_google_uri_only_with_google_in_its_list() {
+  ctl add hal hal@example.com --profiles cloudflared,google
+  ok_rc
+  out_has "https://hal.example.org/api/google/oauth/callback"
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared,google/' "$D/config.env"
+  ctl add lucius lucius@example.com --profiles cloudflared
+  ok_rc
+  out_lacks "oauth/callback"
+}
+
+test_remove_google_reminder_follows_the_stacks_list() {
+  ctl add hal hal@example.com --profiles cloudflared,google
+  ok_rc
+  ctl remove hal --purge <<<"hal"
+  ok_rc
+  out_has "delete https://hal.example.org/api/google/oauth/callback"
 }
 
 # ── list ─────────────────────────────────────────────────────────────────────
@@ -4317,6 +4962,8 @@ test_skills_fails_when_the_stack_is_down() {
 # ── text from containers ─────────────────────────────────────────────────────
 # pr VALUE -> lib/common.sh's printable of VALUE
 pr() { (. "$ROOT/lib/common.sh" && printable "$1"); }
+# common FUNCTION ARGS... -> lib/common.sh's FUNCTION, in a subshell
+common() { (. "$ROOT/lib/common.sh" && "$@"); }
 no_raw_esc() { ! grep -q $'\033' "$OUT" || fail "a raw ESC reached the terminal"; }
 
 test_printable_escapes_controls_and_keeps_other_text() {
@@ -4327,6 +4974,40 @@ test_printable_escapes_controls_and_keeps_other_text() {
   eq "$(pr "$(printf 'a\xe2\x80\xaeb\xe2\x81\xa6c')")" 'a\u{202e}b\u{2066}c'
   eq "$(pr 'Lúcio Café')" 'Lúcio Café'
   eq "$(pr '')" ''
+}
+
+# Invisible characters hide words in the operator's terminal (SEC-117).
+test_printable_escapes_format_characters() {
+  eq "$(pr "$(printf 'notes\xf3\xa0\x81\xa9\xf3\xa0\x81\xa7\xf3\xa0\x81\xbf')")" 'notes\u{e0069}\u{e0067}\u{e007f}'
+  eq "$(pr "$(printf 'of\xe2\x80\x8bfice')")" 'of\u{200b}fice'
+  eq "$(pr "$(printf 'a\xe2\x80\x8db\xef\xbb\xbfc\xd8\x9cd\xc2\xade')")" 'a\u{200d}b\u{feff}c\u{061c}d\u{00ad}e'
+  eq "$(pr "$(printf 'x\xe2\x81\xa0y\xf3\xa0\x80\x81z')")" 'x\u{2060}y\u{e0001}z'
+  eq "$(pr 'Lúcio Café ünïcödé')" 'Lúcio Café ünïcödé'
+  eq "$(printf 'one\n\xe2\x80\x8btwo\n' | (. "$ROOT/lib/common.sh" && printable_text))" $'one\n\\u{200b}two'
+}
+
+# jq has no category test: the ranges printable escapes are every code point of
+# Unicode's category Cf (format), compared with Python's unicodedata. A range
+# Python's older Unicode does not know yet may be unassigned there.
+test_printable_format_ranges_match_unicode() {
+  command -v python3 >/dev/null || {
+    echo "    (skipped: no python3)"
+    return 0
+  }
+  local ranges got
+  ranges=$(. "$ROOT/lib/common.sh" && jq -nc "$PRINTABLE_JQ"' format_ranges')
+  got=$(python3 -I -c '
+import json, sys, unicodedata
+rs = json.loads(sys.argv[1])
+ours = {c for a, b in rs for c in range(a, b + 1)}
+cf = {c for c in range(0x110000) if unicodedata.category(chr(c)) == "Cf"}
+for c in sorted(cf - ours):
+    print("not escaped: U+%04X" % c)
+for c in sorted(ours - cf):
+    if unicodedata.category(chr(c)) != "Cn":
+        print("escaped but not Cf: U+%04X" % c)
+' "$ranges") || fail "python3 failed"
+  [[ -z $got ]] || fail "format_ranges and Unicode $(python3 -c 'import unicodedata; print(unicodedata.unidata_version)') differ: ${got//$'\n'/; }"
 }
 
 test_printable_text_keeps_lines() {
@@ -4421,6 +5102,35 @@ test_skills_script_keeps_skills_on_a_broken_stream() {
   printf 'alpha\n' >"$d/.lolloctl-skills"
   ! sh -c "$(cat "$T/exec-script")" sh "$d" alpha <<<'not a tar' 2>/dev/null || fail "script accepted a broken stream"
   eq "$(cd "$d" && find . | LC_ALL=C sort | paste -sd' ')" ". ./.lolloctl-skills ./alpha ./alpha/SKILL.md"
+}
+
+# letta-code loads a SKILL.md at any depth of the skills folder, so the install
+# keeps its temporary folder beside it and removes an older version's.
+test_skills_script_leaves_nothing_else_in_the_skills_folder() {
+  added
+  skill alpha
+  ctl skills alfred
+  ok_rc
+  local home=$T/letta-home d=$T/letta-home/skills
+  mkdir -p "$d/.lolloctl.abc123/hidden" "$home/lollo/.skills-tmp.old/alpha"
+  touch "$d/.lolloctl.abc123/hidden/SKILL.md" "$home/lollo/.skills-tmp.old/alpha/SKILL.md"
+  sh -c "$(cat "$T/exec-script")" sh "$d" alpha <"$T/exec-stdin.log"
+  # The old temporary folders, in the skills folder and in lollo's namespace,
+  # are gone, and the namespace folder made only for the run is removed.
+  eq "$(cd "$home" && find . | LC_ALL=C sort | paste -sd' ')" \
+    ". ./skills ./skills/.lolloctl-skills ./skills/alpha ./skills/alpha/SKILL.md"
+  # shellcheck disable=SC2016 # the script's own text, expanded by sh in the container
+  grep -qF '"$p/.skills-tmp.XXXXXX"' "$T/exec-script" || fail "the temporary folder is not in lollo's namespace"
+  # An executor already in the namespace stays.
+  mkdir -p "$home/lollo/executor/bin"
+  touch "$home/lollo/executor/bin/run.mjs"
+  sh -c "$(cat "$T/exec-script")" sh "$d" alpha <"$T/exec-stdin.log"
+  eq "$(cd "$home/lollo" && find . | LC_ALL=C sort | paste -sd' ')" ". ./executor ./executor/bin ./executor/bin/run.mjs"
+  rm -rf "$home/lollo"
+  # A broken stream leaves the skills folder, and its parent, as they were.
+  ! sh -c "$(cat "$T/exec-script")" sh "$d" alpha <<<'not a tar' 2>/dev/null || fail "script accepted a broken stream"
+  eq "$(cd "$home" && find . | LC_ALL=C sort | paste -sd' ')" \
+    ". ./skills ./skills/.lolloctl-skills ./skills/alpha ./skills/alpha/SKILL.md"
 }
 
 # ── lollo executor ──────────────────────────────────────────────────────────
@@ -4656,6 +5366,44 @@ test_receipts_needs_the_volume() {
   log_lacks "docker run"
 }
 
+# --browser reads the browser's own pipelock's receipts, apart from the agents'.
+test_receipts_reads_the_browsers_pipelock_with_browser() {
+  added
+  receipt_files
+  ctl receipts alfred --browser
+  ok_rc
+  log_has "--label lolloctl.receipts=alfred -v lollo-alfred_browser-pipelock-data:/data:ro --entrypoint pipelock lollo-pipelock:local verify-receipt"
+  log_lacks "lollo-alfred_pipelock-data:/data"
+  ctl receipts alfred --browser "$T/report.html"
+  ok_rc
+  out_has "alfred: session proxy.run.b -> $T/report.html"
+}
+
+test_receipts_browser_needs_its_volume() {
+  added
+  stub STUB_VOLUMES_MISSING=lollo-alfred_browser-pipelock-data
+  ctl receipts alfred --browser
+  bad_rc
+  out_has "no pipelock receipts (its volume lollo-alfred_browser-pipelock-data does not exist)"
+}
+
+test_receipts_says_when_the_browsers_pipelock_was_writing() {
+  added
+  receipt_files
+  containers alfred app-server lollo-browser-pipelock
+  stub STUB_RUN_FAIL=verify-receipt
+  ctl receipts alfred --browser
+  bad_rc
+  out_has "pipelock is running"
+}
+
+test_receipts_refuses_an_unknown_option() {
+  added
+  ctl receipts alfred --agents
+  bad_rc
+  out_has "usage: lolloctl receipts <name> [--browser]"
+}
+
 test_receipts_says_when_there_are_none_yet() {
   added
   ctl receipts alfred
@@ -4778,6 +5526,13 @@ test_audit_reports_an_extra_skill() {
   mkdir -p "$(lh)/skills/helper-x"
   printf -- '---\nname: helper-x\n---\n' >"$(lh)/skills/helper-x/SKILL.md"
   audit_finds "unknown skill helper-x (accept: lolloctl audit alfred --accept skill:helper-x)"
+}
+
+test_audit_reports_a_hidden_lolloctl_skill() {
+  audited
+  mkdir -p "$(lh)/skills/.lolloctl.x"
+  printf -- '---\nname: hidden\n---\n' >"$(lh)/skills/.lolloctl.x/SKILL.md"
+  audit_finds "unknown skill .lolloctl.x (accept: lolloctl audit alfred --accept skill:.lolloctl.x)"
 }
 
 test_audit_ignores_upstream_skills() {
@@ -5057,7 +5812,40 @@ test_audit_caps_a_flood_of_entries() {
   ctl audit alfred
   eq "$RC" 1
   out_has "lollo skill file using-vault-secrets/vault-run was changed"
-  out_has "more entries not scanned"
+  out_has "more entries were not read; the audit cannot say they are clean"
+}
+
+# A cap that leaves entries unread is a finding, even when every entry the scan
+# read is accepted: the summary never says "nothing to report" over them.
+test_audit_reports_a_cut_off_listing() {
+  audited
+  local i empty
+  # An accepted empty skill's hash: its tree holds no file.
+  empty=$(printf '' | sha256sum | cut -c1-64)
+  for i in $(seq 100 699); do
+    mkdir -p "$(lh)/skills/s$i"
+    printf '%s skill:s%s\n' "$empty" "$i" >>"$D/stacks/alfred/audit-accepted"
+  done
+  mkdir -p "$(lh)/skills/zz-hidden"
+  touch "$(lh)/skills/zz-hidden/SKILL.md"
+  ctl audit alfred
+  eq "$RC" 1
+  out_lacks "unknown skill zz-hidden"
+  out_lacks "unknown skill s1"
+  grep -qE '^  skills: [0-9]{3,} more entries were not read; the audit cannot say they are clean$' "$OUT" ||
+    fail "no finding for the cut-off skills listing"
+  out_has "alfred: 1 finding(s)"
+  ctl status
+  ok_rc
+  out_has "alfred: runtime audit: 1 finding(s); run: lolloctl audit alfred"
+}
+
+test_audit_reports_no_cut_off_when_nothing_is_left_out() {
+  audited
+  local i
+  for i in $(seq 1 20); do mkdir -p "$(lh)/skills/s$i/x"; done
+  ctl audit alfred
+  out_lacks "more entries were not read"
 }
 
 test_up_audits_before_recreating() {
@@ -5093,6 +5881,184 @@ test_skills_audits_before_installing() {
   (($(line_of "lolloctl.audit=alfred") < $(line_of "exec -T app-server sh -c"))) || fail "audited after the install"
 }
 
+# With lollo-pipelock nothing leaves the stack but through pipelock, so status
+# says so, and warns when pipelock is down (agents-leave-only-through-pipelock).
+test_status_says_how_agents_leave_the_stack() {
+  added
+  with_pipelock
+  containers alfred app-server lollo-pipelock
+  ctl status
+  ok_rc
+  out_has "alfred: agents leave the stack only through pipelock"
+  out_lacks "is not running"
+  : >"$T/containers.txt"
+  containers alfred app-server
+  ctl status
+  ok_rc
+  out_has "alfred: lollo-pipelock is not running, so the agents reach nothing outside the stack, model providers included"
+}
+
+test_status_says_nothing_of_pipelock_without_the_profile() {
+  added
+  containers alfred app-server
+  ctl status
+  ok_rc
+  out_lacks "pipelock"
+}
+
+# A stack holding secrets, the person's mail or triggered turns without
+# lollo-pipelock gets one warning from status, up and check, which only reports
+# (record-egress-by-default).
+NO_PIPELOCK_WARNING="warning: alfred: agents' connections are not recorded and the host's network is reachable (no lollo-pipelock)"
+
+test_status_warns_without_pipelock_for_each_sensitive_profile() {
+  local p
+  added
+  containers alfred app-server
+  for p in lollo-vault google lollo-news-radar google,lollo-gmail-triggers; do
+    with_profiles "cloudflared,search,$p"
+    ctl status
+    ok_rc
+    eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
+    out_has "turn it on for every stack with: lolloctl profiles cloudflared,search,$p,lollo-pipelock (docs/egress-firewall.md)"
+    out_lacks "protected"
+    out_lacks "blocked"
+  done
+}
+
+test_check_warns_without_pipelock_and_still_passes() {
+  added
+  with_vault
+  ctl check alfred
+  ok_rc
+  out_has "alfred: ok"
+  eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
+  out_has "lolloctl profiles cloudflared,lollo-vault,lollo-pipelock"
+}
+
+test_up_warns_without_pipelock_and_still_starts() {
+  added
+  with_news_radar
+  ctl up alfred
+  ok_rc
+  log_has " up -d --no-build"
+  eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,lollo-news-radar
+}
+
+test_status_warning_names_telegram() {
+  added
+  containers alfred app-server
+  with_profiles cloudflared,telegram,google
+  ctl status
+  ok_rc
+  eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
+  out_has "the telegram profile cannot run beside lollo-pipelock yet"
+  out_has "dropping telegram with lolloctl profiles"
+  out_lacks "lolloctl profiles cloudflared,telegram,google,lollo-pipelock"
+}
+
+test_status_no_pipelock_warning_with_the_profile() {
+  added
+  containers alfred app-server lollo-pipelock
+  with_profiles cloudflared,google,lollo-vault,lollo-pipelock
+  ctl status
+  ok_rc
+  out_lacks "not recorded"
+}
+
+# A port in PIPELOCK_DIRECT is accepted, but named: it is not enforced.
+test_status_names_an_unenforced_port() {
+  added
+  with_pipelock
+  echo PIPELOCK_DIRECT=nas.lan:8443 >>"$D/config.env"
+  containers alfred app-server lollo-pipelock
+  ctl status
+  ok_rc
+  eq "$(grep -c "alfred: PIPELOCK_DIRECT gives a port for nas.lan:8443, but ports are not enforced" "$OUT")" 1
+  ctl up alfred
+  ok_rc
+  log_has "docker-env PIPELOCK_ALLOW_PRIVATE=nas.lan"
+  out_has "nas.lan:8443, but ports are not enforced"
+  ctl check alfred
+  ok_rc
+  out_has "nas.lan:8443, but ports are not enforced"
+}
+
+test_status_quiet_without_ports() {
+  added
+  with_pipelock
+  echo PIPELOCK_DIRECT=nas.lan,10.0.0.0/24,fd12::7 >>"$D/config.env"
+  containers alfred app-server lollo-pipelock
+  ctl status
+  ok_rc
+  out_lacks "not enforced"
+}
+
+# The internal networks' DNS isolation needs the fix for CVE-2024-29018: an
+# older engine is named once per command, never refused.
+test_engine_dns_fixed_versions() {
+  local v
+  for v in 23.0.11 25.0.5 26.0.0 27.3.1 28.0.1-rc.1; do
+    common engine_dns_fixed "$v" || fail "$v counted as unfixed"
+  done
+  for v in 23.0.10 24.0.9 25.0.4 20.10.24+dfsg1 '' dev; do
+    ! common engine_dns_fixed "$v" || fail "$v counted as fixed"
+  done
+}
+
+test_status_warns_on_an_old_engine_with_pipelock() {
+  added
+  with_pipelock
+  containers alfred app-server lollo-pipelock
+  stub STUB_ENGINE_VERSION=24.0.9
+  ctl status
+  ok_rc
+  eq "$(grep -c "warning: Docker Engine 24.0.9 predates the fix for CVE-2024-29018: agents on lollo-pipelock's internal networks may reach outside DNS" "$OUT")" 1
+  stub STUB_ENGINE_VERSION=27.3.1
+  ctl status
+  ok_rc
+  out_lacks "CVE-2024-29018"
+}
+
+test_status_no_engine_warning_without_pipelock() {
+  added
+  containers alfred app-server
+  stub STUB_ENGINE_VERSION=24.0.9
+  ctl status
+  ok_rc
+  out_lacks "CVE-2024-29018"
+  log_lacks "version --format {{.Server.Version}}"
+}
+
+test_status_no_engine_warning_when_the_version_is_unreadable() {
+  added
+  with_pipelock
+  stub STUB_ENGINE_VERSION_RC=1
+  ctl status
+  ok_rc
+  out_lacks "CVE-2024-29018"
+}
+
+test_check_passes_on_an_old_engine() {
+  added
+  with_pipelock
+  stub STUB_ENGINE_VERSION=24.0.9
+  ctl check alfred
+  ok_rc
+  out_has "alfred: ok"
+  eq "$(grep -c "predates the fix for CVE-2024-29018" "$OUT")" 1
+}
+
+test_up_warns_once_on_an_old_engine() {
+  added
+  with_pipelock
+  stub STUB_ENGINE_VERSION=25.0.4
+  ctl up all
+  ok_rc
+  eq "$(grep -c "warning: Docker Engine 25.0.4 predates the fix for CVE-2024-29018" "$OUT")" 1
+}
+
 test_status_prints_the_audit_summary() {
   audited
   ctl status
@@ -5102,6 +6068,81 @@ test_status_prints_the_audit_summary() {
   ctl status
   ok_rc
   out_has "alfred: runtime audit: 1 finding(s); run: lolloctl audit alfred"
+}
+
+# Who holds Lettuce's port: an agent process can take it while the BFF restarts
+# (SEC-116). bff_port LISTENER SOCKET... -> the BFF's read shows a listener on
+# 8080 with inode LISTENER (none when empty), and the BFF's own socket inodes.
+bff_port() {
+  local l=$1 s
+  shift
+  {
+    printf '  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n'
+    printf '   0: 0100007F:2077 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 9001 1 0 100 0 0 10 0\n'
+    [[ -z $l ]] || printf '   1: 00000000:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 %s 1 0 100 0 0 10 0\n' "$l"
+    printf '   2: 0A000002:1F90 0A000001:D431 01 00000000:00000000 00:00000000 00000000     0        0 9002 1 0 20 4 30 10 -1\n'
+    echo --
+    for s in "$@"; do printf 'socket:[%s]\n' "$s"; done
+    printf 'pipe:[77]\n'
+  } >"$T/bff-port-out"
+}
+BFF_PORT_WARNING="alfred: a process outside its BFF listens on Lettuce's port (8080), so the person's Lettuce requests may reach something other than Lettuce; run: lolloctl restart alfred"
+
+test_status_quiet_when_the_bff_holds_its_port() {
+  added
+  containers alfred app-server bff
+  bff_port 4242 17 4242
+  ctl status
+  ok_rc
+  log_has "exec -T bff sh -c"
+  out_lacks "Lettuce's port"
+}
+
+test_status_warns_when_another_process_holds_the_bff_port() {
+  added
+  containers alfred app-server bff
+  bff_port 5555 17 4242
+  ctl status
+  ok_rc
+  out_has "warning: $BFF_PORT_WARNING"
+  # Both families: a listener in tcp6 counts too, beside the BFF's own in tcp.
+  bff_port 4242 4242
+  sed -i '/^--$/i\   0: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 6666 1 0 100 0 0 10 0' "$T/bff-port-out"
+  grep -q ' 6666 ' "$T/bff-port-out" || fail "fixture: no tcp6 listener"
+  ctl status
+  ok_rc
+  out_has "warning: $BFF_PORT_WARNING"
+  # Never through the app-server: only the BFF's container is asked.
+  log_lacks "exec -T app-server"
+}
+
+test_status_says_when_the_bff_port_cannot_be_checked() {
+  added
+  containers alfred app-server bff
+  stub STUB_BFF_PORT_RC=1
+  ctl status
+  ok_rc
+  out_has "alfred: who holds Lettuce's port (8080) could not be checked"
+  out_lacks "warning: alfred: a process outside"
+  : >"$T/stub.env"
+  bff_port "" 4242
+  ctl status
+  ok_rc
+  out_has "alfred: who holds Lettuce's port (8080) could not be checked"
+  : >"$T/containers.txt"
+  : >"$T/calls.log"
+  containers alfred app-server
+  ctl status
+  ok_rc
+  out_has "alfred: who holds Lettuce's port (8080) could not be checked: its BFF is stopped"
+  log_lacks "exec -T bff"
+  # A stack that is down has no port to hold.
+  : >"$T/containers.txt"
+  : >"$T/calls.log"
+  ctl status
+  ok_rc
+  out_lacks "Lettuce's port"
+  log_lacks "exec -T bff"
 }
 
 test_backup_goes_on_when_the_audit_fails() {
@@ -5292,7 +6333,7 @@ test_backup_skips_a_vault_that_does_not_exist() {
 
 test_backup_includes_the_receipts() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "docker volume inspect lollo-alfred_pipelock-data"
@@ -5300,9 +6341,18 @@ test_backup_includes_the_receipts() {
   log_lacks "/src/vault"
 }
 
+# The browser's own pipelock keeps its receipts on a volume of its own.
+test_backup_includes_the_browsers_receipts() {
+  backed
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  ctl backup alfred "$B"
+  ok_rc
+  log_has "-v lollo-alfred_browser-pipelock-data:/src/browser-pipelock:ro -v $B/alfred/.partial-"
+}
+
 test_backup_skips_receipts_that_do_not_exist() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_pipelock-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "-v lollo-alfred_vault-data:/src/vault:ro -v $B/alfred/.partial-"
@@ -5586,6 +6636,17 @@ test_restore_rejects_bad_arguments() {
   log_lacks "docker run"
 }
 
+# The browser's pipelock's receipts come back to their own volume, owned by
+# pipelock's user like the agents' (agents-leave-only-through-pipelock).
+test_restore_puts_the_browsers_receipts_back() {
+  a_snapshot pipelock browser-pipelock
+  a_new_host
+  ctl restore alfred "$S"
+  ok_rc
+  log_has "-v lollo-alfred_pipelock-data:/r/pipelock -v lollo-alfred_browser-pipelock-data:/r/browser-pipelock lollo-backup:local sh -c"
+  log_has "pipelock 65532:65532 65532:65532 700 browser-pipelock 65532:65532 65532:65532 700"
+}
+
 test_restore_puts_a_snapshot_back_on_a_new_host() {
   a_snapshot vault pipelock news-radar notifications
   a_new_host
@@ -5830,13 +6891,41 @@ test_release_mode_restore_needs_the_backup_mounted() {
   out_has "is not mounted into lolloctl's container"
 }
 
-test_restore_warns_when_the_profiles_differ() {
+# A stack stacks.conf lists runs the list it says, not the backup's.
+test_restore_takes_the_listed_stacks_profiles() {
   a_snapshot
   sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,search,lollo-vault/' "$S/stack.env"
   rm -rf "$D/stacks/alfred"
   ctl restore alfred "$S"
   ok_rc
-  out_has "its profiles (cloudflared,search,lollo-vault) differ from config.env's PROFILES (cloudflared,search)"
+  out_has "alfred: runs cloudflared,search (the default, config.env's PROFILES), not the backup's cloudflared,search,lollo-vault"
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  eq "$(conf_profiles alfred)" ""
+}
+
+# One stacks.conf lacks (a move to another host) keeps the backup's list as
+# its own when it differs from this host's default, and follows it otherwise.
+test_restore_writes_the_backups_list_as_its_column() {
+  a_snapshot
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,lollo-vault/' "$S/stack.env"
+  rm -rf "$D/stacks/alfred"
+  sed -i '/^alfred/d' "$D/stacks.conf"
+  ctl restore alfred "$S"
+  ok_rc
+  out_has "alfred: keeps the backup's profiles, cloudflared,lollo-vault, as its own list in stacks.conf"
+  eq "$(conf_profiles alfred)" cloudflared,lollo-vault
+  eq "$(conf_line alfred)" alfred@example.com
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,lollo-vault
+}
+
+test_restore_follows_the_default_when_the_backups_list_is_it() {
+  a_snapshot
+  rm -rf "$D/stacks/alfred"
+  sed -i '/^alfred/d' "$D/stacks.conf"
+  ctl restore alfred "$S"
+  ok_rc
+  out_lacks "keeps the backup's profiles"
+  eq "$(conf_profiles alfred)" ""
 }
 
 test_restore_refuses_a_second_run_of_the_same_stack() {
@@ -6007,7 +7096,7 @@ test_up_with_doc_tools_builds_creates_and_connects_before_reporting() {
   log_has "docker network create --internal --label lollo.doc-tools.stack=alfred lollo-doc-tools-alfred"
   log_has "docker network connect --alias gotenberg lollo-doc-tools-alfred gotenberg-id"
   # The network exists before the app-server joins it, and Gotenberg joins after.
-  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
+  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
     fail "the network was created after compose up"
   (($(line_of "-p lollo_shared") > $(line_of "up -d --no-build --pull missing --remove-orphans"))) || fail "gotenberg started before the stack"
 }
@@ -6567,6 +7656,35 @@ test_mcp_still_succeeds_when_the_bff_cannot_restart() {
   eq "$(senv alfred DOC_TOOLS_MCP_REGISTERED)" 1
 }
 
+test_mcp_checks_the_bff_port_after_restart() {
+  added
+  with_docs
+  mcp_answer '{"added":["office","pdf"],"present":[],"conflicts":[],"removed":[],"attempts":1}'
+  ctl mcp alfred
+  ok_rc
+  (($(line_of "exec -T bff sh -c") > $(line_of "restart --no-deps bff"))) || fail "the port was not checked after the restart"
+  out_lacks "Lettuce's port"
+  bff_port 5555 4242
+  ctl mcp alfred --force
+  ok_rc
+  out_has "warning: $BFF_PORT_WARNING"
+}
+
+# A read that fails (no sh in the BFF's image, exec refused) is not polled for
+# 30 s: one try, then the info line.
+test_mcp_does_not_wait_when_the_bff_port_cannot_be_read() {
+  added
+  with_docs
+  mcp_answer '{"added":["office","pdf"],"present":[],"conflicts":[],"removed":[],"attempts":1}'
+  stub STUB_BFF_PORT_RC=1
+  local start=$SECONDS
+  ctl mcp alfred
+  ok_rc
+  eq "$(grep -c "exec -T bff sh -c" "$T/calls.log")" 1
+  ((SECONDS - start < 10)) || fail "waited for a read that cannot succeed"
+  out_has "alfred: who holds Lettuce's port (8080) could not be checked"
+}
+
 test_mcp_runs_once_per_stack_unless_forced() {
   added
   with_docs
@@ -6597,8 +7715,111 @@ test_mcp_needs_the_doc_tools_or_the_vault_profile() {
   added
   ctl mcp alfred
   bad_rc
-  out_has "the lollo-doc-tools, lollo-vault, lollo-news-radar and lollo-browser profiles are all off"
+  out_has "the lollo-doc-tools, lollo-vault, lollo-news-radar and lollo-browser profiles are all off for alfred; turn one on first, e.g.: lolloctl profiles cloudflared,search,lollo-doc-tools"
   log_lacks "node --input-type=module"
+  ctl mcp all
+  bad_rc
+  out_has "profiles are all off on every stack"
+}
+
+# mcp all registers each stack's own groups, and passes over a stack with none.
+test_mcp_all_registers_each_stacks_own_groups() {
+  added
+  vault_config
+  ctl add hal hal@example.com --profiles cloudflared,lollo-vault
+  ok_rc
+  sed -i '/^VAULT_MCP_REGISTERED=/d' "$D/stacks/hal/stack.env"
+  : >"$T/calls.log"
+  mcp_answer '{"added":["vault"],"present":[],"conflicts":[],"removed":[],"attempts":1}'
+  ctl mcp all
+  ok_rc
+  out_has "alfred: none of the lollo-doc-tools, lollo-vault, lollo-news-radar and lollo-browser profiles is on; nothing to register"
+  grep -q "^docker compose -p lollo-hal .*$VAULT_ADD" "$T/calls.log" || fail "hal's vault not registered"
+  ! grep -q "^docker compose -p lollo-alfred .*node --input-type=module" "$T/calls.log" || fail "something registered on alfred"
+  eq "$(senv hal VAULT_MCP_REGISTERED)" 1
+}
+
+test_mcp_refuses_a_stack_without_any_group() {
+  added
+  ctl add hal hal@example.com --profiles cloudflared
+  ok_rc
+  ctl mcp hal
+  bad_rc
+  out_has "all off for hal; turn one on first, e.g.: lolloctl profiles hal cloudflared,lollo-doc-tools"
+}
+
+# Gotenberg runs while any stack has the document tools, and joins only those
+# stacks' networks; it goes with the last of them.
+# The stub renders one config for every stack, with alfred's document network.
+test_sync_doc_tools_attaches_only_stacks_with_the_profile() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  docs_config
+  : >"$T/calls.log"
+  ctl profiles alfred cloudflared,lollo-doc-tools
+  ok_rc
+  log_has "docker network create --internal --label lollo.doc-tools.stack=alfred lollo-doc-tools-alfred"
+  log_has "docker network connect --alias gotenberg lollo-doc-tools-alfred gotenberg-id"
+  log_lacks "lollo-doc-tools-hal"
+  # Another stack's up keeps Gotenberg for alfred.
+  : >"$T/calls.log"
+  ctl up hal
+  ok_rc
+  log_lacks "-p lollo_shared --project-directory $H/compose/shared -f $H/compose/shared/gotenberg.yml --env-file /dev/null down"
+  log_lacks "network rm lollo-doc-tools-alfred"
+  log_lacks "lollo-doc-tools-hal"
+}
+
+test_sync_doc_tools_stops_gotenberg_when_no_stack_has_it() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  docs_config
+  ctl profiles alfred cloudflared,lollo-doc-tools
+  ok_rc
+  : >"$T/calls.log"
+  ctl profiles alfred default
+  ok_rc
+  out_has "stopping the shared Gotenberg (no stack has the lollo-doc-tools profile)"
+  log_has "-p lollo_shared --project-directory $H/compose/shared -f $H/compose/shared/gotenberg.yml --env-file /dev/null down"
+  log_has "network rm lollo-doc-tools-alfred"
+}
+
+test_sync_doc_tools_ignores_a_removed_stack() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  docs_config
+  ctl profiles alfred cloudflared,lollo-doc-tools
+  ok_rc
+  ctl remove alfred <<<"alfred"
+  ok_rc
+  # alfred's stack.env stays, with its list, but it runs nothing.
+  : >"$T/calls.log"
+  ctl up hal
+  ok_rc
+  out_has "stopping the shared Gotenberg (no stack has the lollo-doc-tools profile)"
+}
+
+test_notify_route_reminder_names_the_stacks_own_form() {
+  added
+  vault_config
+  ctl add hal hal@example.com --profiles cloudflared,lollo-vault
+  ok_rc
+  sed -i '/^LOLLO_VAPID_\|^NOTIFY_TOKEN_/d' "$D/stacks/hal/stack.env"
+  ctl up hal
+  ok_rc
+  out_has "run once: lolloctl profiles hal cloudflared,lollo-vault (its current list: it routes the stack and restarts nothing)"
+}
+
+test_init_warns_on_an_old_engine_when_one_stack_has_pipelock() {
+  added
+  make_upstream_archive
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,lollo-pipelock/' "$D/stacks/alfred/stack.env"
+  stub STUB_ENGINE_VERSION=24.0.9
+  ctl init
+  out_has "Docker Engine 24.0.9 predates the fix for CVE-2024-29018"
 }
 
 test_mcp_registers_the_vault_with_its_profile() {
@@ -7236,8 +8457,9 @@ test_check_refuses_a_landing_that_is_not_hardened() {
 }
 
 test_check_refuses_a_landing_on_another_network_or_with_mounts() {
-  lollo_refused "$GS.networks.other = null" "landing must be on the default network only"
-  lollo_refused "$GS.networks = {\"backend\": null}" "landing must be on the default network only"
+  lollo_refused "$GS.networks.other = null" "landing must be on the default and agents networks only"
+  lollo_refused "$GS.networks = {\"backend\": null}" "landing must be on the default and agents networks only"
+  lollo_refused "$GS.networks = {\"default\": null}" "landing must be on the default and agents networks only"
   lollo_refused "$GS.volumes = [{\"type\":\"bind\",\"source\":\"/srv\",\"target\":\"/srv\"}]" "landing must not mount host paths"
   lollo_refused "$GS.volumes = [{\"type\":\"volume\",\"source\":\"bff-auth\",\"target\":\"/x\"}]" "landing must not mount anything"
 }
@@ -7450,6 +8672,32 @@ test_release_mode_builds_only_the_shell() {
   log_lacks "build lollo-vault"
   log_lacks "build app-server"
   log_has "up -d --no-build --pull missing --remove-orphans"
+}
+
+# One published image runs as both pipelocks (release/images lists both
+# services), so neither is built on the host and both must run the release's.
+pipelock_image() { printf 'ghcr.io/example/lollo-pipelock:c0ffee@sha256:%064d' 0; }
+test_release_mode_builds_neither_pipelock() {
+  added
+  release_on
+  with_browser
+  config_edit '.services["lollo-pipelock"] += {"build":{"context":"x"},"image":"'"$(pipelock_image)"'"}
+    | .services["lollo-browser-pipelock"] += {"build":{"context":"x"},"image":"'"$(pipelock_image)"'"}'
+  ctl up alfred
+  ok_rc
+  grep ' build ' "$T/calls.log" | grep -q pipelock && fail "up built a pipelock in release mode"
+  true
+}
+
+test_release_mode_refuses_another_image_on_the_browsers_pipelock() {
+  added
+  release_on
+  with_browser
+  config_edit '.services["lollo-pipelock"].image = "'"$(pipelock_image)"'"
+    | .services["lollo-browser-pipelock"].image = "lollo-pipelock:local"'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: lollo-browser-pipelock runs lollo-pipelock:local, not the release's $(pipelock_image)"
 }
 
 test_release_mode_builds_upstreams_images_where_none_are_published() {
@@ -7700,6 +8948,16 @@ test_after_upgrade_moves_lettuce_to_the_tested_tag() {
   eq "$(grep ^LETTUCE_REF= "$D/config.env")" LETTUCE_REF=v0.99.0
 }
 
+test_after_upgrade_writes_pipelock_host_yes() {
+  added
+  release_on
+  sed -i '/^PIPELOCK_HOST=/d' "$D/config.env"
+  ctl _after-upgrade
+  ok_rc
+  eq "$(grep '^PIPELOCK_HOST=' "$D/config.env")" PIPELOCK_HOST=yes
+  eq "$(grep -c "config.env: PIPELOCK_HOST=yes keeps host.docker.internal reachable" "$OUT")" 1
+}
+
 # ── stacks.conf and apply ───────────────────────────────────────────────────
 conf_line() { grep -E "^$1[[:space:]]" "$D/stacks.conf" | awk '{ print $2 }'; }
 
@@ -7786,13 +9044,113 @@ test_apply_reports_an_unlisted_stack_and_never_removes_it() {
   [[ -f $D/stacks/alfred/stack.env ]] || fail "the stack went"
 }
 
-test_apply_reports_out_of_step_profiles_and_never_changes_them() {
+test_apply_plans_a_stack_out_of_step_with_the_default() {
   added
   sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared/' "$D/stacks/alfred/stack.env"
   ctl apply --dry-run
   ok_rc
-  out_has "run: lolloctl profiles cloudflared,search"
+  out_has "profiles alfred: gains search"
+  out_lacks "not config.env's"
   eq "$(senv alfred COMPOSE_PROFILES)" cloudflared
+}
+
+test_apply_plans_profile_changes() {
+  added
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,codex/' "$D/stacks.conf"
+  ctl apply --dry-run
+  ok_rc
+  out_has "profiles alfred: gains codex loses search"
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  log_lacks "compose"
+}
+
+test_apply_sets_a_stacks_own_list() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  containers alfred app-server bff cloudflared searxng ddg-mcp
+  : >"$T/calls.log"
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,codex/' "$D/stacks.conf"
+  ctl apply --yes
+  ok_rc
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,codex
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,search
+  eq "$(starts alfred)" 1
+  eq "$(starts hal)" 1
+  grep -q '^docker compose -p lollo-alfred .* rm -sf ddg-mcp searxng$' "$T/calls.log" || fail "alfred's dropped services not removed"
+  ctl check alfred
+  ok_rc
+}
+
+test_apply_adds_a_stack_with_its_own_list() {
+  printf 'hal  hal@example.com  cloudflared,codex\n' >>"$D/stacks.conf"
+  ctl apply --yes
+  ok_rc
+  out_has "add hal: hal@example.com can sign in, with its own profiles cloudflared,codex"
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,codex
+  eq "$(conf_profiles hal)" cloudflared,codex
+}
+
+test_apply_follows_a_hand_edited_default() {
+  added
+  ctl add hal hal@example.com --profiles cloudflared
+  ok_rc
+  : >"$T/calls.log"
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared,search,codex/' "$D/config.env"
+  ctl apply --yes
+  ok_rc
+  out_has "profiles alfred: gains codex"
+  out_lacks "profiles hal"
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search,codex
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared
+}
+
+test_apply_normalises_a_hand_edited_default() {
+  added
+  : >"$T/calls.log"
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared, search ,codex/' "$D/config.env"
+  ctl apply --yes
+  ok_rc
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search,codex
+  ctl up alfred
+  ok_rc
+}
+
+test_apply_refuses_a_bad_default() {
+  local before
+  added
+  before=$(senv alfred COMPOSE_PROFILES)
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared,Search/' "$D/config.env"
+  ctl apply --yes
+  bad_rc
+  out_has "PROFILES in config.env is not a valid profile list: invalid profile name 'Search'"
+  eq "$(senv alfred COMPOSE_PROFILES)" "$before"
+}
+
+test_apply_carries_on_past_a_list_that_fails_its_check() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  : >"$T/calls.log"
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,search/' "$D/config.env"
+  sed -i -e 's/^alfred .*/alfred  alfred@example.com  cloudflared,codex/' -e 's/^hal .*/hal  hal@example.com  cloudflared,search,codex/' "$D/stacks.conf"
+  ctl apply --yes
+  bad_rc
+  out_has "alfred: its profiles lack search, which REQUIRED_PROFILES in config.env requires"
+  out_has "apply did not finish: profiles alfred, up alfred"
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared,search,codex
+  eq "$(starts hal)" 1
+  eq "$(starts alfred)" 0
+}
+
+test_apply_never_writes_profiles_or_the_minimum() {
+  added
+  cp "$D/config.env" "$T/config.before"
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,codex/' "$D/stacks.conf"
+  ctl apply --yes
+  ok_rc
+  cmp -s "$D/config.env" "$T/config.before" || fail "apply changed config.env"
 }
 
 test_apply_needs_yes_without_a_terminal() {
@@ -8191,6 +9549,165 @@ test_wrapper_refuses_a_toolbox_file_others_can_write() {
   out_has "writable by others"
   [[ ! -e $T/ran ]] || fail "the wrapper ran a secret command from a file others can write"
   log_lacks "docker run"
+}
+
+# ── per-stack profile lists ─────────────────────────────────────────────────
+# dc FUNCTION ARGS... -> a lib/common.sh function run on this test's data
+dc() { LOLLO_DATA=$D common "$@"; }
+# conf_profiles NAME -> the third column of NAME's stacks.conf line
+conf_profiles() { grep -E "^$1[[:space:]]" "$D/stacks.conf" | awk '{ print $3 }'; }
+
+test_required_profiles_defaults_to_cloudflared() {
+  sed -i '/^REQUIRED_PROFILES=/d' "$D/config.env"
+  eq "$(dc required_profiles)" cloudflared
+  echo REQUIRED_PROFILES=cloudflared,lollo-pipelock >>"$D/config.env"
+  eq "$(dc required_profiles)" cloudflared,lollo-pipelock
+  eq "$(dc missing_required cloudflared,search)" lollo-pipelock
+  eq "$(dc missing_required cloudflared,lollo-pipelock)" ""
+}
+
+test_require_config_refuses_a_minimum_without_cloudflared() {
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=lollo-pipelock/' "$D/config.env"
+  ctl profiles
+  bad_rc
+  out_has "REQUIRED_PROFILES in config.env must contain cloudflared"
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,Bad/' "$D/config.env"
+  ctl profiles
+  bad_rc
+  out_has "invalid profile name 'Bad'"
+}
+
+# A minimum raised by hand never stops config.env from loading: the view still
+# works, so does the `profiles` that sets the lists below it.
+test_a_raised_minimum_leaves_the_view_working() {
+  added
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,lollo-pipelock/' "$D/config.env"
+  ctl profiles
+  ok_rc
+  out_has "cloudflared,lollo-pipelock"
+}
+
+test_require_minimum_names_the_missing_profiles() {
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,lollo-pipelock,lollo-vault/' "$D/config.env"
+  if (dc require_minimum cloudflared,search) >"$OUT" 2>&1; then fail "a list below the minimum passed"; fi
+  out_has "lacks lollo-pipelock,lollo-vault, which REQUIRED_PROFILES in config.env requires"
+  dc require_minimum cloudflared,lollo-pipelock,lollo-vault,search
+}
+
+test_conf_entries_reads_a_profile_column() {
+  cat >"$D/stacks.conf" <<'EOF'
+# people
+alfred   alfred@example.com
+  hal    hal@example.com   cloudflared,lollo-pipelock   # the editor soon
+EOF
+  eq "$(dc conf_entries)" "alfred alfred@example.com
+hal hal@example.com cloudflared,lollo-pipelock"
+}
+
+test_conf_entries_refuses_a_bad_profile_column() {
+  local l
+  for l in search cloudflared,search,search cloudflared,Search cloudflared,lollo-browser; do
+    printf 'hal  hal@example.com  %s\n' "$l" >"$D/stacks.conf"
+    ctl apply --dry-run
+    bad_rc
+    out_has "stacks.conf: hal: bad profile list in: hal  hal@example.com  $l"
+  done
+}
+
+test_conf_entries_refuses_four_fields() {
+  printf 'hal  hal@example.com  cloudflared  extra\n' >"$D/stacks.conf"
+  ctl apply --dry-run
+  bad_rc
+  out_has "expected '<name> <email>[,<email>...] [<profile>,<profile>...]'"
+}
+
+test_conf_set_keeps_the_profile_column() {
+  printf '#hal  x@example.com\nhal  hal@example.com  cloudflared,lollo-pipelock\n' >"$D/stacks.conf"
+  chmod 600 "$D/stacks.conf"
+  dc conf_set hal hal@example.com,lucius@example.com
+  eq "$(conf_line hal)" hal@example.com,lucius@example.com
+  eq "$(conf_profiles hal)" cloudflared,lollo-pipelock
+  eq "$(head -1 "$D/stacks.conf")" "#hal  x@example.com"
+  eq "$(stat -c %a "$D/stacks.conf")" 600
+}
+
+test_conf_set_profiles_sets_and_drops_the_column() {
+  added
+  dc conf_set_profiles alfred cloudflared,lollo-code-server
+  eq "$(conf_profiles alfred)" cloudflared,lollo-code-server
+  eq "$(conf_line alfred)" alfred@example.com
+  dc conf_set_profiles alfred ""
+  eq "$(conf_profiles alfred)" ""
+  eq "$(conf_line alfred)" alfred@example.com
+  # A stack stacks.conf lacks gets a line with the addresses it admits.
+  sed -i '/^alfred/d' "$D/stacks.conf"
+  dc conf_set_profiles alfred cloudflared
+  eq "$(conf_line alfred)" alfred@example.com
+  eq "$(conf_profiles alfred)" cloudflared
+}
+
+test_stack_profiles_follows_the_default() {
+  added
+  eq "$(dc stack_profiles alfred)" cloudflared,search
+  # A stack missing from stacks.conf follows the default too.
+  eq "$(dc stack_profiles nobody)" cloudflared,search
+}
+
+test_stack_profiles_uses_its_own_column() {
+  added
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,lollo-vault/' "$D/stacks.conf"
+  eq "$(dc stack_profiles alfred)" cloudflared,lollo-vault
+}
+
+# ── check_stack and the resolved list ───────────────────────────────────────
+test_check_refuses_a_list_that_differs_from_its_resolved_list() {
+  added
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,lollo-vault/' "$D/stacks.conf"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: COMPOSE_PROFILES (cloudflared,search) differs from its list (cloudflared,lollo-vault, its own, in stacks.conf)"
+  out_has "lolloctl profiles alfred cloudflared,lollo-vault (or lolloctl apply)"
+  ctl up alfred
+  bad_rc
+  log_lacks "up -d"
+}
+
+test_check_names_the_default_form_for_a_stack_that_follows_it() {
+  added
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared,search,codex/' "$D/config.env"
+  ctl check alfred
+  bad_rc
+  out_has "differs from its list (cloudflared,search,codex, the default, config.env's PROFILES)"
+  out_has "lolloctl profiles cloudflared,search,codex (or lolloctl apply)"
+}
+
+test_check_accepts_stacks_with_different_lists() {
+  added
+  ctl add hal hal@example.com
+  ok_rc
+  ctl profiles hal cloudflared
+  ok_rc
+  ctl check alfred
+  ok_rc
+  out_has "alfred: ok"
+  ctl check hal
+  ok_rc
+  out_has "hal: ok"
+  eq "$(senv hal COMPOSE_PROFILES)" cloudflared
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+}
+
+test_check_refuses_a_list_below_the_minimum() {
+  added
+  sed -i 's/^REQUIRED_PROFILES=.*/REQUIRED_PROFILES=cloudflared,search,codex/' "$D/config.env"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: its profiles lack codex, which REQUIRED_PROFILES in config.env requires; set its list with: lolloctl profiles <list>"
+  sed -i 's/^alfred .*/alfred  alfred@example.com  cloudflared,search/' "$D/stacks.conf"
+  ctl up alfred
+  bad_rc
+  out_has "set its list with: lolloctl profiles alfred <list>"
+  log_lacks "up -d"
 }
 
 test_apply_resuming_an_add_takes_the_addresses_in_stacks_conf() {

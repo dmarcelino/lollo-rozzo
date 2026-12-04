@@ -310,12 +310,26 @@ def test_placing_a_held_checkout_on_its_page(page, sites, allow):
 
 def test_a_held_checkout_whose_page_changed_is_not_placed(page, sites):
     task, tab, hid = held_checkout(page, sites)
-    page.call("navigate", {"task": task, "tab": tab, "url": sites.https("shop.example.com", "/cart")})
+    # The page navigates itself: the agent can't while the checkout is held.
+    held_page = page.service._tasks[task].tabs[tab].page
+    page.client.portal.call(held_page.goto, sites.https("shop.example.com", "/cart"))
     r = page.post(f"/browser/h/{hid}/approve", {"allow": "site"})
     assert r.status_code == 409 and "no longer on the page the checkout was held on" in r.text
     assert "Place this order" in r.text  # still open: take over, or decline
     assert not page.service.sessions.may_checkout("example.com")
     assert page.call("wait_handoff", {"task": task, "handoff": hid, "wait_seconds": 0})["status"] == "pending"
+
+
+def test_a_withdrawn_checkout_shows_withdrawn_with_nothing_to_approve(page, sites):
+    task, tab, hid = held_checkout(page, sites)
+    assert page.call("close_tab", {"task": task, "tab": tab})["withdrawn"] == [hid]
+    detail = page.get(f"/browser/h/{hid}").text
+    assert "Withdrawn" in detail and "The agent closed the tab it was held on" in detail
+    assert "nothing to approve" in detail
+    assert "Place this order" not in detail and 'value="done"' not in detail and 'value="declined"' not in detail
+    assert f"/browser/h/{hid}" not in page.get("/browser/").text  # no longer waiting
+    r = page.post(f"/browser/h/{hid}/approve", {"allow": ""})
+    assert r.status_code == 409 and "Withdrawn" in r.text and "Place this order" not in r.text
 
 
 def test_approving_needs_the_form_token_and_a_checkout(page, sites):
@@ -374,7 +388,8 @@ def test_sites_settings_and_kept_sign_ins(page):
         {"example.com"},
     )
     assert page.post("/browser/sites/forget", {"site": "example.com"}).status_code == 303
-    assert not sessions.setting("example.com").keep_signed_in and sessions.initial_state() == (None, frozenset())
+    assert not sessions.setting("example.com").keep_signed_in
+    assert sessions.initial_state() == (None, frozenset(), frozenset())
     page.post("/browser/sites", {"site": "example.com", "keep_signed_in": "on"})
     assert page.post("/browser/sites/forget-all").status_code == 303
     assert not sessions.setting("example.com").keep_signed_in
@@ -392,6 +407,13 @@ def test_keeping_the_identity_provider_asks_first(page):
     r = page.post("/browser/sites", {"site": "accounts.google.com", "keep_signed_in": "on", "add": "1"})
     assert r.status_code == 200
     assert "Sign in with" in r.text and 'name="confirm_identity_provider"' in r.text
+    # It names what the sign-in gives, and what stays closed without the switch.
+    text = " ".join(r.text.split())
+    assert 'sign in as you to sites that offer "Sign in with Google"' in text
+    assert "only Google's sign-in pages" in text
+    assert "Gmail, Drive and account settings stay closed" in text
+    assert "Agents may use the whole Google account" in text
+    assert 'name="confirm_whole_account"' not in r.text
     assert not sessions.setting("google.com").keep_signed_in
     assert sessions.sites() == []
     # With it, kept.
@@ -403,6 +425,72 @@ def test_keeping_the_identity_provider_asks_first(page):
     # Already kept: changing its other setting asks nothing again.
     r = page.post("/browser/sites", {"site": "google.com", "keep_signed_in": "on", "may_checkout": "on"})
     assert r.status_code == 303 and sessions.may_checkout("https://google.com/")
+    # Kept and confirmed: the whole account is still not permitted.
+    assert not sessions.setting("google.com").whole_account
+
+
+def test_the_whole_account_asks_first(page):
+    sessions = page.service.sessions
+    page.post("/browser/sites", {"site": "google.com", "keep_signed_in": "on", "confirm_identity_provider": "on"})
+    html = page.get("/browser/sites").text
+    assert 'name="whole_account"' in html and "Agents may use the" in html
+    # Not ticked: the warning, and nothing saved.
+    r = page.post("/browser/sites", {"site": "google.com", "keep_signed_in": "on", "whole_account": "on"})
+    assert r.status_code == 200
+    text = " ".join(r.text.split())
+    assert 'name="confirm_whole_account"' in r.text and 'name="confirm_identity_provider" required' not in r.text
+    assert "can open your Gmail, Drive and Google account settings in the browser" in text
+    assert "allowed recipients) do not apply in the browser" in text
+    assert not sessions.setting("google.com").whole_account
+    # Ticked: saved, and audited.
+    r = page.post(
+        "/browser/sites",
+        {"site": "google.com", "keep_signed_in": "on", "whole_account": "on", "confirm_whole_account": "on"},
+    )
+    assert r.status_code == 303 and sessions.setting("google.com").whole_account
+    changed = [e for e in page.audit() if e["event"] == "setting_changed" and e["site"] == "google.com"]
+    assert changed[-1]["whole_account"] is True
+    # Saving the row again with it on asks nothing.
+    r = page.post("/browser/sites", {"site": "google.com", "keep_signed_in": "on", "whole_account": "on"})
+    assert r.status_code == 303 and sessions.setting("google.com").whole_account
+    # Turning it off needs no confirmation.
+    r = page.post("/browser/sites", {"site": "google.com", "keep_signed_in": "on"})
+    assert r.status_code == 303 and not sessions.setting("google.com").whole_account
+    # Unkeeping clears it, and keeping again starts with it off.
+    page.post(
+        "/browser/sites",
+        {"site": "google.com", "keep_signed_in": "on", "whole_account": "on", "confirm_whole_account": "on"},
+    )
+    page.post("/browser/sites", {"site": "google.com", "whole_account": "on"})
+    assert not sessions.setting("google.com").keep_signed_in and not sessions.setting("google.com").whole_account
+    page.post("/browser/sites", {"site": "google.com", "keep_signed_in": "on", "confirm_identity_provider": "on"})
+    assert not sessions.setting("google.com").whole_account
+
+
+def test_keeping_google_and_the_whole_account_at_once_asks_both(page):
+    sessions = page.service.sessions
+    data = {"site": "google.com", "keep_signed_in": "on", "whole_account": "on", "add": "1"}
+    r = page.post("/browser/sites", data)
+    assert 'name="confirm_identity_provider" required' in r.text and 'name="confirm_whole_account"' in r.text
+    r = page.post("/browser/sites", {**data, "confirm_identity_provider": "on"})
+    assert r.status_code == 200 and not sessions.setting("google.com").keep_signed_in
+    r = page.post("/browser/sites", {**data, "confirm_identity_provider": "on", "confirm_whole_account": "on"})
+    assert r.status_code == 303
+    assert sessions.setting("google.com").keep_signed_in and sessions.setting("google.com").whole_account
+
+
+def test_only_the_identity_provider_has_the_whole_account_switch(page):
+    sessions = page.service.sessions
+    page.post("/browser/sites", {"site": "shop.test", "keep_signed_in": "on"})
+    page.post("/browser/sites", {"site": "google.com", "may_checkout": "on"})
+    html = page.get("/browser/sites").text
+    # Neither shop.test's row nor google.com's while it is not kept.
+    assert 'name="whole_account"' not in html
+    r = page.post(
+        "/browser/sites",
+        {"site": "shop.test", "keep_signed_in": "on", "whole_account": "on", "confirm_whole_account": "on"},
+    )
+    assert r.status_code == 400 and not sessions.setting("shop.test").whole_account
 
 
 def test_keeping_another_site_shows_no_identity_provider_warning(page):

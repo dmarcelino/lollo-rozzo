@@ -25,7 +25,7 @@ def main() -> None:
         print(f"vault: {e}", file=sys.stderr)
         sys.exit(2)
     vault = Vault(settings.db_path)
-    service = Service(vault, notifier, settings.public_origin)
+    service = Service(vault, notifier, settings.public_origin, allowed_users=settings.allowed_users)
     app = create_app(service, Authenticator(settings))
     uvicorn.run(
         app,

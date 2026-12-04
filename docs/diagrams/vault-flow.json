@@ -87,6 +87,11 @@
       "from": 620,
       "to": 735,
       "label": "Or, with a reason: values as text"
+    },
+    {
+      "from": 745,
+      "to": 870,
+      "label": "Your own Google login: refused"
     }
   ],
   "messages": [
@@ -182,6 +187,24 @@
       "label": "the values you shared, once",
       "variant": "return",
       "note": "with rules: the approved purpose only, never repeated"
+    },
+    {
+      "id": "own-google",
+      "from": "agent",
+      "to": "vault",
+      "y": 765,
+      "label": "request_secret(your own Google login)",
+      "variant": "emphasis",
+      "note": "a Google site or no website, with a username this stack admits"
+    },
+    {
+      "id": "refused",
+      "from": "vault",
+      "to": "agent",
+      "y": 820,
+      "label": "refused: ask for a browser hand-off",
+      "variant": "return",
+      "note": "no request reaches you; History and the secret's page record it"
     }
   ],
   "cards": [
@@ -191,7 +214,8 @@
       "items": [
         "Logins, cards, SSH keys, custom fields and ID numbers always ask",
         "A note's text and an identity's address ask unless you allow them",
-        "Agents can't add, change or delete secrets"
+        "Agents can't add, change or delete secrets",
+        "Your own Google login is never given to an agent, even without asking"
       ]
     },
     {

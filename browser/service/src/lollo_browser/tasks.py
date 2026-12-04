@@ -24,6 +24,7 @@ from typing import Any
 
 import anyio
 from lollo_common.notify import NoNotifier
+from lollo_common.text import one_line
 from playwright.async_api import (
     Browser,
     BrowserContext,
@@ -57,9 +58,9 @@ from .config import (
     Limits,
 )
 from .engine import Engine
-from .handoffs import APPROVED, DONE, PENDING, Handoff, HandoffError, Handoffs
+from .handoffs import APPROVED, DONE, PENDING, WITHDRAWN, Handoff, HandoffError, Handoffs
 from .scrub import SCRUBBER, Scrubber
-from .sessions import Sessions
+from .sessions import SIGN_IN_PAGES, Sessions, identity_provider_of, identity_provider_verdict
 from .sites import PAYMENT_FRAME_SITES, UrlRefused, check_web_url, host_of, same_site_https, site_of
 
 log = logging.getLogger("lollo_browser.tasks")
@@ -146,6 +147,14 @@ class Tab:
     controlled_by: str = ""
     # When a checkout submit was last recorded here (for de-duplication).
     last_checkout: float = -1e9
+    # Hosts the identity provider limit refused for this tab, each noted once.
+    limit_noted: set[str] = field(default_factory=set)
+    # Set while the landing check sends the tab to about:blank.
+    blanking: bool = False
+    # The last page the landing check refused on this tab, (url, reason), and
+    # how many it refused: a tool's navigation that ends on one is refused.
+    landed: tuple[str, str] | None = None
+    landings: int = 0
 
 
 @dataclass(eq=False)
@@ -161,6 +170,14 @@ class Task:
     sites: set[str] = field(default_factory=set)
     # Sessions.epochs() when the task started: a site saved or forgotten since is not saved.
     epochs: dict[str, int] = field(default_factory=dict)
+    # The kept sign-ins it loaded at start: it shares those sites' sessions
+    # with every other task that loaded them (a held checkout's freeze).
+    kept: frozenset[str] = frozenset()
+    # The identity provider sites among `kept` whose whole account the person
+    # has not permitted: limited to their sign-in pages (_limit_route).
+    limited: frozenset[str] = frozenset()
+    # (host, reason) pairs of the limit already audited, once each per task.
+    limit_seen: set[tuple[str, str]] = field(default_factory=set)
     lock: anyio.Lock = field(default_factory=anyio.Lock)
     ended: str | None = None
 
@@ -181,9 +198,10 @@ class HeldCheckout:
     reasons: tuple[str, ...]
 
 
-def _one_line(text: str, limit: int) -> str:
-    flat = " ".join(str(text).split())
-    return flat if len(flat) <= limit else flat[: limit - 3] + "..."
+def _one_line(text: Any, limit: int) -> str:
+    """lollo_common's cleaner: controls and newlines become spaces, invisible
+    characters (tags, bidirectional overrides...) go; at most `limit`."""
+    return one_line(str(text), limit)
 
 
 def _describe_error(e: Exception) -> str:
@@ -256,6 +274,12 @@ class BrowserService:
         # tab they control; page.bring_to_front is the only way the service
         # raises a window.
         self._front: Page | None = None
+        # Pending checkout hand-offs, by hand-off id: (site, task id, tab id).
+        # While one is held, acting on its site is refused in its task and in
+        # tasks that loaded a kept sign-in for it (_frozen). Added by
+        # _checkout_gate, removed by Handoffs whichever way the hand-off ends.
+        self._holds: dict[str, tuple[str, str, str]] = {}
+        handoffs.on_finish = self._hold_ended
 
     # ── engine connection ────────────────────────────────────────────────
 
@@ -337,18 +361,252 @@ class BrowserService:
         task.last_used = self.clock()
         return task
 
-    def _tab(self, task: Task, tab_id: str, acting: bool = True) -> Tab:
+    def _tab(self, task: Task, tab_id: str, acting: bool = True, freeze: bool = True, limit: bool = True) -> Tab:
+        """The tab, for a tool. `acting`: refused while the person controls
+        it; and, with `freeze`, while a checkout on its site waits (scrolling
+        changes nothing, so it passes freeze=False). With `limit` (every tool
+        but close_tab), refused while a frame is on a page the identity
+        provider limit refuses (_check_limited)."""
         tab = task.tabs.get(tab_id)
         if tab is None or tab.page.is_closed():
             raise BrowserError(f"no tab {tab_id!r} in task {task.id}; open one with open_tab")
-        if acting and tab.controlled:
+        if acting:
+            self._not_controlled(task, tab)
+            if freeze:
+                self._check_frozen(task, tab.page.url, "act on a site with a held checkout", tab=tab.id)
+        if limit:
+            self._check_limited(task, tab)
+        return tab
+
+    def _not_controlled(self, task: Task, tab: Tab) -> None:
+        if tab.controlled:
             self.audit.record("refused", task, action="act on a controlled tab", tab=tab.id)
             raise BrowserError(f"the person has control of this tab ({tab.id}); wait until they give it back")
-        return tab
+
+    def _frozen(self, task: Task, url: str) -> tuple[str, str, str, str] | None:
+        """The held checkout that freezes `url`'s site for this task, as (site,
+        hand-off, task, tab): one on that site held in this task, or in any
+        task when this one loaded a kept sign-in for the site, so shares its
+        session (a cart on the server is the account's). A task without the
+        sign-in has its own cookies and cannot change that order."""
+        site = site_of(url) if isinstance(url, str) and url.startswith(("http:", "https:")) else ""
+        if not site:
+            return None
+        for hid, (held_site, held_task, held_tab) in self._holds.items():
+            if held_site == site and (held_task == task.id or site in task.kept):
+                return site, hid, held_task, held_tab
+        return None
+
+    def _check_frozen(self, task: Task, target: str, action: str, **fields: Any) -> None:
+        """Refuses (audited) when a held checkout freezes `target`'s site for this task."""
+        held = self._frozen(task, target)
+        if held is None:
+            return
+        site, hid, held_task, held_tab = held
+        where = f"tab {held_tab}" if held_task == task.id else f"tab {held_tab} of task {held_task}"
+        raise self._refuse(
+            task,
+            action,
+            f"a checkout on {site} waits for the person (hand-off {hid}), so nothing on {site} can be changed or "
+            "opened until they answer. Snapshots, screenshots and scrolling still work, and so do other sites. To "
+            f"give the checkout up, close the tab it is held on ({where}) with close_tab: that withdraws it.",
+            site=site,
+            handoff=hid,
+            **fields,
+        )
+
+    def _hold_ended(self, h: Handoff) -> None:
+        """Handoffs' on_finish: the hand-off left pending, so its freeze lifts."""
+        self._holds.pop(h.id, None)
+
+    def _withdraw(self, task: Task, tab: Tab, why: str) -> list[str]:
+        """End the pending checkout hand-offs held on `tab` as withdrawn (the
+        tab closed): nothing is left to approve, and the freeze lifts."""
+        withdrawn = []
+        for pending in self.handoffs.pending():
+            if pending.kind != "checkout" or pending.task_id != task.id or pending.tab_id != tab.id:
+                continue
+            h = self.handoffs.withdraw(pending.id, why)
+            if h is not None:
+                withdrawn.append(h.id)
+                self.audit.record("checkout_withdrawn", task, tab=tab.id, handoff=h.id, url=h.url, site=h.site or None)
+        return withdrawn
 
     def _refuse(self, task: Task | None, action: str, message: str, **fields: Any) -> BrowserError:
         self.audit.record("refused", task, action=action, reason=message, **fields)
         return BrowserError(f"refused: {message}")
+
+    # ── the kept identity provider sign-in, limited to sign-in pages ─────
+
+    def _limit_verdict(self, task: Task, method: str, url: str) -> str | None:
+        """None, "host" or "scope" (sessions.identity_provider_verdict), for a
+        task that loaded a limited identity provider sign-in; None otherwise."""
+        if not task.limited or not isinstance(url, str):
+            return None
+        return identity_provider_verdict(method, url, task.limited)
+
+    @staticmethod
+    def _limit_message(url: str, reason: str) -> str:
+        """The agent's explanation. It names the person's Sites page and no
+        setting an agent could change."""
+        site = identity_provider_of(url)
+        name = SIGN_IN_PAGES[site].name if site in SIGN_IN_PAGES else site
+        host = host_of(url) or site
+        if reason == "scope":
+            return (
+                f"the kept {name} sign-in gives sites the person's identity only, and this sign-in asked {name} for "
+                "more, or in a form the browser cannot check, so it was not loaded. Ask the person: they can sign in "
+                "by hand in a hand-off (request_handoff), or permit the whole account on the browser's Sites page"
+            )
+        return (
+            f"the kept {name} sign-in is limited to sign-in pages, so {host} was not loaded; the person can permit "
+            "the whole account on the browser's Sites page. Ask them; do not try another way around it"
+        )
+
+    def _limit_hit(self, task: Task, url: str, reason: str, tab: Tab | None = None) -> str:
+        """Audits a refusal of the limit once per host and reason per task (the
+        host only: never a path's query, a cookie or a token), notes it once per
+        host on the tab, and returns the agent's explanation."""
+        host = host_of(url)
+        message = self._limit_message(url, reason)
+        if (host, reason) not in task.limit_seen:
+            task.limit_seen.add((host, reason))
+            self.audit.record(
+                "identity_provider_limited",
+                task,
+                site=identity_provider_of(url) or None,
+                host=host,
+                reason=reason,
+                tab=tab.id if tab else None,
+            )
+        if tab is not None and host not in tab.limit_noted:
+            tab.limit_noted.add(host)
+            tab.notes.append(message)
+        return message
+
+    def _check_limit_url(self, task: Task, target: str, action: str, **fields: Any) -> None:
+        """Before a tool opens `target`: refused, through _refuse, when the limit
+        refuses it. The record names the host, never the URL (its query may hold
+        a token or an address)."""
+        reason = self._limit_verdict(task, "GET", target)
+        if reason is None:
+            return
+        message = self._limit_hit(task, target, reason)
+        raise self._refuse(task, action, message, host=host_of(target), **fields)
+
+    def _limited_frame(self, task: Task, tab: Tab) -> tuple[str, str, Any] | None:
+        """(url, reason, frame) of a frame of the tab on a page the limit refuses."""
+        if not task.limited:
+            return None
+        try:
+            frames = tab.page.frames
+        except PlaywrightError:
+            return None
+        for frame in frames:
+            reason = self._limit_verdict(task, "GET", frame.url)
+            if reason is not None:
+                return frame.url, reason, frame
+        return None
+
+    def _check_limited(self, task: Task, tab: Tab) -> None:
+        """Refuses a tool on a tab while one of its frames is on a page the
+        limit refuses (a redirect the route did not see): the landing check is
+        sending it to about:blank, and no tool returns its content."""
+        hit = self._limited_frame(task, tab)
+        if hit is None and tab.blanking and tab.landed is not None:
+            hit = (*tab.landed, None)  # on its way to about:blank: nothing of the page comes back
+        if hit is None:
+            return
+        url, reason, frame = hit
+        self._land(task, tab, url, reason, frame)
+        raise self._refuse(
+            task, "read or act on a limited page", self._limit_message(url, reason), tab=tab.id, host=host_of(url)
+        )
+
+    def _land(self, task: Task, tab: Tab, url: str, reason: str, frame: Any = None) -> None:
+        """The landing check: a frame of a limited task is on a refused page.
+        The main frame (or an unknown one) sends the tab to about:blank; a
+        frame a page embeds goes to about:blank alone, so the site around it
+        stays usable."""
+        self._limit_hit(task, url, "landing" if reason == "host" else reason, tab)
+        try:
+            sub_frame = frame is not None and getattr(frame, "parent_frame", None) is not None
+        except PlaywrightError:
+            sub_frame = False
+        if sub_frame:
+
+            async def blank_frame() -> None:
+                try:
+                    await frame.goto("about:blank", timeout=NAVIGATION_TIMEOUT_MS)
+                except PlaywrightError:
+                    pass  # detached meanwhile: nothing of it is left to read
+
+            self._spawn(blank_frame())
+            return
+        tab.landed = (url, reason)
+        tab.landings += 1
+        if tab.blanking or tab.page.is_closed():
+            return
+        tab.blanking = True
+
+        async def blank() -> None:
+            try:
+                await tab.page.goto("about:blank", timeout=NAVIGATION_TIMEOUT_MS)
+            except PlaywrightError:
+                pass
+            finally:
+                tab.blanking = False
+
+        self._spawn(blank())
+
+    async def _limit_route(self, task: Task, route: Any, request: Any) -> None:
+        """The context's route on the limited providers' hosts: refused
+        requests are aborted, the rest go on unchanged."""
+        reason = self._limit_verdict(task, request.method, request.url)
+        if reason is None:
+            try:
+                await route.continue_()
+            except PlaywrightError:
+                pass  # the page or the task closed meanwhile
+            return
+        tab = None
+        try:
+            # Only a page or a frame noted on the tab: an image, script or
+            # beacon of another site (an ads tag, say) is refused quietly, and
+            # audited, without pointing the agent at the person's switch.
+            if request.is_navigation_request():
+                page = request.frame.page
+                tab = next((t for t in task.tabs.values() if t.page is page), None)
+        except PlaywrightError:
+            tab = None  # a service worker's request: no frame
+        self._limit_hit(task, request.url, reason, tab)
+        try:
+            await route.abort("blockedbyclient")
+        except PlaywrightError:
+            pass
+
+    def _limit_web_socket(self, task: Task, ws: Any) -> None:
+        """WebSockets to the limited providers' hosts: the same verdict."""
+        reason = self._limit_verdict(task, "GET", ws.url)
+        if reason is None:
+            ws.connect_to_server()
+            return
+        self._limit_hit(task, ws.url, reason)
+        self._spawn(ws.close(code=1008, reason="refused"))
+
+    async def _add_limit(self, task: Task, context: BrowserContext) -> None:
+        """Before any page opens, for a task that loaded a limited identity
+        provider sign-in only: routes only that provider's hosts, so other
+        requests are not intercepted at all."""
+
+        def on_limited_host(url: str) -> bool:
+            return bool(identity_provider_of(url, task.limited))
+
+        async def handler(route: Any, request: Any) -> None:
+            await self._limit_route(task, route, request)
+
+        await context.route(on_limited_host, handler)
+        await context.route_web_socket(on_limited_host, lambda ws: self._limit_web_socket(task, ws))
 
     def context_options(self, storage_state: dict[str, Any] | None) -> dict[str, Any]:
         """Never a `proxy` key: see the module docstring."""
@@ -383,6 +641,9 @@ class BrowserService:
         def closed(_: Any) -> None:
             if task.tabs.get(tab.id) is tab:
                 del task.tabs[tab.id]
+            if not task.ended:
+                # A page that closed itself: its held checkout can't be placed any more.
+                self._withdraw(task, tab, "the tab it was held on closed")
             if self._front is page:
                 self._front = None
                 held = self.controlled_tab()
@@ -393,6 +654,9 @@ class BrowserService:
             site = site_of(frame.url) if frame.url.startswith(("http:", "https:")) else ""
             if site:
                 task.sites.add(site)
+            reason = self._limit_verdict(task, "GET", frame.url)
+            if reason is not None:
+                self._land(task, tab, frame.url, reason, frame)
             if frame is page.main_frame:
                 tab.refs.clear()
                 url = frame.url.split("#", 1)[0]
@@ -414,6 +678,22 @@ class BrowserService:
             self._spawn(d.accept() if d.type == "beforeunload" else d.dismiss())
 
         def request(req: Any) -> None:
+            # A redirect's later hop: the route saw only the chain's first URL
+            # (Playwright routes no other), so a hop to a page the identity
+            # provider limit refuses sends the tab to about:blank before it can
+            # show a consent page (the landing check, earlier). Navigations
+            # only: an image or script of another site that a redirect takes
+            # to the provider (an ads tag's pixel) never became a page, and
+            # the route refuses what it can see of it.
+            if task.limited and req.redirected_from is not None:
+                try:
+                    navigation = req.is_navigation_request()
+                    frame = req.frame
+                except PlaywrightError:
+                    navigation, frame = False, None
+                reason = self._limit_verdict(task, req.method, req.url) if navigation else None
+                if reason is not None:
+                    self._land(task, tab, req.url, reason, frame)
             # During a take-over the service can't see what the person clicks:
             # a form POST that navigates the tab, from or to a checkout-looking
             # page, counts as a checkout; the page's own fetch or XHR does not.
@@ -494,28 +774,39 @@ class BrowserService:
         if not self.connected or self._browser is None:
             raise BrowserError("the browser engine is not connected; try again in a minute")
         epochs = self.sessions.epochs()  # before loading: a save in between only makes it skip
-        state, loaded = self.sessions.initial_state()
+        state, loaded, limited = self.sessions.initial_state()
         self._starting += 1
         try:
             context = await self._browser.new_context(**self.context_options(state))
+            now = self.clock()
+            task = Task(
+                id="task-" + secrets.token_hex(6),
+                purpose=purpose,
+                context=context,
+                created=now,
+                last_used=now,
+                epochs=epochs,
+                kept=loaded,
+                limited=limited,
+            )
+            if limited:
+                try:
+                    await self._add_limit(task, context)
+                except BaseException:
+                    with anyio.CancelScope(shield=True):
+                        await context.close()
+                    raise
         except PlaywrightError as e:
             raise BrowserError(f"could not start a task: {_describe_error(e)}") from None
         finally:
             self._starting -= 1
         context.set_default_timeout(ACTION_TIMEOUT_MS)
         context.set_default_navigation_timeout(NAVIGATION_TIMEOUT_MS)
-        now = self.clock()
-        task = Task(
-            id="task-" + secrets.token_hex(6),
-            purpose=purpose,
-            context=context,
-            created=now,
-            last_used=now,
-            epochs=epochs,
-        )
         context.on("page", lambda page: self._adopt(task, page))
         self._tasks[task.id] = task
-        self.audit.record("task_started", task, kept_sites=sorted(loaded) or None)
+        self.audit.record(
+            "task_started", task, kept_sites=sorted(loaded) or None, limited_sites=sorted(limited) or None
+        )
         return self.scrubber.deep(
             {
                 "task": task.id,
@@ -551,6 +842,8 @@ class BrowserService:
         async with task.lock:
             if url:
                 url = self._check_url(task, url)
+                self._check_frozen(task, url, "open tab", url=url)
+                self._check_limit_url(task, url, "open tab")
             if len(task.tabs) >= self.limits.max_tabs:
                 raise self._refuse(
                     task, "open tab", f"at most {self.limits.max_tabs} tabs per task; close one with close_tab first"
@@ -575,34 +868,71 @@ class BrowserService:
             raise self._refuse(task, "navigate", str(e)) from None
 
     async def _goto(self, task: Task, tab: Tab, url: str) -> None:
+        landings = tab.landings
         try:
             await tab.page.goto(url, wait_until="domcontentloaded", timeout=NAVIGATION_TIMEOUT_MS)
         except PlaywrightTimeout:
             tab.notes.append("the page did not finish loading within 30 s; it may still be loading")
         except PlaywrightError as e:
+            self._landed_refusal(task, tab, "navigate", landings)
             message = _describe_error(e)
             if "net::ERR_ABORTED" in message and tab.notes:
                 return  # a download, already noted
             raise BrowserError(f"navigation failed: {message}") from None
+        self._landed_refusal(task, tab, "navigate", landings)
+
+    def _landed_refusal(self, task: Task, tab: Tab, action: str, landings: int) -> None:
+        """After a tool's navigation: refused when it ended on a page the
+        identity provider limit refuses (a redirect the route did not see),
+        which the landing check sent to about:blank. `landings`: the tab's
+        count before the navigation."""
+        if tab.landings > landings:
+            url, reason = tab.landed
+        else:
+            hit = self._limited_frame(task, tab)
+            if hit is None:
+                return
+            url, reason, frame = hit
+            self._land(task, tab, url, reason, frame)
+            if tab.landings == landings:
+                return  # a frame the page embeds, blanked alone: the page itself loaded
+        message = self._limit_message(url, reason)
+        tab.notes = [n for n in tab.notes if n != message]  # the refusal says it
+        raise self._refuse(
+            task, action, f"{message} (tab {tab.id} was sent to a blank page)", tab=tab.id, host=host_of(url)
+        )
 
     async def navigate(self, task_id: str, tab_id: str, url: str) -> dict[str, Any]:
         task = self._task(task_id)
         async with task.lock:
             tab = self._tab(task, tab_id)
             url = self._check_url(task, url)
+            self._check_frozen(task, url, "navigate", tab=tab.id, url=url)
+            self._check_limit_url(task, url, "navigate", tab=tab.id)
             await self._goto(task, tab, url)
             return self._result(task, tab)
 
     async def close_tab(self, task_id: str, tab_id: str) -> dict[str, Any]:
+        """Never refused by a held checkout's freeze: closing the tab it is
+        held on is how the agent withdraws it."""
         task = self._task(task_id)
         async with task.lock:
-            tab = self._tab(task, tab_id)
+            tab = self._tab(task, tab_id, acting=False, limit=False)
+            self._not_controlled(task, tab)
             task.tabs.pop(tab.id, None)
+            withdrawn = self._withdraw(task, tab, "the agent closed the tab it was held on")
             try:
                 await tab.page.close()
             except PlaywrightError:
                 pass
-            return self._result(task, None, closed=tab.id)
+            extra: dict[str, Any] = {}
+            if withdrawn:
+                extra["withdrawn"] = withdrawn
+                extra["message"] = (
+                    "The checkout held on this tab was withdrawn: nothing was placed and the person has nothing to "
+                    "approve. A new checkout makes a new hand-off."
+                )
+            return self._result(task, None, closed=tab.id, **extra)
 
     async def snapshot(self, task_id: str, tab_id: str) -> dict[str, Any]:
         task = self._task(task_id)
@@ -714,6 +1044,9 @@ class BrowserService:
             "Check the order in the live view, then place it or decline.",
             kind="checkout",
         )
+        if site:
+            # The freeze starts now; Handoffs' on_finish ends it (_hold_ended).
+            self._holds[h.id] = (site, task.id, tab.id)
         try:
             handle = locator if isinstance(locator, ElementHandle) else await locator.element_handle(
                 timeout=ACTION_TIMEOUT_MS
@@ -920,7 +1253,7 @@ class BrowserService:
     ) -> dict[str, Any]:
         task = self._task(task_id)
         async with task.lock:
-            tab = self._tab(task, tab_id)
+            tab = self._tab(task, tab_id, freeze=False)
             try:
                 if ref:
                     locator, _ = self._locator(task, tab, ref)
@@ -1094,6 +1427,11 @@ class BrowserService:
                 "The person placed the order themselves. Take a new snapshot to see the result; never submit it "
                 "again. " + self._after_checkout(h.url)
             )
+        elif h.status == WITHDRAWN:
+            out["message"] = (
+                "The checkout was withdrawn because the tab it was held on closed: nothing was placed, and the person "
+                "has nothing to approve. A new checkout makes a new hand-off."
+            )
         elif h.status == "no answer":
             out["message"] = "The person did not answer in time. The tab stays open until the task ends."
         return self.scrubber.deep(out)
@@ -1231,7 +1569,10 @@ class BrowserService:
         The hand-off is claimed before the press: the person's other answers
         and the task's end don't take the lock, and once the order is placed
         it is recorded, notified and answered whatever happened meanwhile."""
-        gone = "This checkout can no longer be approved: it was answered, it expired, or its task ended."
+        gone = (
+            "This checkout can no longer be approved: it was answered, it was withdrawn, it expired, or its task "
+            "ended."
+        )
         try:
             h = self.handoffs.get(handoff_id)
         except HandoffError:

@@ -164,8 +164,8 @@ lollo_services() {
 # cf_tunnel_configure ACCOUNT TUNNEL_ID HOST LOLLO_HOST PROFILES -> on
 # LOLLO_HOST, the PROFILE_ROUTES of the profiles that are on, then the
 # notifications page when a sender's profile is, then the landing page when any
-# of them is, then 404 for anything else; HOST to the stack's app-server, and
-# nothing else.
+# of them is, then 404 for anything else; HOST to the BFF's port on the stack's
+# app-server (BFF_PORT, lolloctl's), and nothing else.
 cf_tunnel_configure() {
   local r p path svc first='' routes='[]'
   for r in "${PROFILE_ROUTES[@]}"; do
@@ -183,8 +183,8 @@ cf_tunnel_configure() {
       '. + [{hostname: $h, path: $p, service: $s}]' <<<"$routes")
   fi
   routes=$(jq -c --arg h "$4" '. + [{hostname: $h, service: "http_status:404"}]' <<<"$routes")
-  cf_api PUT "/accounts/$1/cfd_tunnel/$2/configurations" "$(jq -cn --arg h "$3" --argjson r "$routes" '{config: {ingress: (
-    $r + [{hostname: $h, service: "http://app-server:8080"}, {service: "http_status:404"}])}}')" >/dev/null
+  cf_api PUT "/accounts/$1/cfd_tunnel/$2/configurations" "$(jq -cn --arg h "$3" --arg b "http://app-server:$BFF_PORT" --argjson r "$routes" '{config: {ingress: (
+    $r + [{hostname: $h, service: $b}, {service: "http_status:404"}])}}')" >/dev/null
 }
 
 # cf_dns_cname_create ZONE HOST TUNNEL_ID COMMENT -> record id

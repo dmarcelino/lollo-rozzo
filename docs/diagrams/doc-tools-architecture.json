@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "55339f6690baf6425b2687fc0aac98856aabb304"
+      "revision": "b0f842cc9665016b342316664e76531869a9bb5c"
     }
   },
   "components": [
@@ -19,12 +19,33 @@
       "type": "external",
       "label": "lolloctl",
       "sublabel": "up, profiles, add, mcp",
-      "pos": [40, 250],
-      "size": [170, 64],
+      "pos": [
+        40,
+        250
+      ],
+      "size": [
+        170,
+        64
+      ],
       "sources": [
-        { "path": "lolloctl", "line": 406, "end_line": 452, "label": "up_stack: volume and network first" },
-        { "path": "lolloctl", "line": 554, "end_line": 626, "label": "sync_doc_tools" },
-        { "path": "lolloctl", "line": 690, "end_line": 706, "label": "mcp_servers, refresh_mcp_skill" }
+        {
+          "path": "lolloctl",
+          "line": 422,
+          "end_line": 456,
+          "label": "up_stack: volume and network first"
+        },
+        {
+          "path": "lolloctl",
+          "line": 618,
+          "end_line": 690,
+          "label": "sync_doc_tools"
+        },
+        {
+          "path": "lolloctl",
+          "line": 760,
+          "end_line": 776,
+          "label": "mcp_servers, refresh_mcp_skill"
+        }
       ]
     },
     {
@@ -33,12 +54,33 @@
       "label": "lollo-doc-tools:<tag>",
       "sublabel": "FROM scratch, never run",
       "tag": "tag = content hash",
-      "pos": [300, 40],
-      "size": [180, 64],
+      "pos": [
+        300,
+        40
+      ],
+      "size": [
+        180,
+        64
+      ],
       "sources": [
-        { "path": "doc-tools/Dockerfile", "line": 1, "end_line": 7, "label": "what the image holds" },
-        { "path": "doc-tools/Dockerfile", "line": 67, "end_line": 70, "label": "only the tree" },
-        { "path": "lolloctl", "line": 468, "end_line": 475, "label": "ensure_doc_tools_image" }
+        {
+          "path": "doc-tools/Dockerfile",
+          "line": 1,
+          "end_line": 7,
+          "label": "what the image holds"
+        },
+        {
+          "path": "doc-tools/Dockerfile",
+          "line": 76,
+          "end_line": 79,
+          "label": "only the tree"
+        },
+        {
+          "path": "lolloctl",
+          "line": 532,
+          "end_line": 539,
+          "label": "ensure_doc_tools_image"
+        }
       ]
     },
     {
@@ -46,11 +88,27 @@
       "type": "security",
       "label": "fill container",
       "sublabel": "backup image, no network",
-      "pos": [600, 40],
-      "size": [185, 64],
+      "pos": [
+        600,
+        40
+      ],
+      "size": [
+        185,
+        64
+      ],
       "sources": [
-        { "path": "lolloctl", "line": 494, "end_line": 532, "label": "fill_doc_tools_volume" },
-        { "path": "lolloctl", "line": 1686, "end_line": 1687, "label": "BACKUP_RUN options" }
+        {
+          "path": "lolloctl",
+          "line": 558,
+          "end_line": 596,
+          "label": "fill_doc_tools_volume"
+        },
+        {
+          "path": "lolloctl",
+          "line": 2729,
+          "end_line": 2730,
+          "label": "BACKUP_RUN options"
+        }
       ]
     },
     {
@@ -58,12 +116,33 @@
       "type": "database",
       "label": "lollo-doc-tools-<tag>",
       "sublabel": "one per host, marker written last",
-      "pos": [930, 40],
-      "size": [200, 64],
+      "pos": [
+        930,
+        40
+      ],
+      "size": [
+        200,
+        64
+      ],
       "sources": [
-        { "path": "compose/doc-tools.yml", "line": 5, "end_line": 12, "label": "shared, external volume" },
-        { "path": "lolloctl", "line": 460, "end_line": 466, "label": "label and marker" },
-        { "path": "lolloctl", "line": 477, "end_line": 492, "label": "host-wide lock" }
+        {
+          "path": "compose/doc-tools.yml",
+          "line": 5,
+          "end_line": 12,
+          "label": "shared, external volume"
+        },
+        {
+          "path": "lolloctl",
+          "line": 524,
+          "end_line": 530,
+          "label": "label and marker"
+        },
+        {
+          "path": "lolloctl",
+          "line": 541,
+          "end_line": 556,
+          "label": "host-wide lock"
+        }
       ]
     },
     {
@@ -71,11 +150,27 @@
       "type": "frontend",
       "label": "BFF",
       "sublabel": "renders the mcp-servers skill",
-      "pos": [370, 250],
-      "size": [170, 64],
+      "pos": [
+        370,
+        250
+      ],
+      "size": [
+        170,
+        64
+      ],
       "sources": [
-        { "path": "lolloctl", "line": 696, "end_line": 706, "label": "restarted alone after a list change" },
-        { "path": "lib/mcp-servers.mjs", "line": 7, "end_line": 15, "label": "the list is the BFF's" }
+        {
+          "path": "lolloctl",
+          "line": 766,
+          "end_line": 776,
+          "label": "restarted alone after a list change"
+        },
+        {
+          "path": "lib/mcp-servers.mjs",
+          "line": 7,
+          "end_line": 15,
+          "label": "the list is the BFF's"
+        }
       ]
     },
     {
@@ -83,11 +178,27 @@
       "type": "backend",
       "label": "app-server",
       "sublabel": "letta-code, agents as root",
-      "pos": [590, 250],
-      "size": [180, 64],
+      "pos": [
+        590,
+        250
+      ],
+      "size": [
+        180,
+        64
+      ],
       "sources": [
-        { "path": "compose/doc-tools.yml", "line": 26, "end_line": 37, "label": "mount and networks" },
-        { "path": "doc-tools/lib/launch.sh", "line": 1, "end_line": 8, "label": "one server per letta mcp call" }
+        {
+          "path": "compose/doc-tools.yml",
+          "line": 26,
+          "end_line": 39,
+          "label": "mount and networks"
+        },
+        {
+          "path": "doc-tools/lib/launch.sh",
+          "line": 1,
+          "end_line": 8,
+          "label": "one server per letta mcp call"
+        }
       ]
     },
     {
@@ -95,12 +206,33 @@
       "type": "backend",
       "label": "office, pdf",
       "sublabel": "stdio, in /work/<agent-id>",
-      "pos": [930, 250],
-      "size": [200, 64],
+      "pos": [
+        930,
+        250
+      ],
+      "size": [
+        200,
+        64
+      ],
       "sources": [
-        { "path": "doc-tools/bin/officeagent", "line": 1, "end_line": 18, "label": "OfficeAgent launcher" },
-        { "path": "doc-tools/bin/pdf-mcp", "line": 1, "end_line": 10, "label": "PDF MCP launcher" },
-        { "path": "doc-tools/lib/launch.sh", "line": 12, "end_line": 35, "label": "workspace from pwd -P" }
+        {
+          "path": "doc-tools/bin/officeagent",
+          "line": 1,
+          "end_line": 18,
+          "label": "OfficeAgent launcher"
+        },
+        {
+          "path": "doc-tools/bin/pdf-mcp",
+          "line": 1,
+          "end_line": 10,
+          "label": "PDF MCP launcher"
+        },
+        {
+          "path": "doc-tools/lib/launch.sh",
+          "line": 12,
+          "end_line": 35,
+          "label": "workspace from pwd -P"
+        }
       ]
     },
     {
@@ -108,11 +240,27 @@
       "type": "database",
       "label": "Settings -> MCP list",
       "sublabel": "mcp-home/.letta/settings.json",
-      "pos": [580, 470],
-      "size": [200, 64],
+      "pos": [
+        580,
+        470
+      ],
+      "size": [
+        200,
+        64
+      ],
       "sources": [
-        { "path": "lib/mcp-servers.mjs", "line": 26, "end_line": 57, "label": "office and pdf entries" },
-        { "path": "lolloctl", "line": 637, "end_line": 640, "label": "file and markers" }
+        {
+          "path": "lib/mcp-servers.mjs",
+          "line": 26,
+          "end_line": 58,
+          "label": "office and pdf entries"
+        },
+        {
+          "path": "lolloctl",
+          "line": 701,
+          "end_line": 704,
+          "label": "file and markers"
+        }
       ]
     },
     {
@@ -121,12 +269,33 @@
       "label": "gotenberg",
       "sublabel": "LibreOffice, Chromium",
       "tag": "no ports, no route out",
-      "pos": [930, 470],
-      "size": [200, 64],
+      "pos": [
+        930,
+        470
+      ],
+      "size": [
+        200,
+        64
+      ],
       "sources": [
-        { "path": "compose/shared/gotenberg.yml", "line": 1, "end_line": 25, "label": "shared, deny flags" },
-        { "path": "doc-tools/src/pdf_mcp/gotenberg.py", "line": 1, "end_line": 22, "label": "uploads only, no proxy" },
-        { "path": "lib/common.sh", "line": 881, "end_line": 905, "label": "check_gotenberg" }
+        {
+          "path": "compose/shared/gotenberg.yml",
+          "line": 1,
+          "end_line": 25,
+          "label": "shared, deny flags"
+        },
+        {
+          "path": "doc-tools/src/pdf_mcp/gotenberg.py",
+          "line": 1,
+          "end_line": 22,
+          "label": "uploads only, no proxy"
+        },
+        {
+          "path": "lib/common.sh",
+          "line": 1176,
+          "end_line": 1200,
+          "label": "check_gotenberg"
+        }
       ]
     }
   ],
@@ -134,32 +303,81 @@
     {
       "kind": "security-group",
       "label": "shared network namespace",
-      "wraps": ["bff", "app", "servers"],
+      "wraps": [
+        "bff",
+        "app",
+        "servers"
+      ],
       "pad": 26
     },
     {
       "kind": "security-group",
       "label": "app-server container",
-      "wraps": ["app", "servers"],
+      "wraps": [
+        "app",
+        "servers"
+      ],
       "pad": 12
     },
     {
       "kind": "region",
       "label": "lollo_shared (one per host)",
-      "wraps": ["gotenberg"],
+      "wraps": [
+        "gotenberg"
+      ],
       "pad": 16
     }
   ],
   "connections": [
-    { "from": "ctl", "to": "image", "label": "docker build if missing" },
-    { "from": "image", "to": "fill", "label": "docker cp | tar" },
-    { "from": "fill", "to": "volume", "label": "untar, then marker", "variant": "emphasis" },
-    { "from": "volume", "to": "servers", "label": "read-only at /opt/lollo-doc-tools", "variant": "emphasis" },
-    { "from": "app", "to": "servers", "label": "letta mcp call", "variant": "emphasis" },
-    { "from": "servers", "to": "gotenberg", "label": "pdf uploads, lollo-doc-tools-<name>", "variant": "security" },
-    { "from": "ctl", "to": "bff", "label": "restart --no-deps" },
-    { "from": "ctl", "to": "settings", "label": "mcp: mcp-servers.mjs" },
-    { "from": "app", "to": "settings", "label": "reads office, pdf" }
+    {
+      "from": "ctl",
+      "to": "image",
+      "label": "docker build if missing"
+    },
+    {
+      "from": "image",
+      "to": "fill",
+      "label": "docker cp | tar"
+    },
+    {
+      "from": "fill",
+      "to": "volume",
+      "label": "untar, then marker",
+      "variant": "emphasis"
+    },
+    {
+      "from": "volume",
+      "to": "servers",
+      "label": "read-only at /opt/lollo-doc-tools",
+      "variant": "emphasis"
+    },
+    {
+      "from": "app",
+      "to": "servers",
+      "label": "letta mcp call",
+      "variant": "emphasis"
+    },
+    {
+      "from": "servers",
+      "to": "gotenberg",
+      "label": "pdf uploads, lollo-doc-tools-<name>",
+      "variant": "security"
+    },
+    {
+      "from": "ctl",
+      "to": "bff",
+      "label": "restart --no-deps"
+    },
+    {
+      "from": "ctl",
+      "to": "settings",
+      "label": "mcp: mcp-servers.mjs"
+    },
+    {
+      "from": "app",
+      "to": "settings",
+      "label": "reads office, pdf"
+    }
   ],
   "cards": [
     {
@@ -175,7 +393,7 @@
       "dot": "slate",
       "title": "Guarded by lolloctl check",
       "items": [
-        "Only the app-server mounts the tools' volume, read-only at /opt/lollo-doc-tools, and only it joins the doc-tools network, keeping its default network",
+        "Only the app-server mounts the tools' volume, read-only at /opt/lollo-doc-tools, and only it joins the doc-tools network, on top of its other networks (default, or with lollo-pipelock only the internal agents and lettuce-ingress)",
         "The doc-tools network must be internal and labelled for this stack",
         "Gotenberg: hardened, non-root, no ports, no mounts, internal networks only, and every flag that stops a document fetching URLs"
       ]
@@ -185,7 +403,7 @@
       "title": "Not a boundary",
       "items": [
         "The servers' workspace jail stops mistakes, not agents: agents are root in the same container",
-        "Gotenberg is the one container on every stack's doc-tools network"
+        "Gotenberg is the one container on the doc-tools network of every stack with the profile"
       ]
     }
   ]

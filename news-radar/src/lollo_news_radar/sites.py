@@ -66,3 +66,42 @@ def sites_of(specs: Iterable[dict[str, Any]]) -> set[str]:
     for spec in specs:
         out |= spec_sites(spec)
     return out
+
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def normal_url(url: str) -> str:
+    """A URL as the person confirms it: scheme and host lower-cased, the host in
+    punycode, the default port dropped, path and query kept, the fragment
+    dropped. "" when it has no valid host."""
+    try:
+        parts = urlsplit(url.strip())
+        host = _ascii_host(parts.hostname or "")
+        port = parts.port
+    except ValueError:
+        return ""
+    if not host:
+        return ""
+    scheme = parts.scheme.lower()
+    if ":" in host:
+        host = f"[{host}]"
+    if port is not None and port != _DEFAULT_PORTS.get(scheme):
+        host = f"{host}:{port}"
+    userinfo = parts.netloc.rpartition("@")[0]
+    netloc = f"{userinfo}@{host}" if userinfo else host
+    return f"{scheme}://{netloc}{parts.path or '/'}" + (f"?{parts.query}" if parts.query else "")
+
+
+def spec_urls(spec: dict[str, Any]) -> set[str]:
+    """The URLs a source spec reads, normalised: its URL (its pages are that URL
+    with a page parameter)."""
+    url = normal_url(str(spec.get("url", "")))
+    return {url} if url else set()
+
+
+def urls_of(specs: Iterable[dict[str, Any]]) -> set[str]:
+    out: set[str] = set()
+    for spec in specs:
+        out |= spec_urls(spec)
+    return out

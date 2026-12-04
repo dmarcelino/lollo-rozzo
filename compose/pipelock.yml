@@ -1,17 +1,26 @@
 # Merged by lolloctl on top of upstream/docker/compose.yml for every stack.
 # Pipelock (pipelock/, docs/egress-firewall.md): an egress proxy that checks
-# where the agents' tools connect and signs a receipt for every decision.
-# Opt-in behind the `lollo-pipelock` profile; without it this file adds nothing.
-# compose/pipelock-proxy.yml, merged only with the profile, points the agents'
-# tools at it.
+# where traffic goes and signs a receipt for every decision. This is the
+# agents' instance, lollo-pipelock: opt-in behind the `lollo-pipelock` profile;
+# without it this file adds nothing. The browser's engine has its own instance,
+# lollo-browser-pipelock (browser.yml), which never gets the private
+# destinations this one may reach.
 #
-# Advisory: the stack network keeps its direct route, so a process that ignores
-# HTTPS_PROXY or unsets it goes around it.
-# No TLS interception: for HTTPS it sees the host name, not the content.
+# With the profile, compose/pipelock-proxy.yml takes the app-server's namespace
+# off `default`: it is on the internal networks `agents` and `lettuce-ingress`
+# only (networks.yml), and this service, on `agents` and `default`, is its only
+# way out. No TLS interception: for HTTPS it sees the host name, not the content.
+#
+# PIPELOCK_ALLOW_PRIVATE is lolloctl's (pipelock_direct, never stack.env's):
+# host.docker.internal when config.env's PIPELOCK_HOST allows it, then
+# config.env's and the stack's PIPELOCK_DIRECT, the private destinations agents
+# may reach (a model server, machines they SSH into); host.docker.internal
+# resolves here to the host's gateway, as upstream does for the app-server.
 #
 # Its data (the receipt signing key and the receipts) lives on a named volume
 # that no other service mounts; `lolloctl check` refuses a stack where one
-# does, or where this service loses its hardening or gains a host path.
+# does, or where this service loses its hardening or role, gains a host path
+# or LOLLO_DENY_HOSTS, or joins the browser's network.
 # Relative paths resolve against --project-directory (upstream/docker).
 services:
   lollo-pipelock:
@@ -21,11 +30,19 @@ services:
     image: ${LOLLO_IMAGE_PIPELOCK:-lollo-pipelock:local}
     environment:
       TZ: ${TZ:-UTC}
-      # Every stack's Lettuce and lollo hosts and the Access team domain, which
-      # the entrypoint adds to the shipped blocklist: the browser's engine, whose
-      # only way out this is, can never complete the person's Access sign-in.
-      # lolloctl's (deny_hosts), never stack.env's; check_browser checks it.
-      LOLLO_DENY_HOSTS: ${LOLLO_DENY_HOSTS:-}
+      PIPELOCK_ROLE: agents
+      PIPELOCK_ALLOW_PRIVATE: ${PIPELOCK_ALLOW_PRIVATE:-}
+      # No LOLLO_DENY_HOSTS here, unlike the browser's pipelock: the BFF's calls
+      # leave through this one, and it checks every Lettuce sign-in against the
+      # Access team domain's keys (/cdn-cgi/access/certs). check_pipelock
+      # refuses it.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # agents: where the app-server's namespace and the sidecars reach it;
+    # default: its way out. Naming a network drops the implicit default.
+    networks:
+      - default
+      - agents
     volumes:
       - pipelock-data:/data
     read_only: true

@@ -1,5 +1,7 @@
 # Code editor (code-server): implementation plan
 
+Note (2026-12-02): door 4 again (SEC-103 in the second security audit). Source Control's git ran a repository's own config and hooks in the shell, which is a second way out that pipelock does not record, so an agent could plant a command that ran when the person opened the folder. `bin/shell-git` now sends a fixed guard with every call: it refuses a repository whose git directory, common directory or work tree is outside `/work`, lists the repository's own config without running anything, and overrides each key there that would run a command (fsmonitor, hooks, filters, diff and merge drivers, credential helpers, signing programs and the rest, in code-server/README.md's Rules) with the shell's own value or one that runs nothing, refusing the call where no such value keeps git working (`diff.external`, `diff.<driver>.command`). Hooks run from the terminal only. The record below is unchanged.
+
 Note (2026-10-30): door 4 was revisited. The git extension is back: `git.path` is the fixed `bin/shell-git`, which runs every git call over SSH in the shell, the editor image has no git, and the image patches the extension's two trust calls (`requestResourceTrust`, `isResourceTrusted`) to resolve to true, failing the build when they no longer match. The prompt guarded against the repository's config running git's helpers, which now run in the shell, so the editor stays in Restricted Mode with Source Control on. Door 4 and the git row below say so; docs/code-server.md has the security model.
 
 Note (2026-10-28): the editor has since moved to `https://<name>-lollo.<domain>/code-server/`, off Lettuce's origin, and the landing page's agent list is server-rendered by the `landing` service (landing/DESIGN.md). The record below is unchanged.
@@ -270,7 +272,7 @@ say so, as they do for pipelock.
 | Agent memory | Not mounted | It's Lettuce's ("don't write into what Lettuce manages"); `shell` stays the way in for it |
 | Port preview | Off (`--disable-proxy`) | Its routes would serve anything a terminal process listens on, on Lettuce's origin; the shell isn't reachable from the editor's proxy anyway |
 | Resources | Editor: `mem_limit` 2g and `pids_limit` 512 (language servers only; not measured on a real stack yet). Shell: like `toolbox` (8g, 4096). Gate: like gmail-triggers | Builds run in the shell |
-| Egress | The shell connects directly through `code-egress`, also with the `pipelock` profile; the editor has none | pipelock is on `default`, which neither may join; pipelock is advisory anyway (docs/egress-firewall.md) |
+| Egress | The shell connects directly through `code-egress`, also with the `pipelock` profile; the editor has none | the agents' pipelock is on `agents` and `default`, which neither may join; the shell is the person's own, with Docker's default capabilities, so it keeps a direct way out (docs/egress-firewall.md) |
 
 ## This repo's rules, checked
 

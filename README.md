@@ -18,7 +18,7 @@ You host it yourself, on one Linux machine or Mac with Docker, for yourself or f
 Nobody can reach another person's stack; the one piece stacks share, the document tools' converter, is [covered in its guide](docs/doc-tools.md#security-model). **Cloudflare authenticates the people; Docker separates the assistants.** The host publishes no ports: each stack's `cloudflared` connects outbound. [How it works](docs/architecture.md) explains the design, the two addresses, what runs and where the data lives, and its [glossary](docs/architecture.md#glossary) explains the terms these docs use.
 
 ## Batteries included
-Each extra is a Compose profile whose name starts with `lollo-`. Profiles are global: `lolloctl profiles <list>` turns them on or off for every stack at once.
+Each extra is a Compose profile whose name starts with `lollo-`. `config.env`'s `PROFILES` is the default list, and a stack can have its own: `lolloctl profiles <list>` sets the default for every stack that follows it, and `lolloctl profiles <name> <list>` gives one stack its own list, so an extra runs only where someone needs it. A new install starts with the vault and the egress proxy (`lollo-vault`, `lollo-pipelock`) on; the other extras are added with `lolloctl profiles`.
 
 | Profile | What each person gets | Guide |
 |---|---|---|
@@ -26,14 +26,14 @@ Each extra is a Compose profile whose name starts with `lollo-`. Profiles are gl
 | `lollo-gmail-triggers` | Rules such as "when an email arrives in label X, ask agent Y to do Z". Lollo Rozzo polls Gmail read-only and starts each agent through Lettuce's own scheduler. Needs `google`. | [Gmail triggers](docs/gmail-triggers.md) |
 | `lollo-news-radar` | Ask an agent to keep an eye on something (films, concerts, events, news on a topic) and report on a schedule. A small service checks the sources without a model; the agent reports only when something is new. | [News Radar](docs/news-radar.md) |
 | `lollo-code-server` | VS Code in the browser on the agents' workspaces. Its terminals run in a separate container that has the agents' tools and is no stronger than an agent. | [Code editor](docs/code-server.md) |
-| `lollo-pipelock` | An egress proxy for letta-code and the agents' tools, which checks where they connect (model calls included), scans pages fetched through it and signs a receipt for every decision. Advisory for now: the stack keeps its direct route out. | [Egress proxy](docs/egress-firewall.md) |
+| `lollo-pipelock` | The agents' only way out: an egress proxy that everything leaving the agents' container goes through (model calls and SSH included). It checks where each connection goes, scans pages fetched through it and signs a receipt for every decision. It sees hosts, not content, and lets any public site through. | [Egress proxy](docs/egress-firewall.md) |
 | `lollo-browser` | A real browser the agents drive to sign in, fill in forms and carts and get orders ready. The person watches it live, takes over a tab when a CAPTCHA or a payment needs them, answers hand-offs, and chooses per site which sign-ins are kept and where agents may finish a checkout; until then an agent's "Place order" comes back to them. Needs `lollo-pipelock`. | [Browser](docs/browser.md) |
 | `lollo-doc-tools` | Office and PDF tools as MCP servers: create, edit and convert Word, PowerPoint, Excel and PDF files in the agents' workspaces. | [Document tools](docs/doc-tools.md) |
 
 With any of the vault, Gmail triggers, News Radar, the code editor or the browser on, the lollo address has a landing page linking to the pages that are on. With the vault, the browser, Gmail triggers or News Radar on, it also has a Notifications page, where each person turns the lollo's notifications on once per device ([Notifications](docs/notifications.md)). Lettuce's own profiles add more: web search (`search`) and Gmail, Calendar, Tasks and Contacts for the agents (`google`); `cloudflared` is required. They are described in Lettuce's `docs/CONFIGURATION.md`, and summarised in [operations.md](docs/operations.md#optional-features).
 
 ## Requirements
-- A Linux host (`amd64` or `arm64`) with Docker Engine 25 or later, or a Mac with Colima, Docker Desktop or OrbStack and bash 4 or later (`brew install bash`; [macOS notes](docs/operations.md#running-on-macos)). That is all it needs: `lolloctl` runs from its own image, which brings Docker Compose and every other tool. The document tools (`lollo-doc-tools`) need an `amd64` host, so not an Apple silicon Mac.
+- A Linux host (`amd64` or `arm64`) with Docker Engine 25.0.5 or later (26.0.0 or later is best; with an older engine, agents behind `lollo-pipelock` may reach outside DNS, CVE-2024-29018, and `lolloctl` warns), or a Mac with Colima, Docker Desktop or OrbStack and bash 4 or later (`brew install bash`; [macOS notes](docs/operations.md#running-on-macos)). That is all it needs: `lolloctl` runs from its own image, which brings Docker Compose and every other tool. The document tools (`lollo-doc-tools`) need an `amd64` host, so not an Apple silicon Mac.
 - A domain whose DNS is on Cloudflare. The free plan is enough.
 - Cloudflare Zero Trust. The free plan covers up to 50 users; Cloudflare asks for payment details even for it, and charges nothing.
 - A Google Cloud OAuth client for the Google login method (free).
@@ -59,7 +59,7 @@ With any of the vault, Gmail triggers, News Radar, the code editor or the browse
    $EDITOR ~/lollo-rozzo/stacks.conf  # one line per person: alfred alfred@gmail.com
    lolloctl apply                  # shows the plan, then creates and starts every stack
    ```
-   The example's `PROFILES=cloudflared,search` is a working start (web search for the agents); add the [extras](#batteries-included) you want, e.g. `cloudflared,search,lollo-vault`. You can change the list later with `lolloctl profiles`.
+   The example's `PROFILES=cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock` is Lettuce's suggested list plus each person's vault and the agents' egress proxy, which records where agents connect and refuses private addresses (it does not stop data going to a public site). So list a model server or SSH target on your LAN in `PIPELOCK_DIRECT` first, and set `PIPELOCK_HOST=yes` for a model server on this host ([egress proxy](docs/egress-firewall.md#turning-it-on)). Add the other [extras](#batteries-included) you want; `telegram` and `pi` cannot run beside `lollo-pipelock` yet, so drop it to use them. You can change the list later with `lolloctl profiles`.
 4. Each person opens their URL, signs in with Google, and connects a model provider in Lettuce under **Settings -> Providers & models**. One API key per person keeps spending separate. Send them **[docs/user-guide.md](docs/user-guide.md)**.
 
 Developing Lollo Rozzo runs `./lolloctl` from a clone instead, which builds every image itself and keeps its data in the clone's `data/`: [CONTRIBUTING.md](CONTRIBUTING.md).

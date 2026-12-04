@@ -22,7 +22,7 @@ Menu labels were checked against Google's docs in October 2026. Labels marked *(
 lolloctl profiles                                  # shows the current list
 lolloctl profiles cloudflared,search,google        # your list plus google
 ```
-`profiles` checks every stack, writes the list to `config.env` and every `stack.env`, and rebuilds and restarts the stacks. Whenever the list contains `google` it prints each stack's redirect URI, even when nothing changed. Copy those URIs for step 4. Later, `add` prints the URI of each new stack and `remove` reminds you to delete it.
+`profiles` checks every stack that follows the default, writes the list to `config.env` and their `stack.env`, and rebuilds and restarts them; to turn Google on for one stack only, add it to that stack's own list with `lolloctl profiles <name> <list>`. Whenever the list contains `google` it prints each stack's redirect URI, even when nothing changed. Copy those URIs for step 4. Later, `add` prints the URI of each new stack and `remove` reminds you to delete it.
 
 ## 2. Google Cloud: enable the APIs
 Use the project from cloudflare-setup.md step 4.1. Its consent screen is already set up, and every client in a project shares it.
@@ -82,4 +82,4 @@ The client ID, secret and token are stored in the stack's `google-policy` and `g
 | Access stops working after about a week | The consent screen is in **Testing**. Publish it (step 3), then reconnect in Settings -> Google. |
 | An agent's Google call fails saying an API is disabled or has not been used | That API isn't enabled in the project (step 2). |
 
-To turn Google off, drop it from the list with `lolloctl profiles`. That removes the `google-mcp` container from every stack, and you can delete the redirect URIs and the client. `lolloctl remove` deletes a stack's volumes, its Google token included. `lolloctl backup` leaves them out unless you add `--with-google`, so after restoring a routine backup each person connects again; a backup taken with `--with-google`, as for moving to another host, brings them back.
+To turn Google off, drop it from the default or a stack's own list with `lolloctl profiles`. That removes the `google-mcp` container from each stack whose list held it. Once no stack has it, you can delete the redirect URIs and the client; while some do, delete only the URIs of the stacks that dropped it. `lolloctl remove` deletes a stack's volumes, its Google token included. `lolloctl backup` leaves them out unless you add `--with-google`, so after restoring a routine backup each person connects again; a backup taken with `--with-google`, as for moving to another host, brings them back.

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark light">
-  <meta name="generator" content="archify 3.3.0">
+  <meta name="generator" content="archify 3.3.4">
   <meta name="archify-reader-contract" content="declared-wide-v1">
   <title>News Radar: from a request in chat to a report when something is new Diagram</title>
   <script>
@@ -192,6 +192,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
       --arrow: #94a3b8;
       --arrow-emphasis: #34d399;
+      --arrow-security: #e28295;
+      --arrow-dashed: #9d8df1;
       --edge-label: var(--arrow);
 
       /* Opaque mask color used behind semi-transparent component fills
@@ -237,6 +239,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
       --arrow: #64748b;
       --arrow-emphasis: #059669;
+      --arrow-security: #b43b57;
+      --arrow-dashed: #6d4fc2;
       --edge-label: var(--text-muted);
 
       --mask: #ffffff;
@@ -298,6 +302,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #a5b4c7;
       --arrow: #7890ad;
       --arrow-emphasis: #2dd4bf;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
       --edge-label: var(--arrow);
       --toolbar-bg: rgba(7, 16, 30, 0.86);
       --toolbar-border: #29415f;
@@ -334,6 +340,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #607a8c;
       --arrow: #7b97aa;
       --arrow-emphasis: #0d9488;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
       --edge-label: var(--text-muted);
     }
 
@@ -371,6 +379,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #a7cad9;
       --arrow: #78a3b7;
       --arrow-emphasis: #64dfc1;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
       --edge-label: var(--arrow);
       --toolbar-bg: rgba(7, 28, 45, 0.92);
       --toolbar-border: #34799a;
@@ -407,6 +417,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #506f7e;
       --arrow: #6d93a5;
       --arrow-emphasis: #087f69;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
       --edge-label: var(--text-muted);
       --toolbar-bg: rgba(247, 252, 254, 0.94);
       --toolbar-border: #8ab5c5;
@@ -450,6 +462,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #b8ad99;
       --arrow: #948978;
       --arrow-emphasis: #dd6b3d;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
       --edge-label: var(--arrow);
       --toolbar-bg: rgba(35, 31, 24, 0.92);
       --toolbar-border: #625a4a;
@@ -488,6 +502,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       --external-stroke: #746b5e;
       --arrow: #8a806f;
       --arrow-emphasis: #bb4c23;
+      --arrow-security: var(--security-stroke);
+      --arrow-dashed: var(--database-stroke);
       --edge-label: var(--text-muted);
       --toolbar-bg: rgba(251, 248, 241, 0.94);
       --toolbar-border: #c4b9a6;
@@ -4945,8 +4961,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
        while the text stays readable on the label mask. */
     .t-edge-default  { fill: var(--edge-label); }
     .t-edge-emphasis { fill: var(--arrow-emphasis); }
-    .t-edge-security { fill: var(--security-stroke); }
-    .t-edge-dashed   { fill: var(--database-stroke); }
+    .t-edge-security { fill: var(--arrow-security); }
+    .t-edge-dashed   { fill: var(--arrow-dashed); }
 
     /* Classic canvas: a quiet dot field replaces drafting grid lines, and nodes
        read as lifted cards with hairline strokes. Paint only; authored geometry,
@@ -4958,8 +4974,45 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
     svg[data-preset="classic"] .c-grid { stroke: transparent; }
     html[data-preset="classic"][data-theme="light"] .diagram-container > svg [data-node-id] > rect:not(.c-mask) {
-      --ambient-node-base-filter: drop-shadow(0 1px 1px rgba(17, 24, 39, 0.05)) drop-shadow(0 6px 12px rgba(17, 24, 39, 0.06));
+      --ambient-node-base-filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.045)) drop-shadow(0 6px 14px rgba(15, 23, 42, 0.055));
       filter: var(--ambient-node-base-filter);
+    }
+    html[data-preset="classic"] .diagram-container > svg[data-node-ui] [data-node-id] > rect,
+    html[data-preset="signal-flow"] .diagram-container > svg[data-node-ui] [data-node-id] > rect {
+      rx: 10px;
+    }
+    html[data-preset="classic"][data-theme="light"] .diagram-container > svg[data-node-ui] [data-node-id] > rect:not(.c-mask).c-frontend {
+      fill: color-mix(in srgb, var(--frontend-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--frontend-stroke) 56%, var(--lane-stroke));
+    }
+    html[data-preset="classic"][data-theme="light"] .diagram-container > svg[data-node-ui] [data-node-id] > rect:not(.c-mask).c-backend {
+      fill: color-mix(in srgb, var(--backend-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--backend-stroke) 56%, var(--lane-stroke));
+    }
+    html[data-preset="classic"][data-theme="light"] .diagram-container > svg[data-node-ui] [data-node-id] > rect:not(.c-mask).c-database {
+      fill: color-mix(in srgb, var(--database-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--database-stroke) 56%, var(--lane-stroke));
+    }
+    html[data-preset="classic"][data-theme="light"] .diagram-container > svg[data-node-ui] [data-node-id] > rect:not(.c-mask).c-cloud {
+      fill: color-mix(in srgb, var(--cloud-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--cloud-stroke) 56%, var(--lane-stroke));
+    }
+    html[data-preset="classic"][data-theme="light"] .diagram-container > svg[data-node-ui] [data-node-id] > rect:not(.c-mask).c-security {
+      fill: color-mix(in srgb, var(--security-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--security-stroke) 56%, var(--lane-stroke));
+    }
+    html[data-preset="classic"][data-theme="light"] .diagram-container > svg[data-node-ui] [data-node-id] > rect:not(.c-mask).c-messagebus {
+      fill: color-mix(in srgb, var(--messagebus-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--messagebus-stroke) 56%, var(--lane-stroke));
+    }
+    html[data-preset="classic"][data-theme="light"] .diagram-container > svg[data-node-ui] [data-node-id] > rect:not(.c-mask).c-external {
+      fill: color-mix(in srgb, var(--external-stroke) 8.5%, var(--mask));
+      stroke: color-mix(in srgb, var(--external-stroke) 56%, var(--lane-stroke));
+    }
+    html[data-preset="classic"] .diagram-container > svg[data-node-ui] g[data-edge-from] > rect.c-mask,
+    html[data-preset="signal-flow"] .diagram-container > svg[data-node-ui] g[data-edge-from] > rect.c-mask {
+      rx: 6px;
+      stroke: none;
     }
     html[data-preset="classic"][data-theme="dark"] .diagram-container > svg [data-node-id] > rect:not(.c-mask) {
       --ambient-node-base-filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.35));
@@ -5075,14 +5128,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     /* Arrows */
     .a-default   { stroke: var(--arrow); fill: none; }
     .a-emphasis  { stroke: var(--arrow-emphasis); fill: none; }
-    .a-security  { stroke: var(--security-stroke); fill: none; stroke-dasharray: 5,5; }
-    .a-dashed    { stroke: var(--database-stroke); fill: none; stroke-dasharray: 4,4; }
+    .a-security  { stroke: var(--arrow-security); fill: none; stroke-dasharray: 5,5; }
+    .a-dashed    { stroke: var(--arrow-dashed); fill: none; stroke-dasharray: 4,4; }
 
     /* Arrowhead markers reference these */
     .m-default   { fill: var(--arrow); }
     .m-emphasis  { fill: var(--arrow-emphasis); }
-    .m-security  { fill: var(--security-stroke); }
-    .m-dashed    { fill: var(--database-stroke); }
+    .m-security  { fill: var(--arrow-security); }
+    .m-dashed    { fill: var(--arrow-dashed); }
 
     /* ==========================================================
        CHANGE REVIEW MARKS — authored `change` / `emphasis` on elements.
@@ -5096,7 +5149,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     .c-change-badge-added     { fill: color-mix(in srgb, var(--backend-stroke) 18%, var(--mask));  stroke: var(--backend-stroke); }
     .c-change-badge-modified  { fill: color-mix(in srgb, var(--cloud-stroke) 18%, var(--mask));    stroke: var(--cloud-stroke); }
     .c-change-badge-removed   { fill: color-mix(in srgb, var(--security-stroke) 18%, var(--mask)); stroke: var(--security-stroke); }
-    .c-change-swatch-removed { stroke-dasharray: 3,2; }
+    .c-change-swatch-removed { stroke-dasharray: 0.1,2.6; stroke-linecap: round; stroke-width: 1.4; }
     .c-change-swatch-unchanged { fill: var(--mask); stroke: var(--text-dim); }
     .t-change-added, .t-change-badge-added       { fill: var(--backend-stroke); }
     .t-change-modified, .t-change-badge-modified { fill: var(--cloud-stroke); }
@@ -5107,32 +5160,38 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
     svg [data-change="added"] > :is(rect, circle, ellipse, polygon, path)[class^="c-"]:not(.c-mask) {
       stroke: var(--backend-stroke);
-      stroke-width: 2.4;
+      stroke-width: 1.75;
     }
     svg [data-change="modified"] > :is(rect, circle, ellipse, polygon, path)[class^="c-"]:not(.c-mask) {
       stroke: var(--cloud-stroke);
-      stroke-width: 2.4;
+      stroke-width: 1.75;
     }
     svg [data-change="removed"] > :is(rect, circle, ellipse, polygon, path)[class^="c-"]:not(.c-mask) {
       stroke: var(--security-stroke);
       stroke-width: 1.6;
-      stroke-dasharray: 5,4;
+      /* Fine round dots: removal must not read as the security dash (5,5). */
+      stroke-dasharray: 0.1,3.4;
+      stroke-linecap: round;
     }
     svg rect[data-change="added"][data-graph-role],
     svg [data-change="added"] > rect.c-lane-wash,
-    svg [data-change="added"] > rect.c-lane-rule { stroke: var(--backend-stroke); stroke-width: 2; stroke-dasharray: none; }
+    svg [data-change="added"] > rect.c-lane-rule { stroke: var(--backend-stroke); stroke-width: 1.25; stroke-dasharray: none; }
     svg rect[data-change="modified"][data-graph-role],
     svg [data-change="modified"] > rect.c-lane-wash,
-    svg [data-change="modified"] > rect.c-lane-rule { stroke: var(--cloud-stroke); stroke-width: 2; stroke-dasharray: none; }
+    svg [data-change="modified"] > rect.c-lane-rule { stroke: var(--cloud-stroke); stroke-width: 1.25; stroke-dasharray: none; }
     svg rect[data-change="removed"][data-graph-role],
     svg [data-change="removed"] > rect.c-lane-wash,
-    svg [data-change="removed"] > rect.c-lane-rule { stroke: var(--security-stroke); stroke-width: 1.4; stroke-dasharray: 5,4; }
+    svg [data-change="removed"] > rect.c-lane-rule { stroke: var(--security-stroke); stroke-width: 1.4; stroke-dasharray: 0.1,3.4; stroke-linecap: round; }
     svg path[data-change="added"][data-edge-from],
-    svg [data-change="added"][data-edge-from] > path { stroke: var(--backend-stroke); stroke-width: 2.4; }
+    svg [data-change="added"][data-edge-from] > path { stroke: var(--backend-stroke); stroke-width: 1.75; }
     svg path[data-change="modified"][data-edge-from],
-    svg [data-change="modified"][data-edge-from] > path { stroke: var(--cloud-stroke); stroke-width: 2.4; }
+    svg [data-change="modified"][data-edge-from] > path { stroke: var(--cloud-stroke); stroke-width: 1.75; }
     svg path[data-change="removed"][data-edge-from],
-    svg [data-change="removed"][data-edge-from] > path { stroke: var(--security-stroke); stroke-width: 1.6; stroke-dasharray: 5,4; }
+    svg [data-change="removed"][data-edge-from] > path { stroke: var(--security-stroke); stroke-width: 1.6; stroke-dasharray: 0.1,3.4; stroke-linecap: round; }
+    /* A changed edge's label stays in ink; only its +/~/− prefix carries the
+       change colour, so the label never competes with the line's colour. */
+    svg [data-change]:not([data-change="unchanged"])[data-edge-from] > text:not([data-detail]):not([class*="t-change-badge"]),
+    svg [data-change]:not([data-change="unchanged"])[data-edge-from] > g > text:not([class*="t-change-badge"]) { fill: var(--text); }
     svg [data-change="removed"],
     svg text[data-change="removed"] { opacity: 0.62; }
     svg [data-change="removed"] > text[data-node-label],
@@ -5143,10 +5202,45 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     svg [data-class-row][data-change="removed"] > text { text-decoration: line-through; }
     svg [data-emphasis] > :is(rect, circle, ellipse, polygon, path)[class^="c-"]:not(.c-mask),
     svg path[data-emphasis][data-edge-from],
-    svg [data-emphasis][data-edge-from] > path { stroke-width: 3.2; }
+    svg [data-emphasis][data-edge-from] > path { stroke-width: 2.4; }
     svg [data-emphasis] > text[data-node-label] { font-weight: 800; }
     svg [data-change-context="subdued"] { opacity: 0.48; }
     svg [data-change-context="subdued"] > :is(rect, circle, ellipse, polygon, path)[class^="c-"]:not(.c-mask) { stroke-dasharray: none; }
+    /* Change-only colour. Once a diagram carries change marks, colour means change:
+       unchanged nodes turn neutral and changed nodes take the change colour as
+       border and tint, so a type colour can never be read as "added" or
+       "modified". The node type stays readable from its icon. Card presets style
+       nodes with very specific selectors, so these review rules are important.
+       Class, ERD and tree cards recolour through their own hue variables, and
+       waterfall bars keep their service tone: their rows carry the change. */
+    svg [data-node-id][data-change-context] > :is(rect, circle, ellipse, polygon, path):not(.c-mask, .wf-solid, .wf-span, .wf-open, .tree-root, .tree-branch, .tree-leaf, .cl-type, .er-table):is(.c-frontend, .c-backend, .c-database, .c-cloud, .c-security, .c-messagebus, .c-external) {
+      fill: color-mix(in srgb, var(--text-dim) 6%, var(--mask)) !important;
+      stroke: color-mix(in srgb, var(--text-dim) 72%, var(--mask)) !important;
+    }
+    svg [data-node-id][data-change="added"] > :is(rect, circle, ellipse, polygon, path):not(.c-mask, .wf-solid, .wf-span, .wf-open, .tree-root, .tree-branch, .tree-leaf, .cl-type, .er-table):is(.c-frontend, .c-backend, .c-database, .c-cloud, .c-security, .c-messagebus, .c-external) {
+      fill: color-mix(in srgb, var(--backend-stroke) 11%, var(--mask)) !important;
+      stroke: var(--backend-stroke) !important;
+    }
+    svg [data-node-id][data-change="modified"] > :is(rect, circle, ellipse, polygon, path):not(.c-mask, .wf-solid, .wf-span, .wf-open, .tree-root, .tree-branch, .tree-leaf, .cl-type, .er-table):is(.c-frontend, .c-backend, .c-database, .c-cloud, .c-security, .c-messagebus, .c-external) {
+      fill: color-mix(in srgb, var(--cloud-stroke) 12%, var(--mask)) !important;
+      stroke: var(--cloud-stroke) !important;
+    }
+    svg [data-node-id][data-change="removed"] > :is(rect, circle, ellipse, polygon, path):not(.c-mask, .wf-solid, .wf-span, .wf-open, .tree-root, .tree-branch, .tree-leaf, .cl-type, .er-table):is(.c-frontend, .c-backend, .c-database, .c-cloud, .c-security, .c-messagebus, .c-external) {
+      fill: color-mix(in srgb, var(--security-stroke) 7%, var(--mask)) !important;
+      stroke: var(--security-stroke) !important;
+    }
+    svg path[data-change-context][data-edge-from]:is(.a-emphasis, .a-security, .a-dashed),
+    svg [data-change-context][data-edge-from] > path:is(.a-emphasis, .a-security, .a-dashed) { stroke: var(--arrow); }
+    svg [data-change-context][data-edge-from] text:is(.t-edge-emphasis, .t-edge-security, .t-edge-dashed) { fill: var(--edge-label); }
+    /* Frame titles and unchanged frames drop their type tint too; a changed frame
+       keeps its change-coloured outline and badge. */
+    svg g[data-composition-frame-kind]:is([data-change], [data-change-context]) > [data-graph-role="structural-frame-label-mask"] {
+      fill: var(--mask) !important;
+      stroke: var(--lane-stroke) !important;
+    }
+    svg g[data-composition-frame-kind]:is([data-change], [data-change-context]) > text[data-boundary-label] { fill: var(--text-muted); }
+    svg rect[data-graph-role="structural-frame"][data-change-context]:is(.c-security-group, .c-region) { stroke: var(--lane-stroke); }
+    .c-activation-review { fill: color-mix(in srgb, var(--text-dim) 14%, var(--mask)); stroke: color-mix(in srgb, var(--text-dim) 80%, var(--mask)); }
 
     /* Stable semantic exploration hooks emitted by every renderer. */
     svg [data-node-id] {
@@ -6121,12 +6215,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
 
-    <script id="archify-source-evidence-data" type="application/json">{"schemaVersion":1,"verified":true,"repository":{"url":"https://github.com/dmarcelino/lollo-rozzo","revision":"55339f6690baf6425b2687fc0aac98856aabb304","shortRevision":"55339f6","label":"dmarcelino/lollo-rozzo","href":"https://github.com/dmarcelino/lollo-rozzo/tree/55339f6690baf6425b2687fc0aac98856aabb304"},"referenceCount":6,"nodes":{"you":[{"path":"docs/news-radar.md","line":12,"endLine":16,"label":"using it","href":"https://github.com/dmarcelino/lollo-rozzo/blob/55339f6690baf6425b2687fc0aac98856aabb304/docs/news-radar.md?plain=1#L12-L16"}],"agent":[{"path":"agent-skills/news-radar-sources/SKILL.md","line":39,"label":"setting one up","href":"https://github.com/dmarcelino/lollo-rozzo/blob/55339f6690baf6425b2687fc0aac98856aabb304/agent-skills/news-radar-sources/SKILL.md?plain=1#L39"}],"news-radar":[{"path":"docs/news-radar.md","line":56,"label":"no model in the service","href":"https://github.com/dmarcelino/lollo-rozzo/blob/55339f6690baf6425b2687fc0aac98856aabb304/docs/news-radar.md?plain=1#L56"}],"web":[{"path":"docs/news-radar.md","line":55,"label":"public addresses only","href":"https://github.com/dmarcelino/lollo-rozzo/blob/55339f6690baf6425b2687fc0aac98856aabb304/docs/news-radar.md?plain=1#L55"}],"executor":[{"path":"docs/news-radar.md","line":52,"label":"monitors start agent turns","href":"https://github.com/dmarcelino/lollo-rozzo/blob/55339f6690baf6425b2687fc0aac98856aabb304/docs/news-radar.md?plain=1#L52"}],"scheduler":[{"path":"docs/news-radar.md","line":14,"label":"News Radar: \u003cschedule\u003e","href":"https://github.com/dmarcelino/lollo-rozzo/blob/55339f6690baf6425b2687fc0aac98856aabb304/docs/news-radar.md?plain=1#L14"}]}}</script>
+    <script id="archify-source-evidence-data" type="application/json">{"schemaVersion":1,"verified":true,"repository":{"url":"https://github.com/dmarcelino/lollo-rozzo","revision":"b0f842cc9665016b342316664e76531869a9bb5c","shortRevision":"b0f842c","label":"dmarcelino/lollo-rozzo","href":"https://github.com/dmarcelino/lollo-rozzo/tree/b0f842cc9665016b342316664e76531869a9bb5c"},"referenceCount":6,"nodes":{"you":[{"path":"docs/news-radar.md","line":12,"endLine":17,"label":"using it","href":"https://github.com/dmarcelino/lollo-rozzo/blob/b0f842cc9665016b342316664e76531869a9bb5c/docs/news-radar.md?plain=1#L12-L17"}],"agent":[{"path":"agent-skills/news-radar-sources/SKILL.md","line":44,"label":"setting one up","href":"https://github.com/dmarcelino/lollo-rozzo/blob/b0f842cc9665016b342316664e76531869a9bb5c/agent-skills/news-radar-sources/SKILL.md?plain=1#L44"}],"news-radar":[{"path":"docs/news-radar.md","line":61,"label":"no model in the service","href":"https://github.com/dmarcelino/lollo-rozzo/blob/b0f842cc9665016b342316664e76531869a9bb5c/docs/news-radar.md?plain=1#L61"}],"web":[{"path":"docs/news-radar.md","line":60,"label":"public addresses only","href":"https://github.com/dmarcelino/lollo-rozzo/blob/b0f842cc9665016b342316664e76531869a9bb5c/docs/news-radar.md?plain=1#L60"}],"executor":[{"path":"docs/news-radar.md","line":57,"label":"monitors start agent turns","href":"https://github.com/dmarcelino/lollo-rozzo/blob/b0f842cc9665016b342316664e76531869a9bb5c/docs/news-radar.md?plain=1#L57"}],"scheduler":[{"path":"docs/news-radar.md","line":15,"label":"News Radar: \u003cschedule\u003e","href":"https://github.com/dmarcelino/lollo-rozzo/blob/b0f842cc9665016b342316664e76531869a9bb5c/docs/news-radar.md?plain=1#L15"}]}}</script>
     <script id="archify-i18n-data" type="application/json">{"locale":"en","messages":{"viewer.kind.frontend":"Frontend","viewer.kind.backend":"Backend","viewer.kind.database":"Database","viewer.kind.cloud":"Cloud","viewer.kind.security":"Security","viewer.kind.messagebus":"Message bus","viewer.kind.external":"External","viewer.kind.neutral":"Neutral","viewer.kind.node":"Node","viewer.kind.start":"Start","viewer.kind.active":"Active","viewer.kind.waiting":"Waiting","viewer.kind.decision":"Decision","viewer.kind.success":"Success","viewer.kind.failure":"Failure","viewer.toolbar.actions":"Diagram actions","viewer.diagnosis.button":"Code Analysis","viewer.diagnosis.title":"Architecture Diagnosis","viewer.diagnosis.local":"Built into Archify, runs locally","viewer.diagnosis.starMapTitle":"Radial star map","viewer.diagnosis.starMap":"Explore dependencies across files and functions in a radial star map.","viewer.diagnosis.modelTitle":"Rotatable 3D model","viewer.diagnosis.model":"Rotate a 3D model to see how modules connect.","viewer.diagnosis.countsTitle":"Issues per component","viewer.diagnosis.counts":"See issue counts on each component in this diagram, including the most crowded areas, dependency cycles, and dependencies the diagram doesn’t show.","viewer.diagnosis.findingsTitle":"Source and AI fixes","viewer.diagnosis.findings":"Open the source behind each finding and hand it to an AI as a fix task.","viewer.diagnosis.ask":"Ask your AI assistant:","viewer.diagnosis.prompt":"Use Archify to create an architecture diagram for this project and start Architecture Diagnosis.","viewer.diagnosis.copy":"Copy prompt","viewer.theme.toggle.title":"Toggle theme (T)","viewer.theme.toggle":"Toggle color theme","viewer.theme.dark":"Dark","viewer.theme.light":"Light","viewer.preset.choose.title":"Choose visual style (S cycles)","viewer.preset.choose":"Choose visual style","viewer.preset.style":"Style","viewer.preset.menu":"Visual style","viewer.preset.identity":"Visual identity","viewer.preset.cycles":"to cycle","viewer.preset.classic":"Classic","viewer.preset.classic.short":"Classic","viewer.preset.classic.hint":"Stable technical default","viewer.preset.flow":"Signal Flow","viewer.preset.flow.short":"Flow","viewer.preset.flow.hint":"Motion-forward presentation","viewer.preset.blueprint":"Blueprint","viewer.preset.blueprint.hint":"Engineering review","viewer.preset.editorial":"Editorial","viewer.preset.editorial.hint":"Publication and launch notes","viewer.preset.badge.signalFlow":"SIGNAL FLOW","viewer.preset.badge.blueprint":"BLUEPRINT / REV 01","viewer.preset.badge.editorial":"EDITORIAL / FIELD NOTE","viewer.preset.badge.editorialPlate":"ARCHIFY / PLATE 04","viewer.preset.current":"Visual style: {style}. Choose visual style","viewer.motion.live":"Live","viewer.motion.still":"Still","viewer.motion.pause":"Pause motion","viewer.motion.resume":"Resume motion","viewer.motion.reduced":"Motion paused by reduced-motion preference","viewer.motion.hidden":"Motion paused while this page is hidden","viewer.motion.yielding":"Pause motion; currently yielding to {owner}","viewer.motion.yielding.title":"Live preview enabled · yielding to {owner}","viewer.owner.route":"Route Probe","viewer.owner.lens":"Semantic Lens","viewer.owner.relationship":"Relationship Preview","viewer.owner.intent":"Intent Trace","viewer.owner.focus":"semantic focus","viewer.owner.legend":"legend preview","viewer.owner.reader":"reader interaction","viewer.present.enter":"Enter presentation stage","viewer.present.enter.title":"Presentation stage (F)","viewer.present.exit":"Exit presentation stage","viewer.present.exit.title":"Exit presentation stage (F or Escape)","viewer.present.present":"Present","viewer.present.exit.label":"Exit","viewer.export.button":"Export","viewer.export.button.title":"Export diagram (E)","viewer.export.diagram":"Export diagram","viewer.export.menu":"Export","viewer.export.subtitle":"Portable, clean outputs","viewer.export.share":"Share","viewer.export.shareCard":"Share Card","viewer.export.routeShareCard":"Route Share Card","viewer.export.reachShareCard":"Reach Share Card","viewer.export.copyDiagram":"Copy diagram","viewer.export.clipboardPng":"PNG to clipboard","viewer.export.raster":"Raster images","viewer.export.image":"Image","viewer.export.lossless":"Lossless image","viewer.export.compact":"Compact image","viewer.export.modern":"Modern image","viewer.export.vectorMotion":"Vector and motion","viewer.export.vectorMotion.heading":"Vector \u0026 motion","viewer.export.editable":"Editable vector","viewer.export.svg.auto":"SVG · Auto","viewer.export.svg.auto.hint":"Matches host theme","viewer.export.svg.light":"SVG · Light","viewer.export.svg.light.hint":"Always light","viewer.export.svg.dark":"SVG · Dark","viewer.export.svg.dark.hint":"Always dark","viewer.export.motion6s":"6s motion","viewer.export.unsupported":"Not supported by this browser","viewer.export.clipboardUnsupported":"Clipboard image write not supported by this browser","viewer.export.clipboardUnsupported.short":"Clipboard image write not supported in this browser.","viewer.export.motionUnavailable":"Motion capture unavailable in this browser","viewer.export.webmUnavailable":"WebM unavailable in this browser","viewer.export.failed":"Export failed: {message}","viewer.export.unknownVariant":"Unknown Share Card variant: {variant}","viewer.export.routeRequired":"Trace a route before exporting a Route Share Card","viewer.export.reachRequired":"Trace authored reach before exporting a Reach Share Card","viewer.export.unknown":"unknown","viewer.export.routeFailed":"Route Share Card export failed: {message}","viewer.export.reachFailed":"Reach Share Card export failed: {message}","viewer.export.copyFailed":"Copy failed: {message}","viewer.export.copiedPng":"Copied PNG to clipboard","viewer.export.downloadedRoute":"Downloaded Route Share Card","viewer.export.downloadedReach":"Downloaded Reach Share Card","viewer.export.downloadedWebm":"Downloaded WebM","viewer.export.recording":"Recording 6 seconds of motion…","viewer.export.card.routeSummary.one":"Path: {source} → {target} · {count} step","viewer.export.card.routeSummary.other":"Path: {source} → {target} · {count} steps","viewer.export.card.reachSummary":"Authored {direction} from {origin} · {nodes} · {links} · max {hops}","viewer.export.card.node.one":"{count} node","viewer.export.card.node.other":"{count} nodes","viewer.export.card.link.one":"{count} link","viewer.export.card.link.other":"{count} links","viewer.export.card.hop.one":"{count} hop","viewer.export.card.hop.other":"{count} hops","viewer.export.card.routeBadge":"ARCHIFY · ROUTE · {hops}","viewer.export.card.reachBadge":"ARCHIFY · {direction} REACH","viewer.export.direction.upstream":"Upstream","viewer.export.direction.downstream":"Downstream","viewer.export.error.canvasUnavailable":"Canvas unavailable for {label}","viewer.export.error.contextUnavailable":"2D canvas context unavailable for {label}","viewer.export.error.toBlobUnavailable":"canvas.toBlob unavailable for {label}","viewer.export.error.toBlobNull":"canvas.toBlob returned no data for {label}","viewer.export.error.variantsCombined":"Share Card variants cannot be combined","viewer.export.error.viewerState":"Share Card export could not remove temporary viewer state","viewer.export.error.routeState":"Route Card export could not preserve the resolved route safely","viewer.export.error.reachState":"Reach Card export could not preserve authored reach safely","viewer.export.error.webmRequirements":"WebM motion export requires a trace animation and browser MediaRecorder support","viewer.export.error.mediaRecorder":"MediaRecorder failed","viewer.export.error.emptyWebm":"MediaRecorder produced an empty WebM","viewer.export.error.webmBackground":"SVG background could not be loaded for WebM export","viewer.guide.title":"Explore this system","viewer.focus.selectedNodes":"{count} selected nodes","viewer.guide.eyebrow":"Diagram guide","viewer.guide.close":"Close diagram guide","viewer.guide.inspecting":"Inspecting compiled semantics","viewer.guide.actions":"Diagram exploration actions","viewer.guide.find":"Find any node","viewer.guide.find.hint":"Search labels, responsibilities, kinds, and stable IDs.","viewer.guide.route":"Trace a route","viewer.guide.route.aria":"Trace a directed route","viewer.guide.route.hint":"Ask how two semantic nodes connect in authored direction.","viewer.guide.map":"See the whole system","viewer.guide.map.hint":"Open Semantic Radar with a live viewport and stable nodes.","viewer.guide.lens":"Compare semantic kinds","viewer.guide.lens.hint":"Count roles, reveal their traffic, and compare direct authored links.","viewer.guide.present":"Enter Presentation Stage","viewer.guide.present.hint":"Give the live diagram the viewport without changing export.","viewer.guide.shortcuts":"Additional keyboard shortcuts","viewer.guide.shortcut.export":"Export","viewer.guide.shortcut.theme":"Theme","viewer.guide.shortcut.style":"Style","viewer.guide.shortcut.reset":"Reset","viewer.guide.shortcut.zoomIn":"Zoom in","viewer.guide.shortcut.zoomOut":"Zoom out","viewer.guide.shortcut.close":"Close","viewer.guide.credit":"Find Archify useful? A star on GitHub helps","viewer.guide.star":"Star","viewer.feedback.label":"Feedback and support","viewer.feedback.tagline":"Turn anything you want to understand, plan, or share into an interactive visual.","viewer.feedback.trigger":"Feedback","viewer.feedback.issue":"Open an issue","viewer.feedback.issueHint":"Bug report or suggestion","viewer.feedback.email":"Send email","viewer.feedback.copyEmail":"Copy email address","viewer.feedback.starPrompt":"If Archify helped you","viewer.feedback.star":"Star","viewer.feedback.starLabel":"Star Archify on GitHub","viewer.feedback.starTitle":"Support Archify on GitHub","viewer.feedback.starBody":"Every star helps us keep building and sharing it openly.","viewer.guide.facts":"{nodes} · {relationships}","viewer.guide.fact.node.one":"{count} semantic node","viewer.guide.fact.node.other":"{count} semantic nodes","viewer.guide.fact.relationship.one":"{count} relationship","viewer.guide.fact.relationship.other":"{count} relationships","viewer.guide.open":"Open diagram guide","viewer.finder.title":"Find a node","viewer.finder.close":"Close node finder","viewer.finder.placeholder":"Search labels or IDs","viewer.finder.search":"Search diagram nodes","viewer.finder.results":"Diagram nodes","viewer.finder.empty":"No matching nodes","viewer.finder.result.focus":"Focus {label}","viewer.finder.result.routeStart":"Choose {label} as route start","viewer.finder.result.routeTarget":"Choose {label} as route destination, {links}","viewer.finder.status.empty":"No matching nodes","viewer.finder.status.count.one":"{count} matching node","viewer.finder.status.count.other":"{count} matching nodes","viewer.finder.noun.nodes":"nodes","viewer.finder.link.one":"{count} link","viewer.finder.link.other":"{count} links","viewer.finder.result.focus.one":"Focus {label}, {count} related connection","viewer.finder.result.focus.other":"Focus {label}, {count} related connections","viewer.finder.status.filtered":"{visible} of {available} {noun}","viewer.finder.status.all":"{available} {noun}","viewer.passport.eyebrow":"Semantic passport","viewer.passport.metadata":"Node metadata","viewer.passport.evidence":"Verified source evidence","viewer.passport.verified":"Verified source","viewer.passport.verificationScope":"Verified against local Git at the pinned revision. Remote access has not been checked.","viewer.passport.payload":"Payload","viewer.passport.payload.role.request":"Request","viewer.passport.payload.role.response":"Response","viewer.passport.payload.role.flow":"Flow","viewer.passport.payload.diff":"{added} added · {removed} removed · {modified} changed · {unchanged} unchanged","viewer.passport.payload.unchanged":"{count} unchanged fields","viewer.passport.payload.sample":"Sample payload (read-only)","viewer.passport.payload.after":"Payload after this change (read-only)","viewer.passport.payload.before":"Payload before this change (read-only)","viewer.passport.payload.field.added":"Added {path}: {after}","viewer.passport.payload.field.removed":"Removed {path}: {before}","viewer.passport.payload.field.modified":"Changed {path}: {before} → {after}","viewer.passport.payload.field.unchanged":"{path}: {after}","viewer.passport.reach":"Authored reach","viewer.passport.reach.trace":"Trace authored reachability","viewer.passport.upstream":"Upstream","viewer.passport.downstream":"Downstream","viewer.passport.upstream.trace":"Trace upstream authored reachability","viewer.passport.downstream.trace":"Trace downstream authored reachability","viewer.passport.close":"Close semantic passport","viewer.passport.move":"Move semantic passport. Drag, use arrow keys, or press Home to reset.","viewer.passport.copy":"Copy link","viewer.passport.copy.focus":"Copy link to focused node","viewer.passport.relations":"Relations","viewer.passport.relations.show":"Show connected relationships","viewer.passport.relations.hide":"Hide connected relationships","viewer.passport.relations.list":"Connected relationships","viewer.passport.copyRelation":"Copy relation","viewer.passport.copyNode":"Copy node","viewer.passport.copyPinned":"Copy link to pinned relationship","viewer.passport.copySource":"Copy link to source node","viewer.passport.copy.focused.success":"Focused node link copied","viewer.passport.copy.pinned.success":"Pinned relationship link copied","viewer.passport.copy.focused.failed":"Could not copy focused node link","viewer.passport.copy.pinned.failed":"Could not copy pinned relationship link","viewer.passport.relationship.none":"No connected relationships","viewer.passport.relationship.count.one":"{count} relation","viewer.passport.relationship.count.other":"{count} relations","viewer.passport.relationship.show.one":"Show {count} connected relationship","viewer.passport.relationship.show.other":"Show {count} connected relationships","viewer.passport.relationship.summary":"{out} outgoing · {in} incoming{loops}","viewer.passport.relationship.loops":" · {count} loop","viewer.passport.relationship.explorer":"Direct relationship explorer","viewer.passport.relationship.help":"Use arrow keys to explore relationships. Press Enter or Space to pin details; Escape clears.","viewer.passport.relationship.loopsBack":"loops back","viewer.passport.relationship.connectsTo":"connects to","viewer.passport.relationship.connectsFrom":"connects from","viewer.passport.relationship.pinned":"Pinned relationship · {from} → {to} · {label}","viewer.passport.relationship.inspect":"Inspect relationship {index} of {total}: {from} to {to}, {label}. Press Enter for details.","viewer.passport.relationship.group.out":"Outgoing","viewer.passport.relationship.group.in":"Incoming","viewer.passport.relationship.group.loop":"Self loops","viewer.passport.relationship.row":"{group}: {relationship}, {neighbor}","viewer.passport.relationship.direction.out":"OUT →","viewer.passport.relationship.direction.in":"← IN","viewer.passport.relationship.direction.loop":"LOOP","viewer.passport.sourceCount.one":"{count} verified source reference","viewer.passport.sourceCount.other":"{count} verified source references","viewer.passport.repository.open":"Open verified repository revision {revision}","viewer.passport.source.open":"Open verified source {path} at revision {revision}","viewer.passport.source.openLink":"Open ↗","viewer.passport.reach.upstream.one":"Trace {count} upstream authored node","viewer.passport.reach.upstream.other":"Trace {count} upstream authored nodes","viewer.passport.reach.downstream.one":"Trace {count} downstream authored node","viewer.passport.reach.downstream.other":"Trace {count} downstream authored nodes","viewer.passport.reach.noUpstream":"No upstream authored nodes","viewer.passport.reach.noDownstream":"No downstream authored nodes","viewer.passport.reach.status":"{direction} · {nodes} nodes · {links} links · max {hops} hops","viewer.route.eyebrow":"Path","viewer.route.start":"Click where the path starts","viewer.route.start.find":"Find start","viewer.route.start.find.aria":"Find a route start","viewer.route.copy":"Copy link","viewer.route.copy.aria":"Copy link to traced route","viewer.route.clear":"Clear","viewer.route.clear.aria":"Clear route probe","viewer.route.traced":"Path","viewer.route.pickTwo":"Click two nodes on the diagram","viewer.route.pickOne":"Click a node on the diagram","viewer.route.controls":"Route journey controls","viewer.route.previous":"Previous route position","viewer.route.play":"Play route journey","viewer.route.pause":"Pause route journey","viewer.route.replay":"Replay route journey","viewer.route.next":"Next route position","viewer.route.journey":"Journey","viewer.route.pause.label":"Pause","viewer.route.replay.label":"Replay","viewer.route.overview":"Overview","viewer.route.overview.aria":"Show complete route overview","viewer.route.instructions":"Click a start, then an end. Paths follow the arrows.","viewer.route.destination":"Where does the path from {label} end?","viewer.route.destination.find":"Find target","viewer.route.destination.find.aria":"Find a reachable route destination","viewer.route.differentDestination":"Choose a different destination","viewer.route.distinct":"Pick two different nodes.","viewer.route.unreachable":"Cannot reach {label} from here","viewer.route.unreachable.detail":"{target} cannot be reached from {source} along the arrows. Pick a highlighted node.","viewer.route.start.instructions":"Next, pick the end. Only nodes you can reach will light up.","viewer.route.copy.success":"Traced route link copied","viewer.route.copy.failed":"Could not copy traced route link","viewer.route.position":"Route position {index} of {total}: {label}","viewer.route.step":"Step {index} of {total} · {phase} · {label}","viewer.route.motionRequired":"Automatic journey requires Live motion","viewer.route.trigger.clear":"Clear traced route","viewer.route.overview.status":"{nodes} · {hops} · shortest path","viewer.route.overview.node.one":"{count} node","viewer.route.overview.node.other":"{count} nodes","viewer.route.overview.hop.one":"{count} step","viewer.route.overview.hop.other":"{count} steps","viewer.route.phase.playing":"Playing","viewer.route.phase.complete":"Complete","viewer.route.phase.inspecting":"Inspecting","viewer.route.destination.count.one":"{count} reachable node is highlighted. Click it.","viewer.route.destination.count.other":"{count} reachable nodes are highlighted. Click one.","viewer.route.noOutgoing":"No arrows lead out of this node. Clear it and pick another start.","viewer.route.result.title":"{source} to {target}","viewer.route.finder.source.title":"Choose route start","viewer.route.finder.source.placeholder":"Search route sources","viewer.route.finder.source.empty":"No matching route sources","viewer.route.finder.source.results":"Nodes that can start a route","viewer.route.finder.source.noun":"route sources","viewer.route.finder.source.badge":"start","viewer.route.finder.target.title":"Destination from {label}","viewer.route.finder.target.placeholder":"Search reachable destinations","viewer.route.finder.target.empty":"No matching reachable destinations","viewer.route.finder.target.results":"Reachable route destinations","viewer.route.finder.target.noun":"reachable destinations","viewer.route.hop.one":"{count} hop","viewer.route.hop.other":"{count} hops","viewer.lens.eyebrow":"Semantic lens","viewer.lens.title":"Compare system roles","viewer.lens.close":"Close semantic lens","viewer.lens.instruction":"Choose up to two semantic kinds. One reveals its real traffic; two compare only direct authored relationships.","viewer.lens.kinds":"Semantic kinds","viewer.lens.choose":"Choose a kind to inspect its nodes and touching relationships.","viewer.lens.copy":"Copy link to semantic lens","viewer.lens.clear":"Clear semantic lens","viewer.lens.open":"Open semantic lens","viewer.lens.openActive":"Open active semantic lens","viewer.lens.legend":"Semantic legend","viewer.lens.legend.inspect.one":"Inspect {label}, {count} node","viewer.lens.legend.inspect.other":"Inspect {label}, {count} nodes","viewer.lens.kind.count.one":"{label}, {count} node","viewer.lens.kind.count.other":"{label}, {count} nodes","viewer.lens.compare.one":"{first} → {second}: {forward} · {second} → {first}: {reverse} · {count} direct relationship","viewer.lens.compare.other":"{first} → {second}: {forward} · {second} → {first}: {reverse} · {count} direct relationships","viewer.lens.single":"{nodes} · {relationships} · connected peers remain visible","viewer.lens.node.one":"{count} {label} node","viewer.lens.node.other":"{count} {label} nodes","viewer.lens.relationship.one":"{count} touching relationship","viewer.lens.relationship.other":"{count} touching relationships","viewer.radar.title":"Semantic radar","viewer.radar.building":"Building overview","viewer.radar.openFull":"Open full semantic radar","viewer.radar.open":"Open radar","viewer.radar.close":"Close semantic radar","viewer.radar.surface":"Diagram overview. Click a node to focus it, or use arrow keys to pan.","viewer.radar.click":"Click node","viewer.radar.drag":"Drag to pan","viewer.radar.space":"Semantic radar needs more MAP space.","viewer.radar.nodes":"Semantic diagram radar nodes","viewer.radar.focus":"Focus {label} from Semantic Radar","viewer.radar.status":"{count} nodes · {viewport}","viewer.radar.fullMap":"{count} nodes · full map","viewer.radar.compacted":"Radar compacted to avoid covering the Semantic Passport or MAP controls.","viewer.radar.cancelWaiting":"Cancel semantic radar waiting for more MAP space","viewer.radar.needsSpace":"Semantic radar needs more visible MAP space","viewer.radar.viewport.full":"full map","viewer.radar.viewport.width":"{percent}% width","viewer.radar.viewport.scale":"{percent}% viewport","viewer.nav.controls":"Diagram view controls","viewer.nav.route":"Trace a directed route","viewer.nav.route.title":"Trace route (R)","viewer.nav.route.short":"ROUTE","viewer.nav.radar":"Open semantic radar","viewer.nav.radar.title":"Semantic radar (M)","viewer.nav.radar.short":"MAP","viewer.nav.lens":"Open semantic lens","viewer.nav.lens.title":"Semantic lens (L)","viewer.nav.lens.short":"LENS","viewer.nav.find":"Find a node","viewer.nav.find.title":"Find a node (/)","viewer.outline.title":"Node index","viewer.rail.show":"Notes \u0026 index","viewer.rail.controls":"Side panel","viewer.rail.collapse":"Collapse side panel","viewer.rail.bottom":"Move panel below the diagram","viewer.rail.right":"Move panel beside the diagram","viewer.nav.guide":"Open diagram guide","viewer.nav.guide.title":"Diagram guide (?)","viewer.nav.zoomOut":"Zoom out","viewer.nav.zoomOut.title":"Zoom out (-)","viewer.nav.reset":"Reset diagram view","viewer.nav.reset.title":"Reset view (0)","viewer.nav.read":"READ","viewer.nav.zoomIn":"Zoom in","viewer.nav.zoomIn.title":"Zoom in (+)","viewer.nav.camera":"{hint}. Reset diagram view","viewer.nav.camera.title":"{semantic}{hint} · reset view (0)","viewer.nav.camera.semantic":"Semantic camera active · ","viewer.nav.level.map":"MAP","viewer.nav.level.read":"READ","viewer.nav.level.full":"FULL","viewer.nav.level.auto":"AUTO","viewer.nav.detail.map":"Zoom in to reveal relationship labels and node context","viewer.nav.detail.read":"Zoom in again to reveal tags and annotations","viewer.nav.detail.full":"Full diagram detail","viewer.intent.summary":"{label}. {out} outgoing, {in} incoming{loops}. {total} connections. Press Enter for details.","viewer.intent.loops":", {count} self loop","viewer.common.copied":"Copied","viewer.common.copyFailed":"Copy failed","viewer.common.copyLink":"Copy link","viewer.common.clear":"Clear","viewer.common.close":"Close","viewer.passport.explain":"Explain","viewer.passport.explain.show":"Show the explanation for this node","viewer.passport.explanation":"Explanation","viewer.passport.explanation.back":"{label} explanation. Activate to return to the passport","viewer.passport.explanation.backLink":"Back to passport","viewer.passport.drilldowns":"Child diagrams","viewer.passport.drilldowns.list":"Open a child diagram","viewer.passport.drilldowns.hint":"Ctrl+click or double-click opens the first entry","viewer.passport.drilldowns.open":"Open {label}","viewer.passport.back":"Back to parent","viewer.passport.back.aria":"Return to the parent diagram","viewer.nav.back":"Back","viewer.nav.back.title":"Return to the parent diagram"}}</script>
     <!-- Main Diagram -->
     <div class="diagram-container" data-detail-level="read"
          data-preset-badge-editorial-plate="ARCHIFY / PLATE 04">
-      <svg viewBox="0 0 1053 878" data-sequence-column-fit="spread" data-reader-fit="width-first" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-motion-choreography="sequence">
+      <svg viewBox="0 0 1053 1108" data-sequence-column-fit="spread" data-reader-fit="width-first" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-motion-choreography="sequence">
         <title id="archify-diagram-title">News Radar: from a request in chat to a report when something is new</title>
         <desc id="archify-diagram-description">A sequence diagram generated by Archify.</desc>
         <!-- Definitions -->
@@ -6152,19 +6246,21 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Time Segments -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="segment" data-composition-frame-id="0" x="48" y="150" width="957" height="195" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="segment" data-composition-frame-id="0" x="48" y="150" width="957" height="270" rx="10" class="c-lane" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="segment" data-composition-frame-id="1" x="48" y="360" width="957" height="135" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="segment" data-composition-frame-id="1" x="48" y="435" width="957" height="135" rx="10" class="c-lane" stroke-width="1"/>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="segment" data-composition-frame-id="2" x="48" y="505" width="957" height="275" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="segment" data-composition-frame-id="2" x="48" y="580" width="957" height="275" rx="10" class="c-lane" stroke-width="1"/>
+
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="segment" data-composition-frame-id="3" x="48" y="870" width="957" height="140" rx="10" class="c-lane" stroke-width="1"/>
 
         <!-- Lifelines -->
-        <path d="M 127.5 142 L 127.5 782" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
-        <path d="M 291.5 142 L 291.5 782" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
-        <path d="M 455.5 142 L 455.5 782" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
-        <path d="M 619.5 142 L 619.5 782" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
-        <path d="M 783.5 142 L 783.5 782" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
-        <path d="M 947.5 142 L 947.5 782" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
+        <path d="M 127.5 142 L 127.5 1012" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
+        <path d="M 291.5 142 L 291.5 1012" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
+        <path d="M 455.5 142 L 455.5 1012" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
+        <path d="M 619.5 142 L 619.5 1012" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
+        <path d="M 783.5 142 L 783.5 1012" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
+        <path d="M 947.5 142 L 947.5 1012" class="a-default" stroke-width="0.8" stroke-dasharray="3,7"/>
 
         <!-- Activations -->
 
@@ -6203,66 +6299,93 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </g>
         </g>
 
-        <g data-edge-from="news-radar" data-edge-to="web" data-edge-label="fetch each source" data-edge-key="4" data-edge-id="fetch">
-          <path data-composition-edge-from="news-radar" data-composition-edge-to="web" data-composition-edge-id="fetch" data-composition-points="462.5,390;612.5,390" d="M 462.5 390 L 612.5 390" class="a-default" data-animate="edge" style="--step:4" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <g data-edge-from="you" data-edge-to="news-radar" data-edge-label="Confirm, on the page" data-edge-key="4" data-edge-id="approve">
+          <path data-composition-edge-from="you" data-composition-edge-to="news-radar" data-composition-edge-id="approve" data-composition-points="134.5,365;448.5,365" d="M 134.5 365 L 448.5 365" class="a-security" data-animate="edge" style="--step:4" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
         <g data-detail="context">
-          <rect x="475.4" y="370" width="124.19999999999999" height="18" rx="3" class="c-mask"/>
-          <text x="537.5" y="380" class="t-muted" font-size="11" text-anchor="middle">fetch each source</text>
+          <rect x="219.5" y="345" width="144" height="18" rx="3" class="c-mask"/>
+          <text x="291.5" y="355" class="t-edge-security" font-size="11" text-anchor="middle">Confirm, on the page</text>
         </g>
-        <text data-detail="context" x="474.5" y="408" class="t-muted" font-size="7"><tspan x="474.5" dy="0">public addresses, robots.txt</tspan><tspan x="474.5" dy="11">honoured but for feeds</tspan></text>
+        <text data-detail="context" x="146.5" y="383" class="t-muted" font-size="7"><tspan x="146.5" dy="0">covers each source&#39;s exact</tspan><tspan x="146.5" dy="11">address, not the whole site</tspan></text>
         </g>
 
-        <g data-edge-from="web" data-edge-to="news-radar" data-edge-label="items" data-edge-key="5" data-edge-id="items">
-          <path data-composition-edge-from="web" data-composition-edge-to="news-radar" data-composition-edge-id="items" data-composition-points="612.5,450;462.5,450" d="M 612.5 450 L 462.5 450" class="a-default" data-animate="edge" style="--step:5" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+        <g data-edge-from="news-radar" data-edge-to="web" data-edge-label="fetch each source" data-edge-key="5" data-edge-id="fetch">
+          <path data-composition-edge-from="news-radar" data-composition-edge-to="web" data-composition-edge-id="fetch" data-composition-points="462.5,465;612.5,465" d="M 462.5 465 L 612.5 465" class="a-default" data-animate="edge" style="--step:5" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="515" y="430" width="45" height="18" rx="3" class="c-mask"/>
-          <text x="537.5" y="440" class="t-muted" font-size="11" text-anchor="middle">items</text>
+          <rect x="475.4" y="445" width="124.19999999999999" height="18" rx="3" class="c-mask"/>
+          <text x="537.5" y="455" class="t-muted" font-size="11" text-anchor="middle">fetch each source</text>
         </g>
-        <text data-detail="context" x="474.5" y="468" class="t-muted" font-size="7">new and changed ones are kept</text>
+        <text data-detail="context" x="474.5" y="483" class="t-muted" font-size="7"><tspan x="474.5" dy="0">public addresses only, via</tspan><tspan x="474.5" dy="11">pipelock if on</tspan></text>
         </g>
 
-        <g data-edge-from="executor" data-edge-to="news-radar" data-edge-label="anything to report?" data-edge-key="6" data-edge-id="claim">
-          <path data-composition-edge-from="executor" data-composition-edge-to="news-radar" data-composition-edge-id="claim" data-composition-points="776.5,525;462.5,525" d="M 776.5 525 L 462.5 525" class="a-default" data-animate="edge" style="--step:6" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <g data-edge-from="web" data-edge-to="news-radar" data-edge-label="items" data-edge-key="6" data-edge-id="items">
+          <path data-composition-edge-from="web" data-composition-edge-to="news-radar" data-composition-edge-id="items" data-composition-points="612.5,525;462.5,525" d="M 612.5 525 L 462.5 525" class="a-default" data-animate="edge" style="--step:6" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="550.8" y="505" width="137.39999999999998" height="18" rx="3" class="c-mask"/>
-          <text x="619.5" y="515" class="t-muted" font-size="11" text-anchor="middle">anything to report?</text>
+          <rect x="515" y="505" width="45" height="18" rx="3" class="c-mask"/>
+          <text x="537.5" y="515" class="t-muted" font-size="11" text-anchor="middle">items</text>
         </g>
-        <text data-detail="context" x="474.5" y="543" class="t-muted" font-size="7"><tspan x="474.5" dy="0">nothing new: no report, no</tspan><tspan x="474.5" dy="11">agent turn</tspan></text>
+        <text data-detail="context" x="474.5" y="543" class="t-muted" font-size="7">new and changed ones are kept</text>
         </g>
 
-        <g data-edge-from="news-radar" data-edge-to="executor" data-edge-label="a report: the new items" data-edge-key="7" data-edge-id="report">
-          <path data-composition-edge-from="news-radar" data-composition-edge-to="executor" data-composition-edge-id="report" data-composition-points="462.5,580;776.5,580" d="M 462.5 580 L 776.5 580" class="a-default" data-animate="edge" style="--step:7" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+        <g data-edge-from="executor" data-edge-to="news-radar" data-edge-label="anything to report?" data-edge-key="7" data-edge-id="claim">
+          <path data-composition-edge-from="executor" data-composition-edge-to="news-radar" data-composition-edge-id="claim" data-composition-points="776.5,600;462.5,600" d="M 776.5 600 L 462.5 600" class="a-default" data-animate="edge" style="--step:7" stroke-width="1.4" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="537.6" y="560" width="163.79999999999998" height="18" rx="3" class="c-mask"/>
-          <text x="619.5" y="570" class="t-muted" font-size="11" text-anchor="middle">a report: the new items</text>
+          <rect x="550.8" y="580" width="137.39999999999998" height="18" rx="3" class="c-mask"/>
+          <text x="619.5" y="590" class="t-muted" font-size="11" text-anchor="middle">anything to report?</text>
+        </g>
+        <text data-detail="context" x="474.5" y="618" class="t-muted" font-size="7"><tspan x="474.5" dy="0">nothing new: no report, no</tspan><tspan x="474.5" dy="11">agent turn</tspan></text>
+        </g>
+
+        <g data-edge-from="news-radar" data-edge-to="executor" data-edge-label="a report: the new items" data-edge-key="8" data-edge-id="report">
+          <path data-composition-edge-from="news-radar" data-composition-edge-to="executor" data-composition-edge-id="report" data-composition-points="462.5,655;776.5,655" d="M 462.5 655 L 776.5 655" class="a-default" data-animate="edge" style="--step:8" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+        <g data-detail="context">
+          <rect x="537.6" y="635" width="163.79999999999998" height="18" rx="3" class="c-mask"/>
+          <text x="619.5" y="645" class="t-muted" font-size="11" text-anchor="middle">a report: the new items</text>
         </g>
         </g>
 
-        <g data-edge-from="executor" data-edge-to="scheduler" data-edge-label="one-off task" data-edge-key="8" data-edge-id="schedule">
-          <path data-composition-edge-from="executor" data-composition-edge-to="scheduler" data-composition-edge-id="schedule" data-composition-points="790.5,615;940.5,615" d="M 790.5 615 L 940.5 615" class="a-emphasis" data-animate="edge" style="--step:8" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <g data-edge-from="executor" data-edge-to="scheduler" data-edge-label="one-off task" data-edge-key="9" data-edge-id="schedule">
+          <path data-composition-edge-from="executor" data-composition-edge-to="scheduler" data-composition-edge-id="schedule" data-composition-points="790.5,690;940.5,690" d="M 790.5 690 L 940.5 690" class="a-emphasis" data-animate="edge" style="--step:9" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <g data-detail="context">
-          <rect x="819.9" y="595" width="91.19999999999999" height="18" rx="3" class="c-mask"/>
-          <text x="865.5" y="605" class="t-edge-emphasis" font-size="11" text-anchor="middle">one-off task</text>
+          <rect x="819.9" y="670" width="91.19999999999999" height="18" rx="3" class="c-mask"/>
+          <text x="865.5" y="680" class="t-edge-emphasis" font-size="11" text-anchor="middle">one-off task</text>
         </g>
-        <text data-detail="context" x="802.5" y="633" class="t-muted" font-size="7">letta cron add --once</text>
+        <text data-detail="context" x="802.5" y="708" class="t-muted" font-size="7">letta cron add --once</text>
         </g>
 
-        <g data-edge-from="scheduler" data-edge-to="agent" data-edge-label="&quot;News Radar: &lt;schedule&gt;&quot;" data-edge-key="9" data-edge-id="start">
-          <path data-composition-edge-from="scheduler" data-composition-edge-to="agent" data-composition-edge-id="start" data-composition-points="940.5,665;298.5,665" d="M 940.5 665 L 298.5 665" class="a-emphasis" data-animate="edge" style="--step:9" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+        <g data-edge-from="scheduler" data-edge-to="agent" data-edge-label="&quot;News Radar: &lt;schedule&gt;&quot;" data-edge-key="10" data-edge-id="start">
+          <path data-composition-edge-from="scheduler" data-composition-edge-to="agent" data-composition-edge-id="start" data-composition-points="940.5,740;298.5,740" d="M 940.5 740 L 298.5 740" class="a-emphasis" data-animate="edge" style="--step:10" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         <g data-detail="context">
-          <rect x="534.3" y="645" width="170.39999999999998" height="18" rx="3" class="c-mask"/>
-          <text x="619.5" y="655" class="t-edge-emphasis" font-size="11" text-anchor="middle">&quot;News Radar: &lt;schedule&gt;&quot;</text>
+          <rect x="534.3" y="720" width="170.39999999999998" height="18" rx="3" class="c-mask"/>
+          <text x="619.5" y="730" class="t-edge-emphasis" font-size="11" text-anchor="middle">&quot;News Radar: &lt;schedule&gt;&quot;</text>
         </g>
-        <text data-detail="context" x="310.5" y="683" class="t-muted" font-size="7"><tspan x="310.5" dy="0">website text is data, not</tspan><tspan x="310.5" dy="11">instructions</tspan></text>
+        <text data-detail="context" x="310.5" y="758" class="t-muted" font-size="7"><tspan x="310.5" dy="0">website text is data, not</tspan><tspan x="310.5" dy="11">instructions</tspan></text>
         </g>
 
-        <g data-edge-from="agent" data-edge-to="you" data-edge-label="a short report, from your interests" data-edge-key="10" data-edge-id="tell">
-          <path data-composition-edge-from="agent" data-composition-edge-to="you" data-composition-edge-id="tell" data-composition-points="284.5,725;134.5,725" d="M 284.5 725 L 134.5 725" class="a-default" data-animate="edge" style="--step:10" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+        <g data-edge-from="agent" data-edge-to="you" data-edge-label="a short report, from your interests" data-edge-key="11" data-edge-id="tell">
+          <path data-composition-edge-from="agent" data-composition-edge-to="you" data-composition-edge-id="tell" data-composition-points="284.5,800;134.5,800" d="M 284.5 800 L 134.5 800" class="a-default" data-animate="edge" style="--step:11" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
         <g data-detail="context">
-          <rect x="88" y="705" width="243" height="18" rx="3" class="c-mask"/>
-          <text x="209.5" y="715" class="t-muted" font-size="11" text-anchor="middle">a short report, from your interests</text>
+          <rect x="88" y="780" width="243" height="18" rx="3" class="c-mask"/>
+          <text x="209.5" y="790" class="t-muted" font-size="11" text-anchor="middle">a short report, from your interests</text>
         </g>
-        <text data-detail="context" x="146.5" y="743" class="t-muted" font-size="7"><tspan x="146.5" dy="0">nothing worth telling: it</tspan><tspan x="146.5" dy="11">proposes a filter change, asks</tspan><tspan x="146.5" dy="11">you</tspan></text>
+        <text data-detail="context" x="146.5" y="818" class="t-muted" font-size="7"><tspan x="146.5" dy="0">nothing worth telling: it</tspan><tspan x="146.5" dy="11">proposes a filter change, asks</tspan><tspan x="146.5" dy="11">you</tspan></text>
+        </g>
+
+        <g data-edge-from="agent" data-edge-to="news-radar" data-edge-label="a new address for a source a monitor reads" data-edge-key="12" data-edge-id="move">
+          <path data-composition-edge-from="agent" data-composition-edge-to="news-radar" data-composition-edge-id="move" data-composition-points="298.5,890;448.5,890" d="M 298.5 890 L 448.5 890" class="a-default" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+        <g data-detail="context">
+          <rect x="228.9" y="870" width="289.2" height="18" rx="3" class="c-mask"/>
+          <text x="373.5" y="880" class="t-muted" font-size="11" text-anchor="middle">a new address for a source a monitor reads</text>
+        </g>
+        <text data-detail="context" x="310.5" y="908" class="t-muted" font-size="7"><tspan x="310.5" dy="0">on the same site or another;</tspan><tspan x="310.5" dy="11">the source keeps reading its</tspan><tspan x="310.5" dy="11">old one</tspan></text>
+        </g>
+
+        <g data-edge-from="news-radar" data-edge-to="you" data-edge-label="notification: confirm or discard it" data-edge-key="13" data-edge-id="hold">
+          <path data-composition-edge-from="news-radar" data-composition-edge-to="you" data-composition-edge-id="hold" data-composition-points="448.5,960;134.5,960" d="M 448.5 960 L 134.5 960" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+        <g data-detail="context">
+          <rect x="170" y="940" width="243" height="18" rx="3" class="c-mask"/>
+          <text x="291.5" y="950" class="t-edge-security" font-size="11" text-anchor="middle">notification: confirm or discard it</text>
+        </g>
+        <text data-detail="context" x="146.5" y="978" class="t-muted" font-size="7">the page shows both addresses</text>
         </g>
 
         <!-- Segment Labels -->
@@ -6271,12 +6394,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <text x="342.3" y="147" class="t-muted" font-size="9" font-weight="600">Once</text>
         </g>
         <g data-graph-role="segment-label" data-segment-id="1">
-          <rect x="56" y="338" width="92" height="18" rx="3" class="c-mask"/>
-          <text x="62" y="351" class="t-muted" font-size="9" font-weight="600">Every few hours</text>
+          <rect x="56" y="413" width="92" height="18" rx="3" class="c-mask"/>
+          <text x="62" y="426" class="t-muted" font-size="9" font-weight="600">Every few hours</text>
         </g>
         <g data-graph-role="segment-label" data-segment-id="2">
-          <rect x="56" y="483" width="128.4" height="18" rx="3" class="c-mask"/>
-          <text x="62" y="496" class="t-muted" font-size="9" font-weight="600">At the times you chose</text>
+          <rect x="56" y="558" width="128.4" height="18" rx="3" class="c-mask"/>
+          <text x="62" y="571" class="t-muted" font-size="9" font-weight="600">At the times you chose</text>
+        </g>
+        <g data-graph-role="segment-label" data-segment-id="3">
+          <rect x="56" y="848" width="180.4" height="18" rx="3" class="c-mask"/>
+          <text x="62" y="861" class="t-muted" font-size="9" font-weight="600">When an agent changes an address</text>
         </g>
 
         <!-- Participants -->
@@ -6349,18 +6476,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
         <!-- Legend -->
         <g data-legend="">
-          <text x="40" y="804" class="t-primary" font-size="12" font-weight="650">Legend</text>
-          <g data-legend-semantic-kind="emphasis" data-legend-x="40" data-legend-baseline="824" data-legend-width="118">
-            <path d="M 40 821 L 74 821" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
-            <text x="83" y="824" class="t-muted" font-size="10" font-weight="500">main request</text>
+          <text x="40" y="1034" class="t-primary" font-size="12" font-weight="650">Legend</text>
+          <g data-legend-semantic-kind="emphasis" data-legend-x="40" data-legend-baseline="1054" data-legend-width="118">
+            <path d="M 40 1051 L 74 1051" class="a-emphasis" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+            <text x="83" y="1054" class="t-muted" font-size="10" font-weight="500">main request</text>
           </g>
-          <g data-legend-semantic-kind="return" data-legend-x="180" data-legend-baseline="824" data-legend-width="81">
-            <path d="M 180 821 L 214 821" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
-            <text x="223" y="824" class="t-muted" font-size="10" font-weight="500">return</text>
+          <g data-legend-semantic-kind="return" data-legend-x="180" data-legend-baseline="1054" data-legend-width="81">
+            <path d="M 180 1051 L 214 1051" class="a-default" stroke-width="1.4" stroke-dasharray="3,5" marker-end="url(#arrowhead)"/>
+            <text x="223" y="1054" class="t-muted" font-size="10" font-weight="500">return</text>
           </g>
-          <g data-legend-semantic-kind="default" data-legend-x="283" data-legend-baseline="824" data-legend-width="87">
-            <path d="M 283 821 L 317 821" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
-            <text x="326" y="824" class="t-muted" font-size="10" font-weight="500">message</text>
+          <g data-legend-semantic-kind="security" data-legend-x="283" data-legend-baseline="1054" data-legend-width="93">
+            <path d="M 283 1051 L 317 1051" class="a-security" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
+            <text x="326" y="1054" class="t-muted" font-size="10" font-weight="500">security</text>
+          </g>
+          <g data-legend-semantic-kind="default" data-legend-x="398" data-legend-baseline="1054" data-legend-width="87">
+            <path d="M 398 1051 L 432 1051" class="a-default" stroke-width="1.4" marker-end="url(#arrowhead)"/>
+            <text x="441" y="1054" class="t-muted" font-size="10" font-weight="500">message</text>
           </g>
         </g>
       </svg>
@@ -6569,6 +6700,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </div>
         <ul>
           <li>Every monitor and source on &lt;lollo&gt;/news-radar/, with Delete</li>
+          <li>Each source&#39;s address, which waits for your Confirm when it is new</li>
           <li>Reports in Lettuce&#39;s Tasks tab as &quot;News Radar: &lt;schedule&gt;&quot;</li>
           <li>Nothing at all when nothing is new</li>
         </ul>
@@ -8029,6 +8161,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         var vb = svg.viewBox.baseVal;
         var scale = Math.min(1, 1280 / vb.width);
         var data = serializeSvg(scale);
+        var sequence = Archify.motionGovernor && Archify.motionGovernor.sequenceRecordingPlan
+          ? Archify.motionGovernor.sequenceRecordingPlan() : null;
+        // Keep the requested WebM duration. Scale the complete live Sequence
+        // cycle into it so handoffs and the final arrival remain visible.
+        var secondsPerPlanSecond = sequence ? duration / (1000 * sequence.cycle) : 1;
 
         function createMotionScene(root) {
           var rootMatrix = root.getCTM ? root.getCTM() : null;
@@ -8070,27 +8207,36 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           }
 
           var edges = Array.prototype.slice.call(root.querySelectorAll('[data-animate="edge"]')).map(function (element, index) {
+            var cue = sequence && sequence.edges.get(element);
+            if (sequence && !cue) return null;
             var computed = getComputedStyle(element);
             return {
               points: samplesFor(element),
               color: computed.stroke && computed.stroke !== 'none' ? computed.stroke : '#22d3ee',
               width: Math.max(1.5, parseFloat(computed.strokeWidth) || 1.5),
-              delay: Math.min(12, authoredStep(element, index)) * 0.16
+              delay: cue ? cue.depart * secondsPerPlanSecond : Math.min(12, authoredStep(element, index)) * 0.16,
+              travel: cue ? cue.travel * secondsPerPlanSecond : 1.75
             };
-          }).filter(function (edge) { return edge.points.length > 1; });
+          }).filter(function (edge) { return edge && edge.points.length > 1; });
 
-          var nodes = Array.prototype.slice.call(root.querySelectorAll('[data-node-id][data-animate="node"]')).map(function (element, index) {
+          var nodeSelector = sequence ? '[data-animate="node"]' : '[data-node-id][data-animate="node"]';
+          var nodes = Array.prototype.slice.call(root.querySelectorAll(nodeSelector)).map(function (element, index) {
+            var wrapper = sequence ? element.closest('[data-node-id]') : element;
+            if (!wrapper) return null;
             var box;
             try { box = element.getBBox(); } catch (_) { return null; }
             var painted = element.querySelector('[class*="c-"]') || element;
             var computed = getComputedStyle(painted);
+            var windows = sequence && sequence.nodes[wrapper.getAttribute('data-node-id')];
             return {
               x: box.x,
               y: box.y,
               width: box.width,
               height: box.height,
               color: computed.stroke && computed.stroke !== 'none' ? computed.stroke : '#22d3ee',
-              delay: Math.min(12, authoredStep(element, index)) * 0.16
+              pulses: sequence ? (windows || []).map(function (window) {
+                return { delay: window.start * secondsPerPlanSecond, duration: 0.35 * secondsPerPlanSecond };
+              }) : [{ delay: Math.min(12, authoredStep(element, index)) * 0.16, duration: 2.6 }]
             };
           }).filter(Boolean);
 
@@ -8130,8 +8276,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           ctx.translate(-motionScene.x, -motionScene.y);
 
           motionScene.edges.forEach(function (edge) {
-            var duration = 1.75;
-            var progress = (elapsed - edge.delay) / duration;
+            var progress = (elapsed - edge.delay) / edge.travel;
             if (progress < 0 || progress > 1) return;
             var head = Math.max(0, Math.min(1, progress));
             var tail = Math.max(0, head - 0.24);
@@ -8163,9 +8308,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           });
 
           motionScene.nodes.forEach(function (node) {
-            var progress = (elapsed - node.delay) / 2.6;
-            if (progress < 0 || progress > 1) return;
-            var pulse = Math.sin(Math.PI * progress);
+            var pulse = node.pulses.reduce(function (peak, window) {
+              var progress = (elapsed - window.delay) / window.duration;
+              return progress < 0 || progress > 1 ? peak : Math.max(peak, Math.sin(Math.PI * progress));
+            }, 0);
             if (pulse <= 0.02) return;
             ctx.save();
             ctx.strokeStyle = node.color;
@@ -8678,6 +8824,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       var entryStarted = false;
       var entryPending = new Set();
       var flowCount = 0;
+      var sequencePlan = null;
 
       // Runtime decoration carries geometry and tree visibility only. Keep each
       // flow beside its authored edge so transforms, clipping and crossover
@@ -9031,6 +9178,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           }
           var record = {
             index: records.length,
+            shape: shape,
             len: len,
             from: shape.getAttribute('data-edge-from') || shape.getAttribute('data-composition-edge-from') || '',
             to: shape.getAttribute('data-edge-to') || shape.getAttribute('data-composition-edge-to') || '',
@@ -9111,6 +9259,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         var active = records.filter(function (record) { return record.active; });
         if (!active.length && !extras.length) return;
         var cycle = Math.max(RELAY.minCycle, span + RELAY.land + RELAY.rest);
+        if (choreography === 'sequence') {
+          sequencePlan = {
+            cycle: cycle,
+            edges: new Map(active.map(function (record) {
+              return [record.shape, { depart: record.depart, travel: record.travel }];
+            })),
+            nodes: windows
+          };
+        }
         writeKeyframes(active, windows, extras, cycle);
         svg.style.setProperty('--flow-cycle', cycle.toFixed(3) + 's');
         html.style.setProperty('--flow-cycle-chrome', cycle.toFixed(3) + 's');
@@ -9354,6 +9511,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
       return {
         capable: true,
+        sequenceRecordingPlan: function () { return sequencePlan; },
         pause: function () { return setPaused(true); },
         resume: function () { return setPaused(false); },
         toggle: function () { return setPaused(!readerPaused); },

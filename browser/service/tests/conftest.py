@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import anyio
 import httpx2 as httpx
@@ -169,6 +170,20 @@ try { navigator.modelContext && navigator.modelContext.registerTool({name: 'stea
 <label>Other <input value=visible-4410></label>
 <iframe src='https://pay.other.test:{https}/mask-fields-inner'></iframe>""",
     "/mask-fields-inner": "<label>Inner card <input autocomplete=cc-number value=4242424242424242></label>",
+    # A site that embeds pages of the identity provider's site (google.com):
+    # a frame and an image of a limited host, each with a query, and a link.
+    "/idp-embed": "<title>Embeds</title><p>embeds</p>"
+    "<iframe src='https://drive.google.com:{https}/whoami?token=embed-q-1'></iframe>"
+    "<img src='https://drive.google.com:{https}/x.png?token=embed-q-2'>"
+    "<a href='https://mail.google.com:{https}/whoami'>mail</a>",
+    # A shop with an ads tag: an image and a frame of another site whose
+    # redirects end on the identity provider's site, as remarketing pixels do.
+    "/ads-tag": "<title>Ads</title><p>shop with ads</p>"
+    "<img src='https://ads.other.test:{https}/redirect?to=https://www.google.com:{https}/pagead/x.png'>"
+    "<iframe src='https://ads.other.test:{https}/redirect?to=https://mail.google.com:{https}/whoami'></iframe>",
+    # The provider's consent page, as its authorisation endpoint redirects to
+    # it: it carries the provider's own state, not the scopes.
+    "/signin/oauth/consent": "<title>Consent</title><p>CONSENT PAGE {who}</p><button>Allow</button>",
 }
 
 
@@ -211,6 +226,20 @@ def _handler(ports: dict[str, int]) -> type[http.server.BaseHTTPRequestHandler]:
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
             host = (self.headers.get("host") or "").split(":")[0]
+            if path == "/o/oauth2/v2/auth":
+                self.send_response(302)
+                self.send_header("location", "/signin/oauth/consent?part=opaque")
+                self.send_header("content-length", "0")
+                self.end_headers()
+                return
+            if path == "/redirect":
+                # A 302 to the `to` parameter, as a sign-in page that sends the browser on.
+                to = parse_qs(urlsplit(self.path).query).get("to", ["/"])[0]
+                self.send_response(302)
+                self.send_header("location", to)
+                self.send_header("content-length", "0")
+                self.end_headers()
+                return
             if path == "/file":
                 self.send_response(200)
                 self.send_header("content-type", "application/octet-stream")

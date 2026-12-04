@@ -21,8 +21,9 @@
 #   with a hook that runs in the shell and not in the editor, and the
 #   environment agent-env gives it (PATH, npm's prefix);
 # - Source Control's git (bin/shell-git): the editor has no git, and the
-#   wrapper runs git in the shell, where a repository's core.fsmonitor runs,
-#   and 30 calls at once all succeed with nothing on stderr;
+#   wrapper runs git in the shell, where a repository's core.fsmonitor does not
+#   run (the terminal's git still runs it), and 30 calls at once all succeed
+#   with nothing on stderr;
 # - what the editor can't do: write its extensions dir, reach the internet,
 #   listen on any port, be reached from the stack network or from the shell
 #   (the gate, as nobody, reaches it only through its socket).
@@ -38,8 +39,9 @@
 #   the image preview (part of the workbench since VS Code 1.144).
 #   Opening the folder must ask nothing; nothing planted may run in the editor;
 #   TypeScript (bundled) must run; the terminal must open in the shell; Source
-#   Control must list the change and commit it without asking anything, its
-#   fsmonitor and hook running in the shell; running a task must ask for trust,
+#   Control must list the change and commit it without asking anything, running
+#   neither its fsmonitor nor its hook (both still run from the terminal, in the
+#   shell); running a task must ask for trust,
 #   which is never given; the preview must render and the planted Markdown must
 #   make no request; the SVG must show as an image and make no request.
 #
@@ -214,8 +216,10 @@ for p in "${pids[@]}"; do wait "$p" || exit 1; done
 ! test -s /tmp/burst.err'
 docker exec "$P-editor" ssh -F /opt/lollo-editor/ssh_config -O exit lollo-code-server-exec 2>/dev/null || true
 expect "30 git calls at once all succeed, quietly" docker exec -w /work/agent-1 "$P-editor" bash -c "$burst"
-expect "the repository's fsmonitor ran in the shell" docker exec "$P-exec" test -e /tmp/fsmonitor-ran
-refuse "and not in the editor" docker exec "$P-editor" test -e /tmp/fsmonitor-ran
+refuse "Source Control did not run the repository's fsmonitor" docker exec "$P-exec" test -e /tmp/fsmonitor-ran
+refuse "nor did the editor" docker exec "$P-editor" test -e /tmp/fsmonitor-ran
+in_shell "git status --porcelain" >/dev/null 2>&1 || true
+expect "the terminal's git runs it, in the shell" docker exec "$P-exec" test -e /tmp/fsmonitor-ran
 in_shell "git config --unset core.fsmonitor"
 
 echo "the editor's limits"
@@ -287,8 +291,8 @@ EOF
 </svg>
 EOF'
   # A change for Source Control to show, and repository config and a hook that run
-  # code: Source Control must run them in the shell. The commit identity is the
-  # repository's, as a person would set it in the terminal.
+  # code: Source Control must run neither, and the terminal both, in the shell.
+  # The commit identity is the repository's, as a person would set it in the terminal.
   in_shell "git config user.name e2e && git config user.email e2e@example.com \
     && echo one >tracked.txt && git add tracked.txt && git commit -q -m tracked && echo two >tracked.txt"
   in_shell "git config core.fsmonitor 'touch /tmp/planted-git-fsmonitor; false' \
@@ -316,10 +320,13 @@ EOF'
   expect "TypeScript runs in the editor (bundled)" running '/opt/code-server/lib/vscode/extensions/node_modules/typescript/lib/tsserver.js' "$P-editor"
   expect "what is typed in the terminal runs in the shell" docker exec "$P-exec" test -e /tmp/typed-in-terminal
   refuse "and not in the editor" docker exec "$P-editor" test -e /tmp/typed-in-terminal
-  expect "Source Control ran the repository's fsmonitor in the shell" docker exec "$P-exec" test -e /tmp/planted-git-fsmonitor
-  expect "Source Control's commit ran its hook in the shell" docker exec "$P-exec" test -e /tmp/planted-git-hook
+  refuse "Source Control did not run the repository's fsmonitor" docker exec "$P-exec" test -e /tmp/planted-git-fsmonitor
+  refuse "Source Control's commit did not run its hook" docker exec "$P-exec" test -e /tmp/planted-git-hook
   subject=$(in_shell "git log -1 --format=%s" 2>/dev/null || true)
   expect "Source Control committed the typed message" test "$subject" = "from source control"
+  in_shell "git commit -q --allow-empty -m terminal" >/dev/null 2>&1 || true
+  expect "a commit from the terminal runs the hook, in the shell" docker exec "$P-exec" test -e /tmp/planted-git-hook
+  expect "and the fsmonitor" docker exec "$P-exec" test -e /tmp/planted-git-fsmonitor
 fi
 
 echo
