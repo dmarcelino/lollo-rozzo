@@ -42,6 +42,6 @@
   ],
   "cards": [
     { "dot": "emerald", "title": "What agents can do", "items": ["Create and edit .docx, .pptx and .xlsx, with tracked changes and comments in Word", "Read, convert, merge, split, rotate, watermark, annotate, redact, fill and encrypt PDFs", "Not included: OCR, editing a PDF's text in place"] },
-    { "dot": "rose", "title": "Limits", "items": ["The path checks stop mistakes, not the agent: it is root in its stack and can read every workspace there", "Gotenberg is the one container on every stack's network"] }
+    { "dot": "rose", "title": "Limits", "items": ["The path checks stop mistakes, not the agent: it is root in its stack and can read every workspace there", "Gotenberg is the one container on the network of every stack with the profile"] }
   ]
 }

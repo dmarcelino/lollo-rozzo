@@ -34,7 +34,7 @@ lolloctl profiles cloudflared,lollo-news-radar   # plus whatever else you run
 lolloctl mcp all                                 # adds the News Radar server to Settings -> MCP
 lolloctl skills all                              # installs the news-radar-sources skill
 ```
-- `profiles` routes `https://<lollo>/news-radar/` to the service on every stack, on the stack's lollo address and its own Access application, and `up` installs the lollo executor in the app-server with News Radar's part on. Dropping the profile removes the route and the container; the data stays on its volume until the stack is removed.
+- `profiles` routes `https://<lollo>/news-radar/` to the service on each stack whose list holds it, on the stack's lollo address and its own Access application, and `up` installs the lollo executor in the app-server with News Radar's part on. Dropping the profile removes the route and the container; the data stays on its volume until the stack is removed.
 - `mcp` registers `news-radar -> http://lollo-news-radar:8000/mcp` in each stack's Settings -> MCP, once per stack (a server the person removed stays removed; `--force` adds it again).
 - **Settings**, in `config.env`, copied into every stack by `up`; an empty value keeps the default:
 

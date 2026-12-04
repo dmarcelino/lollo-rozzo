@@ -32,7 +32,7 @@ The agent never gets the email itself from the trigger, only its id, sender and 
 lolloctl profiles cloudflared,google,lollo-gmail-triggers   # plus whatever else you run
 ```
 - The profile needs `google`; `check` refuses it otherwise. It adds no Google redirect URI: it reuses the account each person connected in Settings -> Google.
-- `profiles` routes `https://<lollo>/gmail-triggers/` to the sidecar on every stack, on the stack's lollo address and its own Access application, and `up` installs the lollo executor in the app-server with Gmail triggers' part on. Dropping the profile removes the route and the container and turns that part off (the executor itself stays while the code editor is on, for its agent list); the rules stay in the stack's state.
+- `profiles` routes `https://<lollo>/gmail-triggers/` to the sidecar on each stack whose list holds it, on the stack's lollo address and its own Access application, and `up` installs the lollo executor in the app-server with Gmail triggers' part on. Dropping the profile removes the route and the container and turns that part off (the executor itself stays while the code editor is on, for its agent list); the rules stay in the stack's state.
 - Rules and pending requests live in `stacks/<name>/state/lollo/gmail-triggers/` and are included in `backup`. Each stack gets a `LOLLO_EXECUTOR_TOKEN` in `stack.env`, generated once; `up` installs it for the executor.
 - Logs: `lolloctl logs <name> lollo-gmail-triggers`; the executor writes `/root/.letta/lollo/executor/executor.log` in the app-server (`lolloctl shell <name> <agent>` can read it).
 
