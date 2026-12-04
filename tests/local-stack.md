@@ -45,6 +45,7 @@ Edit `$D/config.env` (plain `KEY=value` lines):
 - `PROFILES=` the profiles under test, such as `cloudflared,lollo-vault,lollo-pipelock,lollo-news-radar,lollo-browser`
 - `PIPELOCK_HOST=yes` when the model runs on the host (agents then reach `host.docker.internal` through pipelock)
 - `PIPELOCK_DIRECT=team.cloudflareaccess.com`: the BFF fetches Access's keys through pipelock, which refuses private addresses, and the stand-in has one.
+- `PUSH_CONTACT_EMAIL=lollito@example.com`: `add` refuses an empty one.
 
 The curl stub answers every `curl`, so download Lettuce's source first, with the real curl:
 ```bash
@@ -143,9 +144,10 @@ Keep only the services of the profiles under test: an overlay entry for a servic
 
 ### 5. Add the stack
 ```bash
+"$LT/ctl" init </dev/null
 "$LT/ctl" add lollito lollito@example.com
 ```
-`add` makes the canned Cloudflare objects, writes `stacks/lollito/stack.env` (hosts `lollito.lollo.localhost` and `lollito-lollo.lollo.localhost`) and starts the stack; from a clone it builds the sidecar images first, which takes a while. If it stops on a check, fix the cause and run `"$LT/ctl" up lollito`. `cloudflared` restarting over and over on its fake token is expected. Then start the Access stand-in on the stack's network under Access's name:
+`init` fills `config.env`'s Cloudflare ids from the stubs (`acc1`, `zone1`, team `team`), which `add` needs, and looks up whether Lettuce publishes its images for the engine's platform (only `linux/amd64` today; elsewhere `add` builds them too). `add` makes the canned Cloudflare objects, writes `stacks/lollito/stack.env` (hosts `lollito.lollo.localhost` and `lollito-lollo.lollo.localhost`) and starts the stack; from a clone it builds the sidecar images first, which takes a while. If it stops on a check, fix the cause and run `"$LT/ctl" up lollito`. `cloudflared` restarting over and over on its fake token is expected. Then start the Access stand-in on the stack's network under Access's name:
 ```bash
 docker run -d --name lollito-access --network lollo-lollito_default --network-alias team.cloudflareaccess.com \
   -v "$LT/fake:/f:ro" lollito-tools python3 -I /f/access.py

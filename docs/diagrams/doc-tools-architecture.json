@@ -403,7 +403,7 @@
       "title": "Not a boundary",
       "items": [
         "The servers' workspace jail stops mistakes, not agents: agents are root in the same container",
-        "Gotenberg is the one container on every stack's doc-tools network"
+        "Gotenberg is the one container on the doc-tools network of every stack with the profile"
       ]
     }
   ]

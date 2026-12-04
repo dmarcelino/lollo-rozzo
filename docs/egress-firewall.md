@@ -137,7 +137,8 @@ pipelock lacks them. A stack you add reaches the other stacks' lists at their ne
 ## What stops working
 - **The Telegram channel.** Its client ignores the proxy, so it cannot reach Telegram through
   pipelock: `lolloctl profiles` and `up` refuse the `telegram` profile together with
-  `lollo-pipelock` until it can ([tracking issue](https://github.com/dmarcelino/lollo-rozzo/issues/111)). Keep one of the two.
+  `lollo-pipelock` until it can ([tracking issue](https://github.com/dmarcelino/lollo-rozzo/issues/111)). Keep one of the two;
+  since each stack has its own list, only the stack that needs Telegram has to go without pipelock.
 - **Lettuce's remote pi worker.** The BFF runs it over SSH, and Lettuce's BFF image has no tool
   to open the pipelock tunnel yet, so its runs fail while the profile is on. lolloctl cannot see
   whether you use it. The fix belongs in Lettuce's image; once it lands, the SSH setting above
@@ -154,7 +155,10 @@ pipelock lacks them. A stack you add reaches the other stacks' lists at their ne
 New installs have it on: the example `config.env` sets
 `PROFILES=cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock`, the list Lettuce
 suggests plus the vault and pipelock, so every stack starts with pipelock as its agents' only
-way out, recording where they connect and refusing private addresses. What that costs:
+way out, recording where they connect and refusing private addresses. It also sets
+`REQUIRED_PROFILES=cloudflared,lollo-pipelock`, the host minimum: a stack given a list of its own
+(`lolloctl profiles <name> <list>`) keeps pipelock too, and `profiles` and `up` refuse a list
+without it. What that costs:
 - **A slower first `up` from a clone.** `up` builds the image (`pipelock/Dockerfile`) from
   pipelock's source at a pinned release, without its separately licensed enterprise code; a
   release pulls it instead.
@@ -162,19 +166,24 @@ way out, recording where they connect and refusing private addresses. What that 
   model server on the Docker host until you set `PIPELOCK_HOST=yes` (see "A model server or a
   machine on your network").
 - **While pipelock is down, model calls and web requests stop** (see "What stops working").
-- **`telegram` and `pi` cannot run beside it yet**: to use either, drop `lollo-pipelock` with
-  `lolloctl profiles`.
+- **`telegram` and `pi` cannot run beside it yet**: to use either on one stack, remove
+  `lollo-pipelock` from `REQUIRED_PROFILES` in `config.env`, then give that stack a list without
+  it, `lolloctl profiles <name> <list>`; the other stacks keep pipelock.
 
 `lolloctl apply` installs the `fetching-web-pages` skill with the others (`lolloctl skills all`);
 the profile alone does not.
 
-An existing install keeps its list: `lolloctl` never rewrites a `config.env` you have. To turn
-it on, list the machines on your network that agents use in `PIPELOCK_DIRECT` first (see below;
-until then they are refused), then:
+An existing install keeps its list: `lolloctl` never rewrites a `config.env` you have, nor adds
+a minimum to it. To turn it on, list the machines on your network that agents use in
+`PIPELOCK_DIRECT` first (see below; until then they are refused), then:
 ```bash
 lolloctl profiles cloudflared,search,lollo-pipelock   # your current list plus lollo-pipelock
 lolloctl skills all                             # installs the fetching-web-pages skill
 ```
+That changes the default, which every stack without a list of its own runs; give each stack that
+has one its list with `lolloctl profiles <name> <list>` (`lolloctl profiles` shows them). To keep
+it on every stack from then on, add `REQUIRED_PROFILES=cloudflared,lollo-pipelock` to
+`config.env`.
 The first start creates the stack's receipt signing key. Turning the profile on or off recreates
 the app-server and its neighbours, never the vault. Dropping the profile gives the app-server
 its direct route back, removes the container and the proxy settings, and keeps the receipts.

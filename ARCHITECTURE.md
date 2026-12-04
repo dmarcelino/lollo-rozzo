@@ -36,7 +36,7 @@ Both applications share the stack's Access policy, so `lolloctl users` changes w
 | `lollo-browser-engine` | [browser/engine/](browser/README.md) | `lollo-browser` | `browser` | none (tmpfs `/tmp` only); our seccomp profile |
 | `lollo-browser-pipelock` | [pipelock/](pipelock/README.md) (`PIPELOCK_ROLE=browser`) | `lollo-browser` | `browser`, `default` | `browser-pipelock-data` |
 | `lollo-notifications` | [notifications/](notifications/README.md) | `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers` or `lollo-news-radar` (none of its own) | `default` | `notifications-data` |
-| `gotenberg` (project `lollo_shared`, one per host) | [compose/shared/](compose/README.md) | `lollo-doc-tools` | its own internal network and each stack's `lollo-doc-tools-<name>` | none |
+| `gotenberg` (project `lollo_shared`, one per host) | [compose/shared/](compose/README.md) | `lollo-doc-tools` (on any stack) | its own internal network and the `lollo-doc-tools-<name>` of each stack with the profile | none |
 
 `state/` is `stacks/<name>/state/` on the host. Every service runs with `no-new-privileges` and a memory cap ([compose/hardening.yml](compose/hardening.yml)); every container in the app-server's namespace, and every upstream helper on the stack network (`cloudflared`, `searxng`, `ddg-mcp`, `google-mcp`), drops `NET_RAW`; the lollo's services, the code editor, pipelock and the browser's engine are read-only with every capability dropped (the engine keeps Chromium's sandbox with a seccomp profile of ours, `browser/engine/seccomp.json`, instead of a capability). The code editor's shell is the exception: it is as strong as an agent, so it keeps Docker's default capabilities but `NET_RAW` and a writable root. [compose/README.md](compose/README.md) describes each overlay, and `lolloctl check` refuses a stack that departs from this table ([CONTRIBUTING.md](CONTRIBUTING.md#what-check_stack-enforces)).
 
@@ -94,7 +94,7 @@ Named volumes of a stack are deleted with it by `lolloctl remove` (`compose down
 | The editor | the shell | SSH, for terminals and every git call |
 
 ## How a stack is assembled
-Each stack runs as Compose project `lollo-<name>` with `--env-file stacks/<name>/stack.env`: Lettuce's own `upstream/<LETTUCE_REF>/docker/compose.yml` (both in the data directory, below), then this repo's overlays, merged in a fixed order by the `compose` wrapper. [compose/README.md](compose/README.md) lists each file in that order, when it is merged and what it does. With `lollo-doc-tools`, the host also runs the Compose project `lollo_shared` (one Gotenberg for every stack). [CONTRIBUTING.md](CONTRIBUTING.md) covers working on the repo.
+Each stack runs as Compose project `lollo-<name>` with `--env-file stacks/<name>/stack.env`: Lettuce's own `upstream/<LETTUCE_REF>/docker/compose.yml` (both in the data directory, below), then this repo's overlays, merged in a fixed order by the `compose` wrapper. [compose/README.md](compose/README.md) lists each file in that order, when it is merged and what it does. While any stack has `lollo-doc-tools`, the host also runs the Compose project `lollo_shared` (one Gotenberg for every stack with the profile). [CONTRIBUTING.md](CONTRIBUTING.md) covers working on the repo.
 
 ## What lives where
 | Path | What |
