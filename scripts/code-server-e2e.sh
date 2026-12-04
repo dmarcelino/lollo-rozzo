@@ -57,7 +57,7 @@ APP=$(sed -nE 's#^LETTUCE_REPO=https://github.com/([^/]+)/.*#\1#p' "$ROOT/config
 APP=ghcr.io/$APP/lettuce-app-server:$(sed -n 's/^LETTUCE_REF=//p' "$ROOT/config.env.example")
 BROWSER=0
 KEEP=0
-DEBIAN=debian:12-slim
+DEBIAN=debian:13-slim
 PLAYWRIGHT=mcr.microsoft.com/playwright/python:v1.63.0-noble
 while (($#)); do
   case $1 in
