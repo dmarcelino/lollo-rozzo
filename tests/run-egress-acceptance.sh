@@ -309,7 +309,7 @@ render() {
     docker compose -p lollo-alfred --project-directory "$tmp/up/docker" -f "$tmp/up/docker/compose.yml" \
     -f "$ROOT/compose/hardening.yml" -f "$ROOT/compose/multi.yml" -f "$ROOT/compose/networks.yml" \
     -f "$ROOT/compose/vault.yml" -f "$ROOT/compose/gmail-triggers.yml" -f "$ROOT/compose/news-radar.yml" \
-    -f "$ROOT/compose/pipelock.yml" -f "$ROOT/compose/code-server.yml" -f "$ROOT/compose/browser.yml" \
+    -f "$ROOT/compose/pipelock.yml" -f "$ROOT/compose/code-server.yml" -f "$ROOT/compose/outlook.yml" -f "$ROOT/compose/browser.yml" \
     -f "$ROOT/compose/notifications.yml" -f "$ROOT/compose/landing.yml" "${extra[@]}" \
     --env-file "$tmp/stack.env" config --format json 2>/dev/null
 }

@@ -37,6 +37,8 @@ services:
     networks: [default, agents]
   lollo-news-radar:
     networks: [default, agents]
+  lollo-outlook:
+    networks: [default, agents]
   lollo-browser:
     networks: [default, agents]
   landing:

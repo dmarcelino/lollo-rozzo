@@ -34,7 +34,7 @@ An interactive version, [egress-firewall-architecture.html](../docs/diagrams/egr
 - **Volumes:** `pipelock-data` and `browser-pipelock-data` (`lollo-<name>_...`) hold each instance's signing key and receipts. They outlive their profile; `remove` deletes them with the stack (`compose down -v`).
 - **Proxy settings** (`compose/pipelock-proxy.yml`), merged by the `compose` wrapper (`lib/common.sh`) only with the profile:
   - **Proxy variables:** `HTTPS_PROXY`, `HTTP_PROXY` and their lowercase forms set to `http://lollo-pipelock:8888` on the app-server, the BFF, channel-gateway, `ddg-mcp` and `searxng`. `NODE_USE_ENV_PROXY=1` on the app-server and channel-gateway (Node); the BFF's Bun follows the variables without it.
-  - **`NO_PROXY`:** a hand-kept list of the services agents call inside the stack (`lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-browser`, `landing`, the search sidecars, `google-mcp`, `gotenberg`, `lollo-pipelock`, localhost). Nothing outside the stack is in it: from the namespace, `host.docker.internal` and the operator's private destinations are reachable only through pipelock.
+  - **`NO_PROXY`:** a hand-kept list of the services agents call inside the stack (`lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-outlook`, `lollo-browser`, `landing`, the search sidecars, `google-mcp`, `gotenberg`, `lollo-pipelock`, localhost). Nothing outside the stack is in it: from the namespace, `host.docker.internal` and the operator's private destinations are reachable only through pipelock.
   - **SSH drop-in:** `/etc/ssh/ssh_config.d/lollo-egress.conf` on the app-server and the BFF, with `ProxyCommand nc -X connect -x lollo-pipelock:8888 %h %p`, so SSH and git over SSH go through a CONNECT tunnel.
   - **News Radar:** `NEWS_RADAR_PROXY`.
   - **App-server networks:** `agents` and `lettuce-ingress` only (`!override`).
@@ -96,7 +96,7 @@ lolloctl computes the variable, never `stack.env`, so nothing written into the s
 ### `NO_PROXY` lists every service called inside the stack
 `NO_PROXY` in `compose/pipelock-proxy.yml` is a hand-kept list. A service that agents or the executor call inside the stack (a new lollo sidecar, a new upstream service) goes in it, and on the `agents` network, or the namespace cannot reach it at all.
 
-`check_pipelock` requires `lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-browser` and `landing` in it, so pipelock never sees the vault's values (which agents also pipe into `lollo-browser`'s tools) or the executor's token.
+`check_pipelock` requires `lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-outlook`, `lollo-browser` and `landing` in it, so pipelock never sees the vault's values (which agents also pipe into `lollo-browser`'s tools) the executor's token or Outlook's mail.
 
 ### Its key and receipts stay on its volume
 Each instance's signing key and receipts live only on its own volume, `pipelock-data` or `browser-pipelock-data`. The entrypoint generates the key once, and lolloctl never rotates it. Nothing else mounts either volume but `backup`'s and `receipts`' one-off containers, read-only.

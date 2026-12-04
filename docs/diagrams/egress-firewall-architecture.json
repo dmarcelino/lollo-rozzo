@@ -111,7 +111,7 @@
       "id": "services",
       "type": "backend",
       "label": "services agents call",
-      "sublabel": "vault, triggers, news-radar, browser, landing",
+      "sublabel": "vault, triggers, radar, outlook, browser, landing",
       "tag": "agents network",
       "pos": [
         40,
@@ -463,7 +463,7 @@
       "items": [
         "Checks hosts, not content: no TLS interception, so data sent to an allowed public site is recorded, not stopped",
         "Ports in PIPELOCK_DIRECT are not enforced: a listed host is reachable on any port",
-        "The services agents call inside the stack are reached directly on the agents network, so pipelock never sees the vault's values or the executor's token",
+        "The services agents call inside the stack are reached directly on the agents network, so pipelock never sees the vault's values, the executor's token or Outlook's mail; lollo-outlook calls Microsoft directly, never through pipelock",
         "Telegram is refused with lollo-pipelock (its client ignores the proxy); the BFF's remote pi worker cannot connect until Lettuce ships nc (issue #111)",
         "Without the lollo-pipelock profile none of this applies: the app-server keeps the default network and no proxy is set. New installs start with the profile on; lolloctl status, up and check warn about a stack with the vault, Google, Gmail triggers or News Radar but without it"
       ]

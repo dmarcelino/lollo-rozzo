@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "f9102cf420716fbe184a5c4056390d6b6fd63a87"
+      "revision": "9c5fef595d64922b55f450d976e5e6147a5c388b"
     }
   },
   "components": [
@@ -91,19 +91,19 @@
       ],
       "size": [
         120,
-        902
+        1022
       ],
       "sources": [
         {
           "path": "lib/cloudflare.sh",
           "line": 114,
-          "end_line": 129,
+          "end_line": 130,
           "label": "lollo host routes"
         },
         {
           "path": "lib/cloudflare.sh",
-          "line": 164,
-          "end_line": 188,
+          "line": 165,
+          "end_line": 189,
           "label": "tunnel ingress"
         },
         {
@@ -135,8 +135,8 @@
         },
         {
           "path": "compose/pipelock-proxy.yml",
-          "line": 92,
-          "end_line": 94,
+          "line": 94,
+          "end_line": 96,
           "label": "proxied by pipelock"
         }
       ]
@@ -191,8 +191,8 @@
         },
         {
           "path": "lolloctl",
-          "line": 401,
-          "end_line": 411,
+          "line": 415,
+          "end_line": 425,
           "label": "sync_executor"
         },
         {
@@ -224,8 +224,8 @@
         },
         {
           "path": "compose/pipelock-proxy.yml",
-          "line": 89,
-          "end_line": 91,
+          "line": 91,
+          "end_line": 93,
           "label": "proxied by pipelock"
         }
       ]
@@ -329,8 +329,8 @@
         },
         {
           "path": "lolloctl",
-          "line": 532,
-          "end_line": 539,
+          "line": 547,
+          "end_line": 554,
           "label": "image lolloctl builds"
         }
       ]
@@ -456,6 +456,34 @@
       ]
     },
     {
+      "id": "outlook",
+      "type": "security",
+      "label": "lollo-outlook",
+      "sublabel": "/outlook/, outlook-data",
+      "pos": [
+        560,
+        980
+      ],
+      "size": [
+        170,
+        62
+      ],
+      "sources": [
+        {
+          "path": "compose/outlook.yml",
+          "line": 1,
+          "end_line": 63,
+          "label": "service, hardening and volume"
+        },
+        {
+          "path": "outlook/src/lollo_outlook/mcp_tools.py",
+          "line": 182,
+          "end_line": 205,
+          "label": "every tool checks the policy"
+        }
+      ]
+    },
+    {
       "id": "engine",
       "type": "backend",
       "label": "lollo-browser-engine",
@@ -512,7 +540,7 @@
       "sublabel": "/code-server/ gate",
       "pos": [
         560,
-        980
+        1100
       ],
       "size": [
         170,
@@ -534,7 +562,7 @@
       "sublabel": "socket only, no port",
       "pos": [
         560,
-        1100
+        1220
       ],
       "size": [
         170,
@@ -556,7 +584,7 @@
       "sublabel": "SSH in, code-egress out",
       "pos": [
         560,
-        1220
+        1340
       ],
       "size": [
         170,
@@ -578,7 +606,7 @@
       "sublabel": "letta-home, workspaces",
       "pos": [
         840,
-        1220
+        1340
       ],
       "size": [
         150,
@@ -587,9 +615,9 @@
       "sources": [
         {
           "path": "docs/architecture.md",
-          "line": 54,
+          "line": 55,
           "label": "the stack's data",
-          "end_line": 76
+          "end_line": 77
         },
         {
           "path": "compose/code-server.yml",
@@ -629,6 +657,7 @@
         "lollo-browser",
         "gmail",
         "news-radar",
+        "outlook",
         "gate"
       ],
       "pad": 14
@@ -710,6 +739,10 @@
     },
     {
       "from": "cloudflared",
+      "to": "outlook"
+    },
+    {
+      "from": "cloudflared",
       "to": "lollo-browser"
     },
     {
@@ -763,6 +796,12 @@
     {
       "from": "appserver",
       "to": "lollo-browser",
+      "label": "/mcp",
+      "variant": "security"
+    },
+    {
+      "from": "appserver",
+      "to": "outlook",
       "label": "/mcp",
       "variant": "security"
     },
@@ -851,6 +890,7 @@
         "The code editor runs nothing agents wrote; its terminals are SSH sessions into the shell, which is no stronger than an agent.",
         "With lollo-pipelock, the app-server's namespace is on internal networks only and lollo-pipelock is its one way out, SSH included; the browser's engine leaves only through its own pipelock, which reaches no private host.",
         "lollo-news-radar fetches public websites through lollo-pipelock, public addresses only (not drawn).",
+        "lollo-outlook calls Microsoft Graph directly, never through pipelock (not drawn).",
         "Chromium's sandbox stays on in the browser's engine, which holds no data and obeys only lollo-browser."
       ]
     },
@@ -858,7 +898,7 @@
       "dot": "amber",
       "title": "Volumes not drawn",
       "items": [
-        "vault-data: only lollo-vault. pipelock-data: only lollo-pipelock. browser-pipelock-data: only lollo-browser-pipelock. news-radar-data: only lollo-news-radar. notifications-data: only lollo-notifications. browser-data: only lollo-browser, never backed up.",
+        "vault-data: only lollo-vault. pipelock-data: only lollo-pipelock. browser-pipelock-data: only lollo-browser-pipelock. news-radar-data: only lollo-news-radar. outlook-data: only lollo-outlook. notifications-data: only lollo-notifications. browser-data: only lollo-browser, never backed up.",
         "google-creds: the BFF, google-mcp, and lollo-gmail-triggers read-only.",
         "code-server-sock, code-server-data, code-exec-keys: only the code editor's services.",
         "state/lollo/gmail-triggers: only lollo-gmail-triggers, outside every app-server mount."
