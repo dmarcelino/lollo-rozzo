@@ -8,7 +8,7 @@ requires-python = ">=3.14"
 # 1.28.x, not 2.0: 2.0 was days old when this was written.
 dependencies = [
   "mcp==2.3.0",
-  "pymupdf==1.28.2",
+  "pymupdf==2.2",
   "pypdf[crypto]==6.21.4",
   "httpx==0.29.0",
 ]
