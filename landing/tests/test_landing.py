@@ -324,17 +324,15 @@ def test_without_the_editor_no_list_is_asked_for_or_shown(landing_for):
     assert not landing.wanted()
 
 
-APPS = "https://alfred-apps.example.com"
-
-
-def test_with_mini_apps_on_the_page_links_to_its_own_host(landing_for):
-    page = landing_for("lollo-vault", apps_origin=APPS).page().text
-    assert page.count(f'href="{APPS}/"') == 1 and ">Mini Apps</span>" in page
-    # Alone, it is still a feature to list.
-    page = landing_for("", apps_origin=APPS).page().text
-    assert f'href="{APPS}/"' in page and "No lollo features" not in page
+def test_with_mini_apps_on_the_page_links_to_its_owner_pages(landing_for):
+    # Its owner pages are a lollo page; the apps themselves run on their own host.
+    page = landing_for("lollo-vault,lollo-mini-apps").page().text
+    assert page.count('href="/mini-apps/"') == 1 and ">Mini Apps</span>" in page and "-apps." not in page
+    # Alone, it is still a feature to list, and a sender: the notifications page is linked.
+    page = landing_for("lollo-mini-apps").page().text
+    assert 'href="/mini-apps/"' in page and "No lollo features" not in page and 'href="/notifications/"' in page
 
 
 def test_without_mini_apps_there_is_no_link(landing_for):
     page = landing_for("lollo-vault").page().text
-    assert "Mini Apps" not in page and "-apps." not in page
+    assert "Mini Apps" not in page and "/mini-apps/" not in page

@@ -6,17 +6,19 @@
   <meta name="theme-color" content="#e7eaf0">
   <meta name="color-scheme" content="light">
   <title>{% block title %}Mini Apps{% endblock %} - Lollo Rozzo</title>
-  <link rel="icon" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/lollo.css">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="icon" href="{{ root }}/static/icon-192.png">
+  <link rel="stylesheet" href="{{ root }}/static/lollo.css">
+  <link rel="stylesheet" href="{{ root }}/static/app.css">
+  {# The lollo host's one web app manifest (landing), on the owner pages only: the apps host has none. #}
+  {% if root %}<link rel="manifest" href="/assets/manifest.webmanifest" crossorigin="use-credentials">{% endif %}
   {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
   {% block topbar %}
   <header class="topbar">
     <div class="topbar-inner">
-      <img class="app-icon" src="/static/icon-192.png" width="28" height="28" alt="">
-      <a class="title" href="/">Mini Apps</a>
+      <img class="app-icon" src="{{ root }}/static/icon-192.png" width="28" height="28" alt="">
+      <a class="title" href="{{ root }}/">Mini Apps</a>
     </div>
   </header>
   {% endblock %}

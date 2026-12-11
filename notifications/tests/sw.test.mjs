@@ -67,7 +67,7 @@ function openWindow(url, { controlled = true } = {}) {
 
 test("a link under a known lollo prefix opens as it is", () => {
   const { context } = worker();
-  for (const link of ["/vault/r/abc", "/browser/h/42?x=1#top", "/gmail-triggers/r/1", "/news-radar/#m-3", "/notifications/"]) {
+  for (const link of ["/vault/r/abc", "/browser/h/42?x=1#top", "/gmail-triggers/r/1", "/news-radar/#m-3", "/mini-apps/requests", "/notifications/"]) {
     assert.equal(context.tapTarget(link, ORIGIN), `${ORIGIN}${link}`);
   }
 });
@@ -79,6 +79,8 @@ test("any other link opens the landing page", () => {
     "/code-server/",
     "/gmail-triggers",
     "/news-radarx/",
+    "/mini-apps",
+    "/mini-appsx/",
     "/vaultx/",
     "/vault",
     "/vault/../code-server/",

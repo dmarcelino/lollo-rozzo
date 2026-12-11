@@ -236,19 +236,29 @@ route_stack() {
   cf_app_update "$acc" "$(env_get "$f" CF_LOLLO_APP_ID)" "lollo-$1-pages" "$(env_get "$f" LOLLO_HOSTNAME)" \
     "$(cfg CF_GOOGLE_IDP_ID)" "$(cfg ACCESS_SESSION_DURATION)" "$(env_get "$f" CF_ACCESS_POLICY_ID)" || return 1
   [[ -n $(env_get "$f" CF_APPS_APP_ID) ]] || return 0
-  cf_open_policy_update "$acc" "$(env_get "$f" CF_APPS_POLICY_ID)" "lollo-$1-apps" "$(cfg CF_GOOGLE_IDP_ID)" || return 1
+  cf_open_policy_update "$acc" "$(env_get "$f" CF_APPS_POLICY_ID)" "lollo-$1-apps" "$(apps_login_methods)" || return 1
   cf_app_update "$acc" "$(env_get "$f" CF_APPS_APP_ID)" "lollo-$1-apps" "$(env_get "$f" APPS_HOSTNAME)" \
-    "$(cfg CF_GOOGLE_IDP_ID)" "$(cfg ACCESS_SESSION_DURATION)" "$(env_get "$f" CF_APPS_POLICY_ID)"
+    "$(apps_login_methods)" "$(cfg ACCESS_SESSION_DURATION)" "$(env_get "$f" CF_APPS_POLICY_ID)"
 }
 
 # ── the apps host ───────────────────────────────────────────────────────────
 # With lollo-mini-apps, a stack has a third hostname, <label>-apps.<domain>,
 # for Mini Apps, with an Access application and a policy of its own that let
-# in anyone who signs in with Google: Mini Apps decides per app who may view,
+# in anyone who signs in with Google, or with a one-time PIN when the account
+# has that login method (apps_login_methods): Mini Apps decides per app who may view,
 # edit or own it, and every other service refuses this audience. It is made
 # the first time the stack's list gains the profile (add, profiles, apply),
 # before check_stack, which needs its audience; it is kept when the profile
 # goes (the tunnel then answers it with 404), and `remove` deletes it.
+
+# apps_login_methods -> the apps host's login methods, comma-separated: Google,
+# and the one-time PIN when `init` found it (CF_OTP_IDP_ID). Lettuce's host and
+# the lollo host keep Google alone.
+apps_login_methods() {
+  local otp
+  otp=$(cfg CF_OTP_IDP_ID)
+  printf '%s\n' "$(cfg CF_GOOGLE_IDP_ID)${otp:+,$otp}"
+}
 
 # create_apps_access NAME -> the apps host's name, policy and Access
 # application, each unless it exists, each id stored as soon as it does
@@ -263,11 +273,11 @@ create_apps_access() {
     env_set "$f" APPS_ORIGIN "https://$host"
   fi
   if [[ -z $(env_get "$f" CF_APPS_POLICY_ID) ]]; then
-    id=$(cf_open_policy_create "$acc" "lollo-$1-apps" "$(cfg CF_GOOGLE_IDP_ID)") || return 1
+    id=$(cf_open_policy_create "$acc" "lollo-$1-apps" "$(apps_login_methods)") || return 1
     env_set "$f" CF_APPS_POLICY_ID "$id"
   fi
   if [[ -z $(env_get "$f" CF_APPS_APP_ID) ]]; then
-    pair=$(cf_app_create "$acc" "lollo-$1-apps" "$(env_get "$f" APPS_HOSTNAME)" "$(cfg CF_GOOGLE_IDP_ID)" \
+    pair=$(cf_app_create "$acc" "lollo-$1-apps" "$(env_get "$f" APPS_HOSTNAME)" "$(apps_login_methods)" \
       "$(cfg ACCESS_SESSION_DURATION)" "$(env_get "$f" CF_APPS_POLICY_ID)") || return 1
     env_set "$f" CF_APPS_APP_ID "${pair%% *}"
     env_set "$f" CF_APPS_AUD "${pair#* }"
@@ -987,7 +997,7 @@ cmd_init() {
 # token can see, in order, stops at the first one missing with its step number,
 # and caches the ids lolloctl needs in config.env
 init_cloudflare() {
-  local f zone acc team idp status missing=()
+  local f zone acc team idp otp status missing=()
   f=$(token_file)
   [[ -f $f ]] || die "no Cloudflare API token at $f (docs/cloudflare-setup.md, step 5)"
   [[ $(file_mode "$f") == 600 ]] || die "the API token file must be mode 600 (chmod 600 $f)"
@@ -1008,8 +1018,13 @@ init_cloudflare() {
   team=$(cf_team "$acc") ||
     die "could not read the Zero Trust organization: the token needs Access: Organizations, Identity Providers, and Groups Read (docs/cloudflare-setup.md, step 5)"
   [[ -n $team ]] || die "no Zero Trust organization yet (docs/cloudflare-setup.md, step 3)"
-  idp=$(cf_google_idp "$acc") || die "could not list Access login methods (docs/cloudflare-setup.md, step 5)"
-  [[ -n $idp ]] || die "no Google login method in Zero Trust (docs/cloudflare-setup.md, step 4)"
+  idp=$(cf_login_methods "$acc") || die "could not list Access login methods (docs/cloudflare-setup.md, step 5)"
+  otp=${idp#* } idp=${idp%% *}
+  [[ $idp != - ]] || die "no Google login method in Zero Trust (docs/cloudflare-setup.md, step 4)"
+  if [[ $otp == - ]]; then
+    otp=""
+    info "no one-time PIN login method: Mini Apps' guests need a Google account (docs/cloudflare-setup.md, step 4.5)"
+  fi
 
   # The rest of the token's scopes, each by a read of what it covers. A write
   # scope cannot be checked without writing; its read is the best sign.
@@ -1023,6 +1038,7 @@ init_cloudflare() {
   env_set "$f" CF_ACCOUNT_ID "$acc"
   env_set "$f" CF_TEAM_DOMAIN "$team"
   env_set "$f" CF_GOOGLE_IDP_ID "$idp"
+  env_set "$f" CF_OTP_IDP_ID "$otp"
 }
 
 cmd_add() {

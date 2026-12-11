@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Restore version {{ plan.version }}{% endblock %}
 {% block content %}
-<p class="crumb"><a href="/a/{{ app.id }}/manage">{{ app.name }}</a></p>
+<p class="crumb"><a href="{{ root }}/a/{{ app.id }}">{{ app.name }}</a></p>
 <h1>Restore version {{ plan.version }}</h1>
 {% if plan.kind == "refused" %}
 <div class="banner bad" role="alert"><p>{{ plan.reason }}</p></div>
@@ -15,10 +15,10 @@
   <p>Version {{ plan.version }} works with the data as it was then. Every change made since, to the shared data and to the own data of {{ plan.people }} {{ "person" if plan.people == 1 else "people" }}, is replaced. Today's data is kept as a copy first, so restoring the newest version can bring it back.</p>
 </div>
 {% endif %}
-<form method="post" action="/a/{{ app.id }}/restore/{{ plan.version }}">
+<form method="post" action="{{ root }}/a/{{ app.id }}/restore/{{ plan.version }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if plan.snapshot %}<input type="hidden" name="snapshot" value="{{ plan.snapshot }}">{% endif %}
-  <div class="form-actions"><a class="button ghost" href="/a/{{ app.id }}/manage">Cancel</a><button class="button" type="submit">Restore version {{ plan.version }}</button></div>
+  <div class="form-actions"><a class="button ghost" href="{{ root }}/a/{{ app.id }}">Cancel</a><button class="button" type="submit">Restore version {{ plan.version }}</button></div>
 </form>
 {% endif %}
 {% endblock %}

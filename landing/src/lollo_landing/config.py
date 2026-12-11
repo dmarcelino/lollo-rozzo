@@ -36,9 +36,6 @@ class Settings:
     lollo_profiles: tuple[str, ...]
     # The executor's bearer token, LOLLO_EXECUTOR_TOKEN (compose passes it from stack.env).
     executor_token: str = field(repr=False)
-    # Mini Apps' own origin, on its own host, while its profile is on (lolloctl's
-    # LOLLO_APPS_ORIGIN); empty otherwise. The page only links to it.
-    apps_origin: str = ""
 
     @property
     def lists_agents(self) -> bool:
@@ -69,7 +66,6 @@ class Settings:
         if not EXECUTOR_TOKEN.fullmatch(token):
             raise ConfigError("LOLLO_EXECUTOR_TOKEN must be 64 lowercase hex characters")
         names = (p.strip() for p in env.get("LOLLO_PROFILES", "").split(","))
-        apps = origin("APPS_ORIGIN") if env.get("APPS_ORIGIN", "").strip() else ""
         return cls(
             team_domain=team,
             audience=required("CF_ACCESS_AUD"),
@@ -79,5 +75,4 @@ class Settings:
             lettuce_origin=origin("LETTUCE_ORIGIN"),
             lollo_profiles=tuple(dict.fromkeys(p for p in names if PROFILE.fullmatch(p))),
             executor_token=token,
-            apps_origin=apps,
         )

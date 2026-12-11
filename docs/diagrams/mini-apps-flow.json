@@ -2,7 +2,7 @@
   "schema_version": 1,
   "diagram_type": "sequence",
   "meta": {
-    "title": "Mini Apps: from a request in chat to an app people open and share",
+    "title": "Mini Apps: from a request in chat to an app people open, share and ask for",
     "output": "docs/diagrams/mini-apps-flow.html",
     "locale": "en",
     "quality_profile": "showcase",
@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "405d9d1a29ad15cf07c7c5ee3b5ccb756b7dc34e"
+      "revision": "7d8a90f427ff875909f94e7ae88844d25d586fd4"
     }
   },
   "participants": [
@@ -19,13 +19,13 @@
       "type": "external",
       "icon": "person",
       "label": "You",
-      "sublabel": "chat, and the app's page",
+      "sublabel": "chat, your app pages, the app",
       "sources": [
         {
           "path": "docs/mini-apps.md",
           "line": 12,
           "label": "using it",
-          "end_line": 18
+          "end_line": 19
         }
       ]
     },
@@ -47,12 +47,17 @@
       "id": "service",
       "type": "backend",
       "label": "Mini Apps",
-      "sublabel": "<name>-apps.<domain>",
+      "sublabel": "apps host, and /mini-apps/",
       "sources": [
         {
           "path": "docs/mini-apps.md",
-          "line": 43,
+          "line": 44,
           "label": "its own host"
+        },
+        {
+          "path": "docs/mini-apps.md",
+          "line": 59,
+          "label": "owners manage on the lollo host"
         }
       ]
     },
@@ -78,9 +83,9 @@
       "sources": [
         {
           "path": "docs/mini-apps.md",
-          "line": 52,
+          "line": 55,
           "label": "run as untrusted",
-          "end_line": 53
+          "end_line": 56
         }
       ]
     },
@@ -88,13 +93,18 @@
       "id": "others",
       "type": "external",
       "icon": "person",
-      "label": "People you share with",
-      "sublabel": "any Google account",
+      "label": "Other people",
+      "sublabel": "Google, or a code by email",
       "sources": [
         {
           "path": "docs/mini-apps.md",
           "line": 15,
           "label": "share it"
+        },
+        {
+          "path": "docs/mini-apps.md",
+          "line": 16,
+          "label": "answer access requests"
         }
       ]
     }
@@ -117,7 +127,12 @@
     },
     {
       "from": 695,
-      "to": 875,
+      "to": 900,
+      "label": "Someone asks for access"
+    },
+    {
+      "from": 915,
+      "to": 1095,
       "label": "A new version of a shared app"
     }
   ],
@@ -159,7 +174,7 @@
       "from": "service",
       "to": "shell",
       "y": 355,
-      "label": "our page: bar, Manage, the frame",
+      "label": "our page: bar, Manage link, the frame",
       "variant": "return"
     },
     {
@@ -199,8 +214,9 @@
       "from": "you",
       "to": "service",
       "y": 570,
-      "label": "Manage -> Sharing: email, view or edit",
-      "variant": "security"
+      "label": "/mini-apps/ on your lollo host: email, view or edit",
+      "variant": "security",
+      "note": "owners only, with the lollo's sign-in"
     },
     {
       "id": "use",
@@ -219,10 +235,44 @@
       "variant": "return"
     },
     {
+      "id": "ask-access",
+      "from": "others",
+      "to": "service",
+      "y": 715,
+      "label": "No access -> Request access",
+      "variant": "security",
+      "note": "same page whether the app exists or not"
+    },
+    {
+      "id": "sent",
+      "from": "service",
+      "to": "others",
+      "y": 775,
+      "label": "\"Request sent\", always the same answer",
+      "variant": "return"
+    },
+    {
+      "id": "notify",
+      "from": "service",
+      "to": "you",
+      "y": 815,
+      "label": "a notification: who asks for which app",
+      "note": "only for a real app; one an hour"
+    },
+    {
+      "id": "approve",
+      "from": "you",
+      "to": "service",
+      "y": 875,
+      "label": "/mini-apps/requests: approve as viewer or editor",
+      "variant": "emphasis",
+      "note": "or decline: they can't ask again for 30 days"
+    },
+    {
       "id": "change",
       "from": "agent",
       "to": "service",
-      "y": 715,
+      "y": 935,
       "label": "app_save_version, maybe with data steps",
       "note": "a draft: only owners see it"
     },
@@ -230,7 +280,7 @@
       "id": "try",
       "from": "service",
       "to": "you",
-      "y": 760,
+      "y": 980,
       "label": "the draft, on a test copy if the data changes",
       "variant": "return"
     },
@@ -238,7 +288,7 @@
       "id": "publish",
       "from": "you",
       "to": "service",
-      "y": 800,
+      "y": 1020,
       "label": "Publish, after reading each data change",
       "variant": "emphasis",
       "note": "a copy of the data first, then every step"
@@ -247,7 +297,7 @@
       "id": "new",
       "from": "service",
       "to": "others",
-      "y": 855,
+      "y": 1075,
       "label": "the new version",
       "variant": "return"
     }
@@ -258,6 +308,7 @@
       "title": "What you control",
       "items": [
         "Who sees each app, and whether they may change its shared data",
+        "Who gets in when they ask, and in which role",
         "When people you share with get a new version",
         "Going back to an older version, exporting the data, deleting the app"
       ]
@@ -275,6 +326,7 @@
       "title": "Limits",
       "items": [
         "50 apps per stack, 20 MiB of data per app, 50 people per app",
+        "20 waiting requests per app; a request is forgotten after 14 days",
         "No live update: changes show when you come back to the tab"
       ]
     }

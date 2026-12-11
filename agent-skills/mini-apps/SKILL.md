@@ -31,7 +31,8 @@ $W call mcp__mini-apps__app_get --args '{"app_id": "k3v9x2m1q8ab"}'
 | `app_list`, `app_versions` | the apps, and an app's versions |
 
 You never see an app's data, and no tool shares, publishes, restores or deletes: tell the
-person to use the app's **Manage** page. Every result has the app's `url`: give it to them.
+person to use the app's **Manage** page. Every result has the app's `url`, where it opens, and
+its `manage_url`, its page on the person's own lollo pages: give them the one they need.
 
 ## The file
 
@@ -106,8 +107,9 @@ person reads it in the history.
 
 ## Telling the person
 
-- After creating: the URL, that it is private until they share it on **Manage**, and that people
-  they share with sign in with Google.
+- After creating: the URL, that it is private until they share it on **Manage** (`manage_url`),
+  and that people they share with sign in with Google or a code sent to their email. Anyone else
+  who opens the URL can ask for access; the person answers on their Mini Apps pages.
 - After a version of a shared app: it is a draft for them; they publish it on **Manage**, which
   lists any data changes first.
 - Restoring an older version, sharing, exporting the data and deleting are on **Manage** too.
