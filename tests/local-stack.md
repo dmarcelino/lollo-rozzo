@@ -181,7 +181,8 @@ https://lollito-lollo.lollo.localhost {
 		reverse_proxy @vault http://lollo-vault:8000 {
 			header_up Cf-Access-Jwt-Assertion "<JWT2>"
 		}
-		# the same block for news-radar, browser and notifications
+		# the same block for news-radar, browser and notifications, and with Mini Apps
+		# ^/mini-apps(/|$) to http://lollo-mini-apps:8001, its owner pages
 		@land path_regexp ^/(assets/[^/]+)?$
 		reverse_proxy @land http://landing:8000 {
 			header_up Cf-Access-Jwt-Assertion "<JWT2>"

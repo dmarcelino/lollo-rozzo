@@ -1,6 +1,6 @@
 # mini-apps
 
-The Mini Apps sidecar: small web apps agents write for the person (a shopping list, a budget with charts, a trip planner), which run as untrusted code in a sandbox on a host of their own, keep their data between visits, and can be shared with other people by email. It is Python (Starlette, Jinja, the MCP SDK) with a little JavaScript (the shell and the SDK), runs as the `lollo-mini-apps` service behind the `lollo-mini-apps` profile, and serves the stack's third host, `<name>-apps.<domain>`. How people use it, and its security model, are in [docs/mini-apps.md](../docs/mini-apps.md); the design record is the OpenSpec change `add-mini-apps` (`openspec/changes/`, then its archive).
+The Mini Apps sidecar: small web apps agents write for the person (a shopping list, a budget with charts, a trip planner), which run as untrusted code in a sandbox on a host of their own, keep their data between visits, and can be shared with other people by email, who may also ask for access. It is Python (Starlette, Jinja, the MCP SDK) with a little JavaScript (the shell and the SDK), runs as the `lollo-mini-apps` service behind the `lollo-mini-apps` profile, and serves the stack's third host, `<name>-apps.<domain>`, where the apps run, and its owners' pages under `/mini-apps/` on the lollo host, where they are managed. How people use it, and its security model, are in [docs/mini-apps.md](../docs/mini-apps.md); the design record is the OpenSpec changes `add-mini-apps` and `mini-apps-access-requests` (`openspec/changes/`, then its archive).
 
 ## Files
 | Path | What it does |
@@ -9,13 +9,13 @@ The Mini Apps sidecar: small web apps agents write for the person (a shopping li
 | `libs.py` | Used by the `libs` stage only: fetches each pinned tarball, checks its SHA-512 and extracts the one file served |
 | `.dockerignore` | Caches and build output, kept out of the image and of its content tag |
 | `pyproject.toml` | The package and its pinned dependencies |
-| `src/lollo_mini_apps/__main__.py` | Entry point: settings, the libraries, store, service, app; uvicorn on port 8000 without an access log |
-| `src/lollo_mini_apps/config.py` | `INTERNAL_NAME`, every limit, `LIBRARIES` (name, file, global), `Settings` from the environment |
-| `src/lollo_mini_apps/store.py` | SQLite on `/data`: apps (newest and published version, the data's position), versions, grants, records (in the `live` or `preview` space), snapshots, previews; revisions from one counter per app |
+| `src/lollo_mini_apps/__main__.py` | Entry point: settings, the libraries, store, service, the notifier, and two uvicorn servers in one process without an access log: the apps listener on 8000 and the owner listener on 8001; if one stops, both do |
+| `src/lollo_mini_apps/config.py` | `INTERNAL_NAME`, every limit (the access requests' too), `LIBRARIES` (name, file, global), `Settings` from the environment, with each listener's audience and origin |
+| `src/lollo_mini_apps/store.py` | SQLite on `/data`: apps (newest and published version, the data's position), versions, grants, records (in the `live` or `preview` space), snapshots, previews, access requests and the last notice per app; revisions from one counter per app |
 | `src/lollo_mini_apps/steps.py` | Migration steps: the closed set, their validation, their plain-words description, and applying them to every record |
-| `src/lollo_mini_apps/service.py` | The rules: roles, the agents' operations, data calls, publishing, previews, restore, sharing, delete, export |
+| `src/lollo_mini_apps/service.py` | The rules: roles, the agents' operations, data calls, publishing, previews, restore, sharing, access requests, delete, export |
 | `src/lollo_mini_apps/document.py` | The app document: the version's HTML with the SDK and its libraries inlined after `<head>`, and its policy (`document_csp`, `PERMISSIONS`) |
-| `src/lollo_mini_apps/app.py` | The pages, the frame-only document route, the shell's JSON API, the owner's forms, `/static/`, `/mcp`, `/healthz` |
+| `src/lollo_mini_apps/app.py` | Two Starlette apps. `create_app`, the apps listener: the list of apps, the shell, the frame-only document route, the shell's JSON API, the no-access page and its request form, `/static/`, `/mcp`, `/healthz`. `create_owner_app`, the owner listener: under `/mini-apps/`, the owners' list, each app's page and its forms, the access requests, and the same stylesheets |
 | `src/lollo_mini_apps/mcp_tools.py` | The MCP tools |
 | `src/lollo_mini_apps/static/shell.js` | The shell's bridge between the app's frame and the service |
 | `src/lollo_mini_apps/static/sdk.js` | The `lollo` SDK, inlined into every app document |
@@ -28,7 +28,7 @@ What a person sees, from a request in chat to an app shared and republished, is 
 
 ```
 browser (owner or invitee)
-   |  https://<name>-apps.<domain>/a/<id>/      Access: any Google sign-in, audience CF_APPS_AUD
+   |  https://<name>-apps.<domain>/a/<id>/      Access: Google or a one-time PIN, audience CF_APPS_AUD
    v
 shell page (ours: script-src 'self', labels, Manage for the owner)
    |  <iframe sandbox="allow-scripts allow-forms" src="/a/<id>/doc">
@@ -41,23 +41,43 @@ shell.js  -- checks the frame and the call -->  POST /a/<id>/api  (Fetch Metadat
                                                     v
                                      service.py: the person's role, version, space
 ```
+A person with no access gets the no-access page instead of the shell, the same whether or not the app exists:
+
+```
+browser (anyone signed in)
+   |  POST https://<name>-apps.<domain>/a/<id>/request   (form: CSRF token only; the email is the token's)
+   v
+service.request_access: stores a request only for a real app, a person without access,
+   |  not asked, not declined these 30 days, fewer than 20 waiting; at most one notice an hour per app
+   v
+"Request sent", the same page every time  --then, in the background-->  Notifier -> lollo-notifications:8000
+                                                                           -> the owner's devices
+owner (ALLOWED_USERS)
+   |  https://<name>-lollo.<domain>/mini-apps/requests   Access: the lollo's, audience CF_LOLLO_AUD
+   v
+owner listener :8001: approve as viewer or editor (service.share), or decline
+```
 Agents reach `http://lollo-mini-apps:8000/mcp` on the `agents` network, for code only.
 
 ## How it plugs in
 - **Overlay:** [compose/mini-apps.yml](../compose/mini-apps.yml) defines `lollo-mini-apps` (image `${LOLLO_IMAGE_MINI_APPS:-lollo-mini-apps:local}`: from a clone, built from this directory with the `lollo-common` build context; in a release, the published image named in [release/images](../release/README.md#files)): uid 10006, read-only root, `/tmp` as tmpfs, every capability dropped, `no-new-privileges`, memory and process limits, on `default` and `agents`.
-- **Host:** the stack's third host, `APPS_HOSTNAME` (`<label>-apps.<domain>`), with an Access application and policy of its own (`CF_APPS_APP_ID`, `CF_APPS_AUD`, `CF_APPS_POLICY_ID`, `CF_APPS_DNS_RECORD_ID`), made the first time a stack's list gains the profile ([lib/README.md](../lib/README.md#the-apps-host)). The policy includes everyone who signs in with Google; the service decides per app.
-- **Tunnel:** `cf_tunnel_configure` routes `^/((a|static)/.*)?$` on the apps host to `http://lollo-mini-apps:8000` with the profile on; `/mcp` and `/healthz` never match, so the tunnel answers them with 404.
-- **Environment:** `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` (set from `CF_APPS_AUD`), `CF_ACCESS_ISSUER`, `ALLOWED_USERS` (the owners), `PUBLIC_ORIGIN` (set from `APPS_ORIGIN`), `TZ`.
+- **Host:** the stack's third host, `APPS_HOSTNAME` (`<label>-apps.<domain>`), with an Access application and policy of its own (`CF_APPS_APP_ID`, `CF_APPS_AUD`, `CF_APPS_POLICY_ID`, `CF_APPS_DNS_RECORD_ID`), made the first time a stack's list gains the profile ([lib/README.md](../lib/README.md#the-apps-host)). The policy includes everyone who signs in with Google, or with Cloudflare's one-time PIN (a code sent to any address) when the account has that login method (`CF_OTP_IDP_ID`); the service decides per app.
+- **Tunnel:** `cf_tunnel_configure` routes `^/((a|static)/.*)?$` on the apps host to `http://lollo-mini-apps:8000`, and `^/mini-apps(/|$)` on the lollo host to `http://lollo-mini-apps:8001` (`PROFILE_ROUTES`), with the profile on; `/mcp` and `/healthz` never match, so the tunnel answers them with 404.
+- **Environment:** `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` (set from `CF_APPS_AUD`), `CF_ACCESS_ISSUER`, `ALLOWED_USERS` (the owners), `PUBLIC_ORIGIN` (set from `APPS_ORIGIN`), `OWNER_ACCESS_AUD` (set from `CF_LOLLO_AUD`), `OWNER_ORIGIN` (set from `LOLLO_ORIGIN`), `NOTIFY_TOKEN` (set from `NOTIFY_TOKEN_MINI_APPS`), `TZ`.
+- **Notifications:** a sender to [lollo-notifications](../notifications/README.md), with its own token (`NOTIFY_SOURCES`), links under `/mini-apps/` and tags `mini-apps-`. Its one outbound connection.
 - **Storage:** the named volume `mini-apps-data` at `/data`, no host path. `backup` copies it and `restore` puts it back; `remove` deletes it with the stack.
 - **Agents:** `lolloctl mcp` registers `{"name": "mini-apps", "transport": "http", "url": "http://lollo-mini-apps:8000/mcp"}` (the `mini-apps` group of [lib/mcp-servers.mjs](../lib/mcp-servers.mjs)); `lolloctl skills` installs [mini-apps](../agent-skills/mini-apps/SKILL.md). `/mcp` accepts only the host `lollo-mini-apps` and no `Origin`. The service is on `agents` and in the app-server's `NO_PROXY`.
 - **`check_stack`:** `check_mini_apps`, and `mini-apps-data` mounted by nothing else whatever the profiles. Every `check_stack` rule: [CONTRIBUTING.md](../CONTRIBUTING.md#what-check_stack-enforces).
-- **The landing page** links to the Mini Apps area when the profile is on.
+- **The landing page** links to `/mini-apps/`, the owners' pages, when the profile is on, as to every lollo page.
 
 ## Rules
 The guarantees and limits people see are in [docs/mini-apps.md](../docs/mini-apps.md#security-model); these are the rules that keep them.
 
 ### Apps never run on Lettuce's host or the lollo host
-The lollo pages accept form posts from their own origin ([lollo-common](../lollo-common/README.md#the-lollo-pages-refuse-same-origin-script)), so a script there could post the vault's or the browser's forms with the person's Access cookie. Apps run only on the apps host, behind their own Access application. The service accepts only `CF_APPS_AUD` and the apps origin; every other lollo service keeps refusing that audience (`check_lollo_audience`), and `check_mini_apps` refuses an apps audience equal to the lollo's or Lettuce's. A token from the apps host opens nothing else.
+The lollo pages accept form posts from their own origin ([lollo-common](../lollo-common/README.md#the-lollo-pages-refuse-same-origin-script)), so a script there could post the vault's or the browser's forms with the person's Access cookie. Apps run only on the apps host, behind their own Access application. The apps listener (8000) accepts only `CF_APPS_AUD` and the apps origin; every other lollo service keeps refusing that audience (`check_lollo_audience`), and `check_mini_apps` refuses an apps audience equal to the lollo's or Lettuce's. A token from the apps host opens nothing else.
+
+### Owners manage on the lollo host, apps run on the apps host
+Anyone with an email address can sign in to the apps host, so the owners' forms (publish, share, restore, delete, export, the access requests) are not there: they are on the owner listener (8001), under `/mini-apps/` on the lollo host, behind the stack's own Access policy. It is a lollo page like the others: it accepts only `OWNER_ACCESS_AUD` (the lollo's, `CF_LOLLO_AUD`), `OWNER_ORIGIN` (`LOLLO_ORIGIN`) and `ALLOWED_USERS` (`check_lollo_audience` holds it, and `Settings` refuses the apps audience or origin there), checks Fetch Metadata and CSRF, sets COOP and serves no script. It serves no app document, shell or API, so no agent-written code runs on the lollo host. Each listener is its own Starlette app with its own `Authenticator`: never add a route to one that the other's token could reach.
 
 ### Each app runs in an opaque-origin sandbox, framed by our shell
 The document is served with `sandbox allow-scripts allow-forms` and never `allow-same-origin`, `allow-popups`, `allow-top-navigation*`, `allow-modals` or `allow-downloads`; the shell's iframe carries the same sandbox. The document is served only to a frame request from the shell (`Sec-Fetch-Dest: iframe`, same origin); a direct visit is sent to the shell. Never relax the sandbox or serve the document another way: same-origin rights would give agent-written code the person's session on this host.
@@ -72,7 +92,7 @@ A sandboxed document's own requests are cross-site, so they carry no Access cook
 The policy blocks connections, form targets, workers and other frames, but no browser policy stops two channels: WebRTC, and the app navigating its own frame to another address with data in it. The shell closes a frame that loads a second time and stops answering it; that limits, not prevents. For the count to hold, the page's frame has no `src`: `shell.js` loads the document into a copy of it only once it listens for its loads. The guide names both. What an app can leak is its own data and what the person types into it.
 
 ### Agents write code, never touch data or control
-The MCP tools create apps, save versions and read code and version lists. No tool returns records, counts, collection names, grants or snapshots, and none publishes, restores, shares or deletes: data shared people write would otherwise reach the model, and control would let an injected agent widen access. Results give the agent the app's URL and whether the version is live or a draft. An agent's name is shown as its claim.
+The MCP tools create apps, save versions and read code and version lists. No tool returns records, counts, collection names, grants, snapshots or access requests, and none publishes, restores, shares, deletes or answers a request: data shared people write would otherwise reach the model, and control would let an injected agent widen access. Results give the agent the app's URL, its page's URL on the lollo host (`manage_url`) and whether the version is live or a draft. An agent's name is shown as its claim.
 
 ### Shared apps change only when the owner publishes
 A save goes live at once only while the app has no grants. Once it is shared, a save is a draft only the owner sees; `publish` publishes only the newest version, so a version saved after the page was shown is never published unseen. A draft with migration steps runs on a preview copy (shared data and the owners' own), thrown away on publish or the next save. A draft without steps runs on the live data with the owner's rights (`service.view` gives it the `LIVE` space): the draft holds back the code, not its writes. That is no escalation, since a published version is as untrusted, but docs never say a draft leaves the data alone.
@@ -81,7 +101,10 @@ A save goes live at once only while the app has no grants. Once it is shared, a 
 A version's steps are the closed set in `steps.py`, validated on save and described on the publish page. Going live takes a snapshot, then applies every step since the published version to shared data and every person's own, all or nothing. Never add a step that runs code, a template or an expression from the agent. Restoring an older version keeps the data when its position matches; otherwise it snapshots today's data, puts back the latest snapshot at that position, and is refused when none is kept.
 
 ### Denied says nothing
-Every app route refuses a person with neither owner rights (an address in `ALLOWED_USERS`) nor a grant, with the same answer whether or not the app exists. Grants compare emails lower-cased and exactly.
+Every app route refuses a person with neither owner rights (an address in `ALLOWED_USERS`) nor a grant, with the same answer whether or not the app exists: the no-access page names no app and its form posts to the relative `request`. Grants compare emails lower-cased and exactly.
+
+### Requests reveal nothing and reach no agent
+`POST /a/<id>/request` answers the same status, page and headers whether the app exists, the person already asked, was declined or hit a limit (tests compare the answers). The notice goes out in a background task after the answer, so the notifications service's time never shows in it; what is left is a few SQLite writes, which no network timing can tell apart. The email is always the Access token's, never the form's. Limits: 20 pending per app, 14 days pending, 30 days after a decline, one notice an hour per app (`config.py`); a notice that fails leaves the request on the page. Approving goes through `service.share`, with its grant limit. No MCP tool lists or answers requests, and logs carry the app id and the outcome, never the requester's email.
 
 ### `mini-apps-data` is this service's alone
 Only `lollo-mini-apps` mounts it (`volume_users`), at `/data`; `backup` copies it read-only. Logs carry app ids and routes, never app code, record values or emails.
@@ -113,6 +136,8 @@ Last run: 2026-12-11, Chrome 158, headless, on a localhost origin.
 | A direct visit to `/a/<id>/doc` | sent back to the shell, which frames it |
 | An app that navigates its own frame | the shell removes the frame and says it left its page |
 | A signed-in stranger | the same page for a real app and for one that does not exist |
+
+Not yet repeated since the owner pages moved to the lollo host: the shell's **Manage** link now leaves for `https://<name>-lollo.<domain>/mini-apps/a/<id>`.
 
 ## Upstream seams
 These are the Lettuce behaviours Mini Apps depends on (all of them are listed in [CONTRIBUTING.md](../CONTRIBUTING.md#upstream-seams)):

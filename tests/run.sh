@@ -98,14 +98,15 @@ landing_config() {
 
 # notifications_config -> the rendered config also holds the notifications
 # service compose/notifications.yml renders (on with any sender: the vault, the
-# browser, Gmail triggers or News Radar)
+# browser, Gmail triggers, News Radar or Mini Apps)
 notifications_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-notifications"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"networks":{"default":null},
     "security_opt":["no-new-privileges:true"],"mem_limit":"134217728","pids_limit":64,
     "environment":('"$LOLLO_ENV"' + {"LOLLO_VAPID_PUBLIC_KEY":"${LOLLO_VAPID_PUBLIC_KEY}","LOLLO_VAPID_PRIVATE_KEY":"${LOLLO_VAPID_PRIVATE_KEY}",
       "PUSH_VAPID_CONTACT_EMAIL":"${PUSH_VAPID_CONTACT_EMAIL}","NOTIFY_TOKEN_VAULT":"${NOTIFY_TOKEN_VAULT}","NOTIFY_TOKEN_BROWSER":"${NOTIFY_TOKEN_BROWSER}",
-      "NOTIFY_TOKEN_GMAIL_TRIGGERS":"${NOTIFY_TOKEN_GMAIL_TRIGGERS}","NOTIFY_TOKEN_NEWS_RADAR":"${NOTIFY_TOKEN_NEWS_RADAR}"}),
+      "NOTIFY_TOKEN_GMAIL_TRIGGERS":"${NOTIFY_TOKEN_GMAIL_TRIGGERS}","NOTIFY_TOKEN_NEWS_RADAR":"${NOTIFY_TOKEN_NEWS_RADAR}",
+      "NOTIFY_TOKEN_MINI_APPS":"${NOTIFY_TOKEN_MINI_APPS}"}),
     "volumes":[{"type":"volume","source":"notifications-data","target":"/data","volume":{}}]}'
 }
 NS='.services["lollo-notifications"]'
@@ -402,6 +403,23 @@ test_init_never_puts_the_api_token_in_argv() {
   ok_rc
   ! grep -q secret-api-token-123 "$T/argv.log" || fail "API token found in curl argv"
   grep -q 'Bearer secret-api-token-123' "$T/stdin.log" || fail "API token not sent via curl config on stdin"
+}
+
+# The one-time PIN login method is the operator's to add; init only records it.
+test_init_records_the_one_time_pin_login_method_when_the_account_has_it() {
+  make_upstream_archive
+  stub STUB_CF_OTP=1
+  ctl init
+  ok_rc
+  eq "$(grep ^CF_OTP_IDP_ID= "$D/config.env")" CF_OTP_IDP_ID=idp-otp
+  eq "$(grep ^CF_GOOGLE_IDP_ID= "$D/config.env")" CF_GOOGLE_IDP_ID=idp-g
+  out_lacks "no one-time PIN"
+  log_lacks "curl POST /accounts/acc1/access/identity_providers"
+  : >"$T/stub.env"
+  ctl init
+  ok_rc
+  eq "$(grep ^CF_OTP_IDP_ID= "$D/config.env")" CF_OTP_IDP_ID=
+  out_has "no one-time PIN login method: Mini Apps' guests need a Google account (docs/cloudflare-setup.md, step 4.5)"
 }
 
 test_init_fails_without_google_login_method() {
@@ -1666,16 +1684,23 @@ test_check_refuses_another_service_on_the_news_radar_volume_whatever_the_profile
 # The apps host's ingress: Mini Apps' paths with the profile, then 404.
 APPS_ROUTE='{"hostname":"alfred-apps.example.org","path":"^/((a|static)/.*)?$","service":"http://lollo-mini-apps:8000"}'
 APPS_404='{"hostname":"alfred-apps.example.org","service":"http_status:404"}'
+# The owners' pages on the lollo host, from Mini Apps' second listener.
+APPS_OWNER='{"hostname":"alfred-lollo.example.org","path":"^/mini-apps(/|$)","service":"http://lollo-mini-apps:8001"}'
 MA='.services["lollo-mini-apps"]'
 
 # mini_apps_config -> the rendered config also holds the Mini Apps service
-# compose/mini-apps.yml renders: the apps host's audience and origin
+# compose/mini-apps.yml renders (the apps host's audience and origin, and its
+# owner listener's: the lollo's), the notifications service, which runs for its
+# access requests, and the landing service, which links its owner pages
 mini_apps_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit "$MA"' = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"security_opt":["no-new-privileges:true"],
-      "environment":{"CF_ACCESS_AUD":"${CF_APPS_AUD}","PUBLIC_ORIGIN":"${APPS_ORIGIN}","ALLOWED_USERS":"${ALLOWED_USERS}"},
+      "environment":{"CF_ACCESS_AUD":"${CF_APPS_AUD}","PUBLIC_ORIGIN":"${APPS_ORIGIN}","ALLOWED_USERS":"${ALLOWED_USERS}",
+        "OWNER_ACCESS_AUD":"${CF_LOLLO_AUD}","OWNER_ORIGIN":"${LOLLO_ORIGIN}","NOTIFY_TOKEN":"${NOTIFY_TOKEN_MINI_APPS}"},
       "networks":{"agents":null,"default":null},
       "volumes":[{"type":"volume","source":"mini-apps-data","target":"/data","volume":{}}]}'
+  notifications_config
+  landing_config
 }
 
 # with_mini_apps -> alfred, added, runs lollo-mini-apps (its own list), with its apps host
@@ -1710,7 +1735,7 @@ test_add_with_mini_apps_makes_the_apps_host_in_order() {
     "alfred-lollo.example.org alfred-apps.example.org alfred.example.org"
   eq "$(senv alfred APPS_HOSTNAME) $(senv alfred APPS_ORIGIN)" "alfred-apps.example.org https://alfred-apps.example.org"
   eq "$(senv alfred CF_APPS_POLICY_ID) $(senv alfred CF_APPS_APP_ID) $(senv alfred CF_APPS_AUD) $(senv alfred CF_APPS_DNS_RECORD_ID)" "pol3 app3 aud3 rec3"
-  eq "$(ingress)" "[$LOLLO_404,$APPS_ROUTE,$APPS_404,$LETTUCE_TAIL]"
+  eq "$(ingress)" "[$APPS_OWNER,$NOTIFS,$LANDING,$LOLLO_404,$APPS_ROUTE,$APPS_404,$LETTUCE_TAIL]"
   out_has "Its Mini Apps: https://alfred-apps.example.org/"
 }
 
@@ -1720,13 +1745,36 @@ test_add_with_mini_apps_payloads() {
   ok_rc
   # Anyone who signs in with Google; the service decides per app.
   eq "$(body_of POST /accounts/acc1/access/policies)" \
-    '{"name":"lollo-alfred-apps","decision":"allow","include":[{"everyone":{}}],"require":[{"login_method":{"id":"idp-g"}}]}'
+    '{"name":"lollo-alfred-apps","decision":"allow","include":[{"login_method":{"id":"idp-g"}}]}'
   local apps lettuce
   apps=$(body_of POST /accounts/acc1/access/apps)
   lettuce=$(first_body_of POST /accounts/acc1/access/apps)
   eq "$(jq -c '[.name, .domain, .policies]' <<<"$apps")" '["lollo-alfred-apps","alfred-apps.example.org",[{"id":"pol3","precedence":1}]]'
   # The same settings as the others' (cf_app_body), its HttpOnly, SameSite=Lax cookie included.
   eq "$(jq -c 'del(.name, .domain, .destinations, .policies)' <<<"$apps")" "$(jq -c 'del(.name, .domain, .destinations, .policies)' <<<"$lettuce")"
+}
+
+# With the account's one-time PIN, the apps host admits either login method
+# (any include rule admits), and Access lets people choose; the other two
+# hosts keep Google alone, with the redirect straight to it.
+test_add_with_mini_apps_and_a_one_time_pin_admits_either_on_the_apps_host_only() {
+  printf 'CF_OTP_IDP_ID=idp-otp\n' >>"$D/config.env"
+  mini_apps_config
+  ctl add alfred alfred@example.com --profiles cloudflared,lollo-mini-apps
+  ok_rc
+  eq "$(body_of POST /accounts/acc1/access/policies)" \
+    '{"name":"lollo-alfred-apps","decision":"allow","include":[{"login_method":{"id":"idp-g"}},{"login_method":{"id":"idp-otp"}}]}'
+  eq "$(body_of POST /accounts/acc1/access/apps | jq -c '[.allowed_idps, .auto_redirect_to_identity]')" '[["idp-g","idp-otp"],false]'
+  eq "$(first_body_of POST /accounts/acc1/access/apps | jq -c '[.allowed_idps, .auto_redirect_to_identity]')" '[["idp-g"],true]'
+  eq "$(grep '^curl POST /accounts/acc1/access/policies ' "$T/calls.log" | head -1 | cut -d' ' -f4- | jq -c .include)" \
+    '[{"email":{"email":"alfred@example.com"}}]'
+  # `profiles` puts both back on the apps host alone, as on every run.
+  : >"$T/calls.log"
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  ok_rc
+  eq "$(body_of PUT /accounts/acc1/access/apps/app3 | jq -c .allowed_idps)" '["idp-g","idp-otp"]'
+  eq "$(body_of PUT /accounts/acc1/access/apps/app2 | jq -c .allowed_idps)" '["idp-g"]'
+  eq "$(body_of PUT /accounts/acc1/access/policies/pol3 | jq -c '[.include[].login_method.id]')" '["idp-g","idp-otp"]'
 }
 
 test_add_without_mini_apps_makes_no_apps_host() {
@@ -1752,8 +1800,8 @@ test_profiles_makes_the_apps_host_before_the_check_and_routes_it() {
   # check_stack renders the config with the audience in place.
   (($(line_of "curl POST /zones/zone1/dns_records") < $(line_of "config --format json"))) || fail "checked before the apps host existed"
   (($(line_of "curl PUT /accounts/acc1/access/apps/app3") < $(line_of "up -d --no-build"))) || fail "started before its routes"
-  eq "$(ingress)" "[$LOLLO_404,$APPS_ROUTE,$APPS_404,$LETTUCE_TAIL]"
-  eq "$(body_of PUT /accounts/acc1/access/policies/pol3 | jq -c .include)" '[{"everyone":{}}]'
+  eq "$(ingress)" "[$APPS_OWNER,$NOTIFS,$LANDING,$LOLLO_404,$APPS_ROUTE,$APPS_404,$LETTUCE_TAIL]"
+  eq "$(body_of PUT /accounts/acc1/access/policies/pol3 | jq -c '[.include, .require]')" '[[{"login_method":{"id":"idp-g"}}],null]'
   # A second run finds it made and only routes it again.
   : >"$T/calls.log"
   ctl profiles alfred cloudflared,lollo-mini-apps
@@ -1842,17 +1890,18 @@ test_deny_hosts_names_the_apps_host() {
   log_has "docker-env LOLLO_DENY_HOSTS=alfred-apps.example.org,alfred-lollo.example.org,alfred.example.org,team.cloudflareaccess.com"
 }
 
-# The landing page links to Mini Apps while its profile is on; the host stays after.
-test_up_gives_landing_the_apps_origin_only_with_the_profile() {
+# The landing page links to Mini Apps' owner pages, a lollo page, while its
+# profile is on; the apps host stays after, and landing never learns it.
+test_up_gives_landing_mini_apps_as_a_lollo_page_only_with_the_profile() {
   with_mini_apps
-  eq "$(senv alfred LOLLO_APPS_ORIGIN)" https://alfred-apps.example.org
+  eq "$(senv alfred LOLLO_PROFILES)" lollo-mini-apps
+  printf 'LOLLO_APPS_ORIGIN=https://alfred-apps.example.org\n' >>"$D/stacks/alfred/stack.env"
   ctl profiles alfred cloudflared
   ok_rc
-  eq "$(senv alfred LOLLO_APPS_ORIGIN)" ""
+  eq "$(senv alfred LOLLO_PROFILES)" ""
+  ! grep -q '^LOLLO_APPS_ORIGIN=' "$D/stacks/alfred/stack.env" || fail "an older build's LOLLO_APPS_ORIGIN stayed"
   eq "$(senv alfred APPS_ORIGIN)" https://alfred-apps.example.org
-  # shellcheck disable=SC2016 # the overlay's own text, not for bash
-  grep -qxF '      APPS_ORIGIN: ${LOLLO_APPS_ORIGIN:-}' "$ROOT/compose/landing.yml" || fail "landing lacks the apps origin"
-  [[ $(grep -l 'LOLLO_APPS_ORIGIN' "$ROOT"/compose/*.yml | xargs -n1 basename) == landing.yml ]] || fail "another service gets LOLLO_APPS_ORIGIN"
+  ! grep -q 'APPS_ORIGIN' "$ROOT/compose/landing.yml" || fail "landing gets the apps origin"
 }
 
 test_check_accepts_the_hardened_mini_apps() {
@@ -1887,6 +1936,17 @@ test_check_mini_apps_refuses_another_audience_or_origin() {
   ctl check alfred
   bad_rc
   out_has "CF_APPS_AUD must differ from CF_LOLLO_AUD and CF_ACCESS_AUD"
+}
+
+# The owner listener serves the lollo host: the lollo's audience and origin, never the apps host's.
+test_check_mini_apps_holds_its_owner_listener_to_the_lollo() {
+  mini_apps_refused "$MA.environment.OWNER_ACCESS_AUD = \"\${CF_APPS_AUD}\"" \
+    "lollo-mini-apps must accept only the lollo's Access application (OWNER_ACCESS_AUD = CF_LOLLO_AUD)"
+  mini_apps_refused "$MA.environment.OWNER_ACCESS_AUD = \"\${CF_ACCESS_AUD}\"" \
+    "lollo-mini-apps must accept only the lollo's Access application (OWNER_ACCESS_AUD = CF_LOLLO_AUD), never Lettuce's"
+  mini_apps_refused "del($MA.environment.OWNER_ACCESS_AUD)" "lollo-mini-apps must accept only the lollo's Access application"
+  mini_apps_refused "$MA.environment.OWNER_ORIGIN = \"\${APPS_ORIGIN}\"" \
+    "lollo-mini-apps must have OWNER_ORIGIN = LOLLO_ORIGIN, the lollo's own host"
 }
 
 test_check_refuses_the_apps_audience_on_a_lollo_page() {
@@ -2647,7 +2707,7 @@ test_compose_renders_the_notifications_service_with_either_sender_only() {
   added
   local list
   for list in cloudflared,lollo-vault cloudflared,lollo-pipelock,lollo-browser cloudflared,lollo-vault,lollo-pipelock,lollo-browser \
-    cloudflared,google,lollo-gmail-triggers cloudflared,lollo-news-radar; do
+    cloudflared,google,lollo-gmail-triggers cloudflared,lollo-news-radar cloudflared,lollo-mini-apps; do
     with_profiles "$list"
     ctl compose alfred config --services
     ok_rc
@@ -2686,12 +2746,17 @@ test_the_overlays_hand_each_notify_secret_only_to_its_holders() {
   grep -qxF '      NOTIFY_TOKEN: ${NOTIFY_TOKEN_GMAIL_TRIGGERS:-}' "$ROOT/compose/gmail-triggers.yml" || fail "Gmail triggers lacks its token"
   # shellcheck disable=SC2016 # the overlays' own text
   grep -qxF '      NOTIFY_TOKEN: ${NOTIFY_TOKEN_NEWS_RADAR:-}' "$ROOT/compose/news-radar.yml" || fail "News Radar lacks its token"
-  ! grep -qE 'VAPID' "$ROOT/compose/vault.yml" "$ROOT/compose/browser.yml" "$ROOT/compose/gmail-triggers.yml" "$ROOT/compose/news-radar.yml" ||
+  eq "$(grep -l 'NOTIFY_TOKEN_MINI_APPS' "$ROOT"/compose/*.yml | xargs -n1 basename | paste -sd' ')" "mini-apps.yml notifications.yml"
+  # shellcheck disable=SC2016 # the overlays' own text
+  grep -qxF '      NOTIFY_TOKEN: ${NOTIFY_TOKEN_MINI_APPS:-}' "$ROOT/compose/mini-apps.yml" || fail "Mini Apps lacks its token"
+  ! grep -qE 'VAPID' "$ROOT/compose/vault.yml" "$ROOT/compose/browser.yml" "$ROOT/compose/gmail-triggers.yml" "$ROOT/compose/news-radar.yml" \
+    "$ROOT/compose/mini-apps.yml" ||
     fail "a sender gets a VAPID key"
   local k
   for k in CF_ACCESS_AUD:CF_LOLLO_AUD PUBLIC_ORIGIN:LOLLO_ORIGIN LOLLO_VAPID_PUBLIC_KEY:LOLLO_VAPID_PUBLIC_KEY \
     LOLLO_VAPID_PRIVATE_KEY:LOLLO_VAPID_PRIVATE_KEY NOTIFY_TOKEN_VAULT:NOTIFY_TOKEN_VAULT NOTIFY_TOKEN_BROWSER:NOTIFY_TOKEN_BROWSER \
-    NOTIFY_TOKEN_GMAIL_TRIGGERS:NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR:NOTIFY_TOKEN_NEWS_RADAR; do
+    NOTIFY_TOKEN_GMAIL_TRIGGERS:NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR:NOTIFY_TOKEN_NEWS_RADAR \
+    NOTIFY_TOKEN_MINI_APPS:NOTIFY_TOKEN_MINI_APPS; do
     grep -qxF "      ${k%%:*}: \${${k#*:}:-}" "$ROOT/compose/notifications.yml" || fail "the service lacks ${k%%:*}"
   done
 }
@@ -2705,10 +2770,10 @@ test_add_gives_the_notifications_service_its_keys_and_tokens() {
   [[ $(senv alfred NOTIFY_TOKEN_BROWSER) =~ ^[0-9a-f]{64}$ ]] || fail "NOTIFY_TOKEN_BROWSER: $(senv alfred NOTIFY_TOKEN_BROWSER)"
   [[ $(senv alfred NOTIFY_TOKEN_VAULT) != "$(senv alfred NOTIFY_TOKEN_BROWSER)" ]] || fail "the senders share a token"
   local k
-  for k in NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR; do
+  for k in NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR NOTIFY_TOKEN_MINI_APPS; do
     [[ $(senv alfred "$k") =~ ^[0-9a-f]{64}$ ]] || fail "$k: $(senv alfred "$k")"
   done
-  eq "$(for k in VAULT BROWSER GMAIL_TRIGGERS NEWS_RADAR; do senv alfred "NOTIFY_TOKEN_$k"; echo; done | sort -u | grep -c .)" 4
+  eq "$(for k in VAULT BROWSER GMAIL_TRIGGERS NEWS_RADAR MINI_APPS; do senv alfred "NOTIFY_TOKEN_$k"; echo; done | sort -u | grep -c .)" 5
   eq "$(stat -c %a "$D/stacks/alfred/stack.env")" 600
   ctl add hal hal@example.com
   ok_rc
@@ -2720,7 +2785,7 @@ test_up_keeps_the_notify_keys_and_tokens() {
   added
   local k v=()
   local keys=(LOLLO_VAPID_PUBLIC_KEY LOLLO_VAPID_PRIVATE_KEY NOTIFY_TOKEN_VAULT NOTIFY_TOKEN_BROWSER
-    NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR)
+    NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR NOTIFY_TOKEN_MINI_APPS)
   for k in "${keys[@]}"; do
     v+=("$(senv alfred "$k")")
   done
@@ -3025,6 +3090,18 @@ test_check_refuses_news_radar_holding_the_gmail_token() {
   ctl check alfred
   bad_rc
   out_has "alfred: app-server hold(s) NOTIFY_TOKEN_NEWS_RADAR; only lollo-notifications and lollo-news-radar may"
+}
+
+# Mini Apps is a sender too (access requests): holding the vault's token, it could pose as the vault.
+test_check_refuses_mini_apps_holding_another_senders_token() {
+  with_mini_apps
+  ctl check alfred
+  ok_rc
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  config_edit "$MA"'.environment.NOTIFY_TOKEN = "${NOTIFY_TOKEN_VAULT}"'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: lollo-mini-apps hold(s) NOTIFY_TOKEN_VAULT; only lollo-notifications and lollo-vault may"
 }
 
 test_check_refuses_the_lollo_vapid_private_key_outside_the_notifications_service() {

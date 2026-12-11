@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "405d9d1a29ad15cf07c7c5ee3b5ccb756b7dc34e"
+      "revision": "dc14c2c54f95f1f1a44689823225f324aeb6b8ba"
     }
   },
   "components": [
@@ -52,8 +52,8 @@
       "sources": [
         {
           "path": "lib/cloudflare.sh",
-          "line": 93,
-          "end_line": 106,
+          "line": 100,
+          "end_line": 116,
           "label": "Access application body"
         }
       ]
@@ -74,8 +74,8 @@
       "sources": [
         {
           "path": "lib/cloudflare.sh",
-          "line": 93,
-          "end_line": 106,
+          "line": 100,
+          "end_line": 116,
           "label": "same policy, own AUD"
         }
       ]
@@ -96,8 +96,8 @@
       "sources": [
         {
           "path": "lib/cloudflare.sh",
-          "line": 72,
-          "end_line": 81,
+          "line": 76,
+          "end_line": 88,
           "label": "open policy, own AUD"
         }
       ]
@@ -118,14 +118,14 @@
       "sources": [
         {
           "path": "lib/cloudflare.sh",
-          "line": 136,
-          "end_line": 151,
+          "line": 146,
+          "end_line": 163,
           "label": "lollo host routes"
         },
         {
           "path": "lib/cloudflare.sh",
-          "line": 192,
-          "end_line": 224,
+          "line": 204,
+          "end_line": 236,
           "label": "tunnel ingress"
         },
         {
@@ -213,8 +213,8 @@
         },
         {
           "path": "lolloctl",
-          "line": 481,
-          "end_line": 491,
+          "line": 491,
+          "end_line": 501,
           "label": "sync_executor"
         },
         {
@@ -351,8 +351,8 @@
         },
         {
           "path": "lolloctl",
-          "line": 618,
-          "end_line": 625,
+          "line": 628,
+          "end_line": 635,
           "label": "image lolloctl builds"
         }
       ]
@@ -374,7 +374,7 @@
         {
           "path": "compose/landing.yml",
           "line": 1,
-          "end_line": 51
+          "end_line": 48
         }
       ]
     },
@@ -625,7 +625,7 @@
       "id": "mini-apps",
       "type": "security",
       "label": "lollo-mini-apps",
-      "sublabel": "/a/<id>/, mini-apps-data",
+      "sublabel": "/a/<id>/ :8000, /mini-apps/ :8001",
       "pos": [
         560,
         1340
@@ -638,7 +638,7 @@
         {
           "path": "compose/mini-apps.yml",
           "line": 1,
-          "end_line": 52
+          "end_line": 67
         }
       ]
     }
@@ -787,7 +787,7 @@
     {
       "from": "cloudflared",
       "to": "mini-apps",
-      "label": "apps host"
+      "label": "apps host; /mini-apps/"
     },
     {
       "from": "bff",
@@ -916,9 +916,9 @@
       "items": [
         "Agents are root in the app-server and share its network namespace with the BFF; every container there drops NET_RAW.",
         "Lollo services accept only the lollo's Access application (CF_LOLLO_AUD), never Lettuce's JWT or the apps host's.",
-        "lollo-notifications alone holds the lollo's push key; the vault and the browser each send through it with a token only they and it hold, never the app-server.",
+        "lollo-notifications alone holds the lollo's push key; the vault, the browser, Gmail triggers, News Radar and Mini Apps each send through it with a token only they and it hold, never the app-server (only the vault's and the browser's drawn).",
         "The code editor runs nothing agents wrote; its terminals are SSH sessions into the shell, which is no stronger than an agent.",
-        "lollo-mini-apps runs agent-written apps in sandboxed frames on its own host, whose Access lets in any Google account; it decides per app who sees what. Agents reach its /mcp over agents (not drawn), for code only, never data or sharing.",
+        "lollo-mini-apps runs agent-written apps in sandboxed frames on its own host, whose Access lets in any Google account or one-time PIN; it decides per app who sees what, and anyone may ask for access. Its owners manage the apps under /mini-apps/ on the lollo host, on a second listener that serves no app. Agents reach its /mcp over agents (not drawn), for code only, never data or sharing.",
         "With lollo-pipelock, the app-server's namespace is on internal networks only and lollo-pipelock is its one way out, SSH included; the browser's engine leaves only through its own pipelock, which reaches no private host.",
         "lollo-news-radar fetches public websites through lollo-pipelock, public addresses only (not drawn).",
         "Chromium's sandbox stays on in the browser's engine, which holds no data and obeys only lollo-browser."
@@ -938,7 +938,7 @@
       "dot": "slate",
       "title": "Profiles",
       "items": [
-        "lollo-*: this repo's extras; lollo starts with any lollo page profile, lollo-notifications with lollo-vault or lollo-browser. lollo-browser needs lollo-pipelock.",
+        "lollo-*: this repo's extras; lollo starts with any lollo page profile, lollo-notifications with any sender's (lollo-vault, lollo-browser, lollo-gmail-triggers, lollo-news-radar, lollo-mini-apps). lollo-browser needs lollo-pipelock.",
         "search (searxng, ddg-mcp), google (google-mcp), cloudflared (required): upstream's.",
         "Not drawn: channel-gateway (upstream's telegram profile, refused with lollo-pipelock until its client follows the proxy), which also shares the app-server's namespace."
       ]

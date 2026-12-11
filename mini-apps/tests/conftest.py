@@ -17,6 +17,8 @@ EDITOR = "hal@example.com"
 VIEWER = "lucius@example.com"
 STRANGER = "stranger@example.com"
 ORIGIN = "https://alfred-apps.example.com"
+# The lollo host, where the owner pages are, under /mini-apps/.
+OWNER_ORIGIN = "https://alfred-lollo.example.com"
 T0 = 1_800_000_000.0
 
 PAGE_HTML = "<!doctype html><html><head><title>t</title></head><body><p>hi</p></body></html>"
@@ -44,6 +46,8 @@ def settings(tmp_path) -> Settings:
         issuer="https://team1.cloudflareaccess.com",
         allowed_users=frozenset({OWNER}),
         public_origin=ORIGIN,
+        owner_audience="aud-lollo",
+        owner_origin=OWNER_ORIGIN,
         data_dir=str(tmp_path),
         libs_dir=str(tmp_path / "libs"),
     )
@@ -97,3 +101,10 @@ def make_jwt(key: Any, **over: Any) -> str:
 def authenticator(settings: Settings, signing_key: Any) -> Authenticator:
     public = signing_key.public_key()
     return Authenticator(settings, key_resolver=lambda token: public, any_email=True)
+
+
+@pytest.fixture
+def owner_authenticator(settings: Settings, signing_key: Any) -> Authenticator:
+    """The owner listener's, as __main__ builds it: the lollo's audience, ALLOWED_USERS only."""
+    public = signing_key.public_key()
+    return Authenticator(settings.owner_access, key_resolver=lambda token: public)

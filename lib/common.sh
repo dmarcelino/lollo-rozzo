@@ -1026,7 +1026,8 @@ ensure_executor_token() {
 # NOTIFY_SOURCES: the senders of the notifications service, "<SOURCE> <service>":
 # each has its own token, stack.env's NOTIFY_TOKEN_<SOURCE>, which only that
 # Compose service and NOTIFY_SERVICE get.
-NOTIFY_SOURCES=('VAULT lollo-vault' 'BROWSER lollo-browser' 'GMAIL_TRIGGERS lollo-gmail-triggers' 'NEWS_RADAR lollo-news-radar')
+NOTIFY_SOURCES=('VAULT lollo-vault' 'BROWSER lollo-browser' 'GMAIL_TRIGGERS lollo-gmail-triggers' 'NEWS_RADAR lollo-news-radar'
+  'MINI_APPS lollo-mini-apps')
 # The notifications service: the only one with the lollo's VAPID private key and
 # every sender's token. Compose runs it whenever a sender's profile is on.
 NOTIFY_SERVICE='lollo-notifications'
@@ -1133,21 +1134,16 @@ sync_news_radar_settings() {
 }
 
 # sync_lollo_profiles NAME -> LOLLO_PROFILES, the lollo pages the landing page
-# links to, follows COMPOSE_PROFILES, and so does LOLLO_APPS_ORIGIN, Mini Apps'
-# origin while lollo-mini-apps is on (its host outlives the profile). Only the
-# landing service gets them (not the vault, which a recreate would relock), and
-# only these, so another profile changes nothing in its config.
+# links to (Mini Apps' owner pages, /mini-apps/, among them), follows
+# COMPOSE_PROFILES. Only the landing service gets it (not the vault, which a
+# recreate would relock), so another profile changes nothing in its config.
+# LOLLO_APPS_ORIGIN, from a build that linked the apps host instead, goes.
 sync_lollo_profiles() {
-  local f lollo apps=""
+  local f lollo
   f=$(stack_env "$1")
   lollo=$(lollo_profiles "$(env_get "$f" COMPOSE_PROFILES)")
   [[ $(env_get "$f" LOLLO_PROFILES) == "$lollo" ]] || env_set "$f" LOLLO_PROFILES "$lollo"
-  ! has_profile "$(env_get "$f" COMPOSE_PROFILES)" lollo-mini-apps || apps=$(env_get "$f" APPS_ORIGIN)
-  if [[ -n $apps ]]; then
-    [[ $(env_get "$f" LOLLO_APPS_ORIGIN) == "$apps" ]] || env_set "$f" LOLLO_APPS_ORIGIN "$apps"
-  elif [[ -n $(env_get "$f" LOLLO_APPS_ORIGIN) ]]; then
-    env_unset "$f" LOLLO_APPS_ORIGIN
-  fi
+  ! env_has "$f" LOLLO_APPS_ORIGIN || env_unset "$f" LOLLO_APPS_ORIGIN
 }
 
 # The config check_stack last rendered from a stack's own stack.env, and its name.
@@ -1576,15 +1572,19 @@ check_landing() {
 # and PUBLIC_ORIGIN is its LOLLO_ORIGIN. Lettuce's token reaches the BFF in
 # plain HTTP inside the namespace agents share; the lollo must refuse it.
 check_lollo_audience() {
-  local name=$1 rendered=$2 f=$3 s aud origin
+  local name=$1 rendered=$2 f=$3 s aud origin aud_key origin_key
   for s in $(lollo_services); do
     jq -e --arg s "$s" '.services | has($s)' <<<"$rendered" >/dev/null || continue
-    aud=$(jq -r --arg s "$s" '.services[$s].environment.CF_ACCESS_AUD // ""' <<<"$rendered")
-    origin=$(jq -r --arg s "$s" '.services[$s].environment.PUBLIC_ORIGIN // ""' <<<"$rendered")
+    # Mini Apps serves the lollo host from its owner listener, which has
+    # variables of its own; check_mini_apps holds its apps listener.
+    aud_key=CF_ACCESS_AUD origin_key=PUBLIC_ORIGIN
+    [[ $s != lollo-mini-apps ]] || aud_key=OWNER_ACCESS_AUD origin_key=OWNER_ORIGIN
+    aud=$(jq -r --arg s "$s" --arg k "$aud_key" '.services[$s].environment[$k] // ""' <<<"$rendered")
+    origin=$(jq -r --arg s "$s" --arg k "$origin_key" '.services[$s].environment[$k] // ""' <<<"$rendered")
     [[ -n $aud && $aud == "$(env_get "$f" CF_LOLLO_AUD)" && $aud != "$(env_get "$f" CF_ACCESS_AUD)" ]] ||
-      die "$name: $s must accept only the lollo's Access application (CF_ACCESS_AUD = CF_LOLLO_AUD), never Lettuce's, whose token agents could catch"
+      die "$name: $s must accept only the lollo's Access application ($aud_key = CF_LOLLO_AUD), never Lettuce's, whose token agents could catch"
     [[ $origin == "$(env_get "$f" LOLLO_ORIGIN)" ]] ||
-      die "$name: $s must have PUBLIC_ORIGIN = LOLLO_ORIGIN, the lollo's own host"
+      die "$name: $s must have $origin_key = LOLLO_ORIGIN, the lollo's own host"
   done
 }
 

@@ -1,5 +1,5 @@
 """The rules without the web: mini-apps/data, mini-apps/sharing and
-mini-apps/versions, scenario by scenario."""
+mini-apps/versions and mini-apps/access-requests, scenario by scenario."""
 
 from __future__ import annotations
 
@@ -467,3 +467,128 @@ def test_agent_results_carry_the_url_and_text_is_cleaned(service):
     assert out["url"] == f"https://alfred-apps.example.com/a/{out['app_id']}/"
     assert service.list_apps()[0]["name"] == "Shopping"
     assert service.list_versions(out["app_id"])[0]["agent"] == "Agent"
+
+
+# -- access requests (mini-apps/access-requests) ---------------------------------------
+def later(store, days: float) -> None:
+    store.now.t += days * config.DAY
+
+
+def test_a_request_is_stored_once_and_notifies_the_owner(service, store):
+    a = new_app(service, name="Budget")
+    stored, notice = service.request_access(a, STRANGER)
+    assert stored is True
+    assert notice == {
+        "title": "Access request",
+        "body": f'{STRANGER} asks to use "Budget"',
+        "url": "/mini-apps/requests",
+        "tag": f"mini-apps-request-{a}",
+    }
+    assert service.request_access(a, STRANGER) == (False, None)
+    [(r, app)] = service.requests(OWNER)
+    assert r.email == STRANGER and app.id == a and service.pending_counts(OWNER) == {a: 1}
+
+
+def test_requests_for_unknown_apps_owners_and_people_with_access_are_not_stored(service, store):
+    a = shared_app(service)
+    for app_id, who in (("zzzzzzzzzzzz", STRANGER), ("../../etc", STRANGER), (a, OWNER), (a, VIEWER), (a, EDITOR)):
+        assert service.request_access(app_id, who) == (False, None)
+    assert service.requests(OWNER) == []
+
+
+def test_a_request_from_an_address_sharing_would_refuse_is_not_stored(service):
+    # It could never be approved (share() checks the address), so it would wait for nothing.
+    a = new_app(service)
+    assert service.request_access(a, "no-at-sign.example.com") == (False, None)
+    assert service.requests(OWNER) == []
+
+
+def test_one_notice_per_app_per_hour(service, store):
+    a, b = new_app(service), new_app(service)
+    assert service.request_access(a, STRANGER)[1] is not None
+    assert service.request_access(a, "other@example.com") == (True, None)
+    assert service.request_access(b, "other@example.com")[1] is not None
+    store.now.t += config.NOTICE_INTERVAL
+    assert service.request_access(a, "third@example.com")[1] is not None
+    assert len(service.requests(OWNER)) == 4
+
+
+def test_an_app_holds_at_most_its_limit_of_pending_requests(service, monkeypatch):
+    import lollo_mini_apps.service as svc
+
+    monkeypatch.setattr(svc, "MAX_PENDING_REQUESTS", 2)
+    a = new_app(service)
+    assert service.request_access(a, "one@example.com")[0] and service.request_access(a, "two@example.com")[0]
+    assert service.request_access(a, "three@example.com") == (False, None)
+    assert service.request_access(new_app(service), "three@example.com")[0]
+
+
+def test_pending_requests_expire_and_may_be_made_again(service, store):
+    a = new_app(service)
+    service.request_access(a, STRANGER)
+    later(store, config.REQUEST_DAYS)
+    assert service.requests(OWNER) == [] and service.pending_counts(OWNER) == {}
+    assert service.request_access(a, STRANGER)[0] is True
+
+
+def test_approving_grants_the_chosen_role_and_removes_the_request(service):
+    a = new_app(service)
+    service.request_access(a, STRANGER)
+    [(r, _)] = service.requests(OWNER)
+    with pytest.raises(Problem):
+        service.approve_request(r.id, OWNER, "owner")
+    with pytest.raises(Denied):
+        service.approve_request(r.id, EDITOR, "editor")
+    service.approve_request(r.id, OWNER, "editor")
+    assert service.view(a, STRANGER).role == "editor"
+    assert service.requests(OWNER) == []
+    with pytest.raises(Missing):
+        service.approve_request(r.id, OWNER, "viewer")
+
+
+def test_approving_at_the_grant_limit_is_refused_and_keeps_the_request(service, monkeypatch):
+    import lollo_mini_apps.service as svc
+
+    a = shared_app(service)
+    service.request_access(a, STRANGER)
+    [(r, _)] = service.requests(OWNER)
+    monkeypatch.setattr(svc, "MAX_GRANTS", 2)
+    with pytest.raises(Limit):
+        service.approve_request(r.id, OWNER, "viewer")
+    assert len(service.requests(OWNER)) == 1
+
+
+def test_a_declined_person_cannot_ask_again_for_thirty_days(service, store):
+    a = new_app(service)
+    service.request_access(a, STRANGER)
+    [(r, _)] = service.requests(OWNER)
+    service.decline_request(r.id, OWNER)
+    assert service.requests(OWNER) == []
+    later(store, config.DECLINE_DAYS - 1)
+    assert service.request_access(a, STRANGER) == (False, None)
+    later(store, 1)
+    assert service.request_access(a, STRANGER)[0] is True
+
+
+def test_sharing_by_hand_removes_a_waiting_request(service):
+    a = new_app(service)
+    service.request_access(a, STRANGER)
+    service.share(a, OWNER, STRANGER, "viewer")
+    assert service.requests(OWNER) == []
+
+
+def test_deleting_an_app_deletes_its_requests(service, store):
+    a = new_app(service)
+    service.request_access(a, STRANGER)
+    service.delete(a, OWNER)
+    assert store._q("SELECT count(*) AS n FROM requests")[0]["n"] == 0
+    assert store._q("SELECT count(*) AS n FROM request_notices")[0]["n"] == 0
+
+
+def test_agent_results_carry_the_manage_url_on_the_lollo_host(service, settings):
+    out = service.create_app(name="S", html=PAGE_HTML)
+    page = f"{settings.owner_origin}/mini-apps/a/{out['app_id']}"
+    assert out["manage_url"] == page
+    assert service.save_version(out["app_id"], PAGE_HTML)["manage_url"] == page
+    assert service.get_app(out["app_id"])["manage_url"] == page
+    assert service.list_apps()[0]["manage_url"] == page

@@ -1,7 +1,7 @@
 """The rules of Mini Apps, apart from the web: who may do what with an app
-(mini-apps/sharing), its data (mini-apps/data), its versions, migrations,
-previews and restores (mini-apps/versions), and what agents may do
-(mini-apps/agent-tools).
+(mini-apps/sharing), who asks for access (mini-apps/access-requests), its data
+(mini-apps/data), its versions, migrations, previews and restores
+(mini-apps/versions), and what agents may do (mini-apps/agent-tools).
 
 Owners are the stack's person (ALLOWED_USERS); everyone else holds a grant
 per app, or nothing. Agents never reach a record, a grant or a snapshot."""
@@ -17,6 +17,8 @@ from typing import Any
 from lollo_common.text import one_line
 
 from .config import (
+    DAY,
+    DECLINE_DAYS,
     LIBRARIES,
     MAX_AGENT_NAME,
     MAX_APP_DATA_BYTES,
@@ -26,14 +28,17 @@ from .config import (
     MAX_GRANTS,
     MAX_LIST,
     MAX_NOTE,
+    MAX_PENDING_REQUESTS,
     MAX_RECORD_BYTES,
     MAX_RECORD_DEPTH,
     MAX_VERSION_BYTES,
+    NOTICE_INTERVAL,
+    REQUEST_DAYS,
     SNAPSHOTS_KEPT,
     Settings,
 )
 from .steps import NAME, StepError, apply, describe, validate
-from .store import LIVE, PREVIEW, App, Record, Store, Version
+from .store import LIVE, PREVIEW, App, Record, Request, Store, Version
 
 APP_ID = re.compile(r"[a-z0-9]{12}")
 RECORD_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -139,6 +144,11 @@ class Service:
     def url(self, app_id: str) -> str:
         return f"{self.settings.public_origin}/a/{app_id}/"
 
+    def manage_url(self, app_id: str) -> str:
+        """The app's page, where its owner publishes, shares, restores and deletes it:
+        on the lollo host, behind the stack's own Access policy."""
+        return f"{self.settings.owner_origin}/mini-apps/a/{app_id}"
+
     def app(self, app_id: str) -> App:
         a = self.store.app(app_id) if APP_ID.fullmatch(app_id or "") else None
         if a is None:
@@ -217,8 +227,12 @@ class Service:
             "app_id": app_id,
             "version": n,
             "url": self.url(app_id),
+            "manage_url": self.manage_url(app_id),
             "live": True,
-            "message": "Created. Give the person the URL; only they can open it until they share it.",
+            "message": (
+                "Created. Give the person the URL; only they can open it until they share it, on the app's page "
+                "(manage_url)."
+            ),
         }
 
     def save_version(
@@ -265,11 +279,18 @@ class Service:
         if shared:
             message = (
                 "Saved as a draft: the owner sees it now, and the people the app is shared with keep the "
-                "published version until the owner publishes this one on the app's page."
+                "published version until the owner publishes this one on the app's page (manage_url)."
             )
         else:
             message = "Saved and live: the app is not shared, so this version is what the owner sees now."
-        return {"app_id": a.id, "version": n, "url": self.url(a.id), "live": not shared, "message": message}
+        return {
+            "app_id": a.id,
+            "version": n,
+            "url": self.url(a.id),
+            "manage_url": self.manage_url(a.id),
+            "live": not shared,
+            "message": message,
+        }
 
     def get_app(self, app_id: Any, version: Any = None) -> dict[str, Any]:
         a = self.app(app_id if isinstance(app_id, str) else "")
@@ -284,6 +305,7 @@ class Service:
             "name": a.name,
             "description": a.description,
             "url": self.url(a.id),
+            "manage_url": self.manage_url(a.id),
             "version": v.n,
             "current": a.current,
             "published": a.published,
@@ -300,6 +322,7 @@ class Service:
                 "name": a.name,
                 "description": a.description,
                 "url": self.url(a.id),
+                "manage_url": self.manage_url(a.id),
                 "current": a.current,
                 "published": a.published,
                 "draft_waiting": a.current != a.published,
@@ -456,7 +479,79 @@ class Service:
             if who not in {e for e, _ in existing} and len(existing) >= MAX_GRANTS:
                 raise Limit(f"an app can be shared with at most {MAX_GRANTS} people")
             self.store.set_grant(a.id, who, role)
+            # Shared by hand or by approving: a request of theirs waits no more.
+            self.store.drop_request(a.id, who)
         return who
+
+    # -- access requests -----------------------------------------------------------------
+    def _request_cutoffs(self) -> tuple[float, float]:
+        """Pending requests made before the first, and refusals before the second, are forgotten."""
+        now = self.store.now()
+        return now - REQUEST_DAYS * DAY, now - DECLINE_DAYS * DAY
+
+    def request_access(self, app_id: str, email: str) -> tuple[bool, dict[str, str] | None]:
+        """A signed-in person asks for access: (stored, the notice to send or None).
+        Nothing is stored for an app that does not exist, an owner, a person who
+        already has a grant or a request, one declined in the last DECLINE_DAYS,
+        or an app with MAX_PENDING_REQUESTS waiting. The person gets the same
+        answer whatever happens here (app.request); `email` comes from their token,
+        never from the form. One notice per app per NOTICE_INTERVAL at most."""
+        pending_since, declined_since = self._request_cutoffs()
+        with self.store.tx():
+            self.store.prune_requests(pending_since, declined_since)
+            a = self.store.app(app_id) if APP_ID.fullmatch(app_id or "") else None
+            # An address share() would refuse could never be approved: not stored.
+            if not EMAIL.fullmatch(email) or a is None:
+                return False, None
+            if self.role(a.id, email) is not None or self.store.request_for(a.id, email) is not None:
+                return False, None
+            if len(self.store.pending_requests(pending_since, a.id)) >= MAX_PENDING_REQUESTS:
+                return False, None
+            self.store.add_request(a.id, email)
+            last = self.store.last_notice(a.id)
+            if last is not None and self.store.now() - last < NOTICE_INTERVAL:
+                return True, None
+            self.store.set_notice(a.id)
+        return True, {
+            "title": "Access request",
+            "body": f'{email} asks to use "{a.name}"',
+            "url": "/mini-apps/requests",
+            "tag": f"mini-apps-request-{a.id}",
+        }
+
+    def requests(self, email: str) -> list[tuple[Request, App]]:
+        """Every pending request, oldest first, for the owner's requests page."""
+        if not self.is_owner(email):
+            raise Denied("only the stack's owners can see access requests")
+        return self.store.pending_requests(self._request_cutoffs()[0])
+
+    def pending_counts(self, email: str) -> dict[str, int]:
+        if not self.is_owner(email):
+            raise Denied("only the stack's owners can see access requests")
+        return self.store.pending_counts(self._request_cutoffs()[0])
+
+    def _pending(self, request_id: Any, email: str) -> Request:
+        if not self.is_owner(email):
+            raise Denied("only the stack's owners can answer access requests")
+        r = self.store.request(request_id) if isinstance(request_id, int) else None
+        if r is None or r.state != "pending" or r.created < self._request_cutoffs()[0]:
+            raise Missing("this request is no longer waiting")
+        return r
+
+    def approve_request(self, request_id: Any, email: str, role: Any) -> Request:
+        """Shares the app with the requester in the role the owner chose; the
+        request goes. Refused, with the request kept, at the grant limit."""
+        with self.store.tx():
+            r = self._pending(request_id, email)
+            self.share(r.app, email, r.email, role)
+        return r
+
+    def decline_request(self, request_id: Any, email: str) -> Request:
+        """The requester is not told, and can't ask again for DECLINE_DAYS."""
+        with self.store.tx():
+            r = self._pending(request_id, email)
+            self.store.decline_request(r.id)
+        return r
 
     def unshare(self, app_id: str, email: str, target: Any) -> None:
         a = self._owner(app_id, email)

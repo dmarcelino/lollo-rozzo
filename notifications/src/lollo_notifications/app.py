@@ -85,6 +85,7 @@ LABELS = {
     "browser": "Browser",
     "gmail-triggers": "Gmail triggers",
     "news-radar": "News Radar",
+    "mini-apps": "Mini Apps",
     OWN_SOURCE: "Lollo",
 }
 

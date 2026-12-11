@@ -6,18 +6,27 @@
 #
 # The service has a host of its own, https://<name>-apps.<domain>, behind its own
 # Access application (CF_APPS_AUD), which lets in anyone who signs in with
-# Google; the service decides per app who may view, edit or own it. It never
-# runs on Lettuce's host or the lollo host, and every other lollo service
-# refuses its audience. The tunnel forwards `/`, `/a/` and `/static/` there
-# (cf_tunnel_configure); agents reach its MCP server at
+# Google (or with a one-time PIN, when the account has that login method); the
+# service decides per app who may view, edit or own it. Apps never run on
+# Lettuce's host or the lollo host, and every other lollo service refuses the
+# apps audience. The tunnel forwards `/`, `/a/` and `/static/` there to port
+# 8000 (cf_tunnel_configure); agents reach its MCP server at
 # http://lollo-mini-apps:8000/mcp over the `agents` network (that host only, no
 # Origin), which the tunnel never routes.
 #
-# It makes no connection of its own, so it has the default network (cloudflared)
-# and `agents` (compose/networks.yml) and nothing else. Its data lives on a
-# named volume no other service mounts; it runs as a non-root user, read-only,
-# with no capabilities. `lolloctl check` refuses a stack where it loses any of
-# that (check_mini_apps).
+# The owners manage their apps on the lollo host, at
+# https://<name>-lollo.<domain>/mini-apps/: a second listener, on port 8001,
+# behind the lollo's own Access application (CF_LOLLO_AUD, OWNER_ORIGIN), which
+# admits only ALLOWED_USERS. It serves no app, and each listener refuses the
+# other's token.
+#
+# Its one connection of its own is to lollo-notifications' send API, over the
+# default network, with its own token (access requests). So it has the default
+# network (cloudflared, the notifications service) and `agents`
+# (compose/networks.yml) and nothing else. Its data lives on a named volume no
+# other service mounts; it runs as a non-root user, read-only, with no
+# capabilities. `lolloctl check` refuses a stack where it loses any of that
+# (check_mini_apps, check_lollo_audience, check_notify_secrets).
 services:
   lollo-mini-apps:
     profiles: ["lollo-mini-apps"]
@@ -34,6 +43,12 @@ services:
       # The owners: the stack's people. Anyone else gets only what an owner shared.
       ALLOWED_USERS: ${ALLOWED_USERS:-}
       PUBLIC_ORIGIN: ${APPS_ORIGIN:-}
+      # The owner pages' listener: the lollo's own Access application and host.
+      OWNER_ACCESS_AUD: ${CF_LOLLO_AUD:-}
+      OWNER_ORIGIN: ${LOLLO_ORIGIN:-}
+      # Its own token for the notifications service's send API (access requests),
+      # held only by it and lollo-notifications.
+      NOTIFY_TOKEN: ${NOTIFY_TOKEN_MINI_APPS:-}
       TZ: ${TZ:-UTC}
     volumes:
       - mini-apps-data:/data

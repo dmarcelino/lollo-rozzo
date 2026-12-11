@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}No access{% endblock %}
+{% block content %}
+<h1>No access</h1>
+<p>{{ email }} can't open this app.</p>
+<p class="muted">If you were expecting to, ask its owner for access: they'll see your address, and can let you in.</p>
+<form method="post" action="request">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="button" type="submit">Request access</button>
+</form>
+<p class="muted small">Signed in with another address? Sign out of Cloudflare Access and open the link again.</p>
+{% endblock %}

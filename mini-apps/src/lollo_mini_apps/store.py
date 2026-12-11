@@ -1,5 +1,6 @@
 """SQLite in /data (the named volume mini-apps-data, mounted by this service
-alone): apps, their versions, grants, records, snapshots and preview copies.
+alone): apps, their versions, grants, records, snapshots, preview copies and
+access requests.
 
 Records live in a `space`: `live`, what everyone uses, or `preview`, the
 owner's migrated copy while a draft with migration steps waits to be
@@ -80,6 +81,19 @@ CREATE TABLE IF NOT EXISTS previews (
   app TEXT PRIMARY KEY,
   version INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  app TEXT NOT NULL,
+  email TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending', 'declined')),
+  created REAL NOT NULL,
+  decided REAL,
+  UNIQUE (app, email)
+);
+CREATE TABLE IF NOT EXISTS request_notices (
+  app TEXT PRIMARY KEY,
+  sent REAL NOT NULL
+);
 """
 
 
@@ -113,6 +127,19 @@ class Record:
     id: str
     rev: int
     value: Any
+
+
+@dataclass(frozen=True)
+class Request:
+    """An access request: `pending` until the owner decides; a declined one is
+    kept for a while so the person can't ask again at once."""
+
+    id: int
+    app: str
+    email: str
+    state: str
+    created: float
+    decided: float | None
 
 
 @dataclass(frozen=True)
@@ -189,6 +216,8 @@ class Store:
     def delete_app(self, app_id: str) -> None:
         with self.tx():
             for table, key in (
+                ("requests", "app"),
+                ("request_notices", "app"),
                 ("records", "app"),
                 ("snapshots", "app"),
                 ("previews", "app"),
@@ -270,6 +299,67 @@ class Store:
 
     def remove_grant(self, app_id: str, email: str) -> bool:
         return self._x("DELETE FROM grants WHERE app = ? AND email = ?", (app_id, email)) > 0
+
+    # -- access requests -------------------------------------------------------------
+    def prune_requests(self, pending_before: float, declined_before: float) -> None:
+        """Forgets pending requests made before `pending_before` and refusals made
+        before `declined_before`."""
+        self._x(
+            "DELETE FROM requests WHERE (state = 'pending' AND created < ?) OR (state = 'declined' AND decided < ?)",
+            (pending_before, declined_before),
+        )
+
+    def request_for(self, app_id: str, email: str) -> Request | None:
+        rows = self._q("SELECT * FROM requests WHERE app = ? AND email = ?", (app_id, email))
+        return _request(rows[0]) if rows else None
+
+    def request(self, request_id: int) -> Request | None:
+        rows = self._q("SELECT * FROM requests WHERE id = ?", (request_id,))
+        return _request(rows[0]) if rows else None
+
+    def add_request(self, app_id: str, email: str) -> None:
+        self._x(
+            "INSERT INTO requests (app, email, state, created) VALUES (?, ?, 'pending', ?)",
+            (app_id, email, self.now()),
+        )
+
+    def decline_request(self, request_id: int) -> None:
+        self._x("UPDATE requests SET state = 'declined', decided = ? WHERE id = ?", (self.now(), request_id))
+
+    def drop_request(self, app_id: str, email: str) -> None:
+        self._x("DELETE FROM requests WHERE app = ? AND email = ?", (app_id, email))
+
+    def pending_requests(self, since: float, app_id: str | None = None) -> list[tuple[Request, App]]:
+        """Pending requests made since `since`, oldest first, with their app."""
+        sql = (
+            "SELECT apps.*, requests.id AS rid, requests.email AS remail, requests.state AS rstate, "
+            "requests.created AS rcreated, requests.decided AS rdecided FROM requests "
+            "JOIN apps ON apps.id = requests.app WHERE requests.state = 'pending' AND requests.created >= ?"
+        )
+        args: tuple[Any, ...] = (since,)
+        if app_id is not None:
+            sql += " AND requests.app = ?"
+            args += (app_id,)
+        rows = self._q(sql + " ORDER BY requests.created, requests.id", args)
+        return [
+            (Request(r["rid"], r["id"], r["remail"], r["rstate"], r["rcreated"], r["rdecided"]), _app(r)) for r in rows
+        ]
+
+    def pending_counts(self, since: float) -> dict[str, int]:
+        rows = self._q(
+            "SELECT app, count(*) AS n FROM requests WHERE state = 'pending' AND created >= ? GROUP BY app", (since,)
+        )
+        return {r["app"]: r["n"] for r in rows}
+
+    def last_notice(self, app_id: str) -> float | None:
+        rows = self._q("SELECT sent FROM request_notices WHERE app = ?", (app_id,))
+        return rows[0]["sent"] if rows else None
+
+    def set_notice(self, app_id: str) -> None:
+        self._x(
+            "INSERT INTO request_notices (app, sent) VALUES (?, ?) ON CONFLICT (app) DO UPDATE SET sent = excluded.sent",
+            (app_id, self.now()),
+        )
 
     def apps_shared_with(self, email: str) -> list[tuple[App, str]]:
         rows = self._q(
@@ -419,6 +509,10 @@ class Store:
         with self.tx():
             self._x("DELETE FROM previews WHERE app = ?", (app_id,))
             self._x("DELETE FROM records WHERE app = ? AND space = ?", (app_id, PREVIEW))
+
+
+def _request(r: sqlite3.Row) -> Request:
+    return Request(r["id"], r["app"], r["email"], r["state"], r["created"], r["decided"])
 
 
 def _app(r: sqlite3.Row) -> App:
