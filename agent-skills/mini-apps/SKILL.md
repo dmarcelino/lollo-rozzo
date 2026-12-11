@@ -66,6 +66,8 @@ lollo.onRefresh(reload);                                    // the person came b
 
 - A **collection** is a name like `items`; an **id** is letters, digits, `_` and `-`, up to 64.
   A value is any JSON (an object is best: migrations work on its top-level fields).
+- **`put` replaces the whole value**, it does not merge: to change one field, spread the old
+  value (`{...rec.value, done: true}`), or the fields you leave out are lost.
 - **Every write passes the `rev` it read** (`null` to create). If someone changed the record
   since, it fails with `err.kind === "conflict"` and `err.current` (the record now, or `null`):
   show the change, merge or ask, then write again with `err.current.rev`. Never retry blindly.
