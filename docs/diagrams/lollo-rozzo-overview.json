@@ -9,8 +9,8 @@
     "repository": {
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
-      "link_mode": "local-only",
-      "revision": "656daf262501d3ed701de6075a09db3e223d067c"
+      "link_mode": "web",
+      "revision": "405d9d1a29ad15cf07c7c5ee3b5ccb756b7dc34e"
     }
   },
   "components": [
