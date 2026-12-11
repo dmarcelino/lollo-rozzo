@@ -210,6 +210,7 @@ https://lollito-apps.lollo.localhost {
 ```
 The apps host's block is there only with Mini Apps. Two ways it differs from Access:
 - **Who is signed in.** Access knows the person by its own cookie; the stand-in by a `lollito-as` cookie the test sets (`guest` is `lollito-guest@example.com`, anything else the owner).
+- **Which login method.** The stand-in mints the same claims for everyone; whether a real one-time PIN token carries the address in `email` as Google's does is checked only on a real account (Mini Apps lower-cases it either way).
 - **Every request is signed in**, the sandboxed app frame's own included. Real Access's cookie is SameSite=Lax, so an app's own requests carry none. The sandbox's checks (no cookie, no `fetch`, no reaching the page around it) stay with the browser check in [mini-apps/README.md](../mini-apps/README.md#browser-check), which models that cookie.
 ```bash
 docker create --name lollito-edge --network lollo-lollito_default -p 127.0.0.1:443:443 \
@@ -292,6 +293,11 @@ Pick what the change touches; the CLI and one agent turn always. Each line is wh
 - **Draft.** Ask the agent for a change, such as a total at the bottom. The owner's bar says "draft, not published"; the guest still sees the published version. Publish on Manage, and the guest gets the new one.
 - **Migration.** Ask for a version that renames a field the items use. Manage's Publish section warns that publishing changes the app's data for everyone and lists the step in plain words; after Publish, every item has its data under the new name.
 - **Restore.** Manage → Versions → restore version 1. The page says it also puts back the data from that date, and that today's data is kept as a copy; after it, version 1's data is back, and restoring the newest version brings today's back.
+- **Access requests.** The stand-in's tokens stand for either login method, so set `STUB_CF_OTP=1` in `$LT/ctl` (`-e STUB_CF_OTP=1`) before `init`: `config.env` gets `CF_OTP_IDP_ID=idp-otp`, the apps host's policy in `calls.log` includes both login methods and its application lists both without the redirect, while Lettuce's and the lollo's list Google only. Mint a third apps-host JWT for a stranger (`lollito-stranger@example.com`) and give the edge a cookie for it. As the stranger:
+  - the app's address and a made-up one answer the same 403 page, but for its CSRF token, with Request access;
+  - pressing it answers the same "Request sent" page for both; `lollo-mini-apps` logs `outcome=stored` for the app and `outcome=dropped` for the other, never the address, and `lollo-notifications` logs `notification accepted source=mini-apps`. The notice can't reach a device here (no service worker under the test CA).
+
+  As the owner, `/mini-apps/requests` on the lollo host lists it; Approve as viewer, and the stranger's next visit gets the app without a Manage link. An apps-host JWT sent to `/mini-apps/` on the lollo host (another cookie in the edge) gets 403, `invalid sign-in token`.
 - **Profile off.** `profiles lollito <the list without lollo-mini-apps>`: the last `PUT …/configurations` line in `calls.log` gives the apps host only a 404, `status lollito` has no `lollo-mini-apps`, and `docker volume ls` still has `lollo-lollito_mini-apps-data`. Turn it on again with `profiles`, then run `mcp lollito`: with the profile off lolloctl took the server out, and it adds it back only when asked, as for every sidecar's server. The app and its data are back. The edge stand-in is static, so check the routes in `calls.log`, not the browser.
 
 **When the change touches them**

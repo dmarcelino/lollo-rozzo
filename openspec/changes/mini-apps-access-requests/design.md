@@ -88,4 +88,4 @@ The service worker's `PREFIXES` gains `/mini-apps/`. `check_payload` needs no ch
 
 ## Open Questions
 
-- Whether Cloudflare's one-time PIN tokens carry the email in the same claim and case as Google's: check on the test stack. If the case differs, the lower-casing already in place covers it.
+- Whether Cloudflare's one-time PIN tokens carry the email in the same claim and case as Google's. The `lollito` stand-in mints its own tokens, so it can't tell (tests/local-stack.md says so); it stays to check on a real account. If the case differs, the lower-casing already in place covers it; if the claim differed, every one-time PIN sign-in would be refused, not let in.

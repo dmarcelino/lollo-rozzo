@@ -46,5 +46,5 @@
 ## 7. End to end
 
 - [x] 7.1 Run `tests/run-sidecar.sh mini-apps`, `tests/run-sidecar.sh notifications`, `tests/run-sidecar.sh landing`, `tests/run.sh` and `tests/run-egress-acceptance.sh`; all pass
-- [ ] 7.2 On `lollito` (tests/local-stack.md): sign in to the apps host with a one-time PIN as a stranger, request access, get the notification, approve on `/mini-apps/requests`, open the app; check that an apps-host token is refused on `/mini-apps/` and that the stranger's request answer is the same for an unknown app id; record the one-time PIN claim check from design.md's open question in the guide's notes
-- [ ] 7.3 Repeat the README's browser check for the shell (its **Manage** link changed); update its notes
+- [x] 7.2 On `lollito` (tests/local-stack.md): sign in to the apps host with a one-time PIN as a stranger, request access, get the notification, approve on `/mini-apps/requests`, open the app; check that an apps-host token is refused on `/mini-apps/` and that the stranger's request answer is the same for an unknown app id; record the one-time PIN claim check from design.md's open question in the guide's notes
+- [x] 7.3 Repeat the README's browser check for the shell (its **Manage** link changed); update its notes

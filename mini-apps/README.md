@@ -120,9 +120,9 @@ node --test tests/mcp-servers.test.mjs   # the Mini Apps group in Settings -> MC
 Run them before changing this directory; a change to `lollo-common/` runs the suites listed in [its Build and test](../lollo-common/README.md#build-and-test).
 
 ### Browser check
-The isolation holds only in a real browser, which no CI job runs. Repeat this check after a change to the document's policy (`document.py`), the shell (`shell.js`, `shell.html`), the SDK or the libraries, and update the notes below. Run the service in its `test` image with a stub Access edge: a small ASGI wrapper that turns a `CF_Authorization` cookie into the `Cf-Access-Jwt-Assertion` header, as Cloudflare does, and tokens signed with a key made for the run. Then open it in Chrome, through its DevTools protocol, with a probe app (Preact and Chart.js) that tries each way out, and a second app that navigates its own frame.
+The isolation holds only in a real browser, which no CI job runs. Repeat this check after a change to the document's policy (`document.py`), the shell (`shell.js`, `shell.html`), the SDK or the libraries, and update the notes below. Run both listeners in the service's `test` image, on two hosts (cookies ignore the port, so `localhost` and `127.0.0.1`), each behind a stub Access edge: a small ASGI wrapper that turns a `CF_Authorization` cookie into the `Cf-Access-Jwt-Assertion` header, as Cloudflare does, and tokens signed with a key made for the run. Then open it in Chrome, through its DevTools protocol, with a probe app (Preact and Chart.js) that tries each way out, and a second app that navigates its own frame.
 
-Last run: 2026-12-11, Chrome 158, headless, on a localhost origin.
+Last run: 2026-12-11, Chrome 158, headless, on localhost origins (the apps and owner listeners on two hosts).
 
 | Check | Result |
 |---|---|
@@ -135,9 +135,10 @@ Last run: 2026-12-11, Chrome 158, headless, on a localhost origin.
 | Libraries | Chart.js 4.6.3 draws a chart; Preact with htm renders |
 | A direct visit to `/a/<id>/doc` | sent back to the shell, which frames it |
 | An app that navigates its own frame | the shell removes the frame and says it left its page |
-| A signed-in stranger | the same page for a real app and for one that does not exist |
-
-Not yet repeated since the owner pages moved to the lollo host: the shell's **Manage** link now leaves for `https://<name>-lollo.<domain>/mini-apps/a/<id>`.
+| A signed-in stranger | the same page (403) for a real app and for one that does not exist |
+| Request access | the same "Request sent" page for both; one notice, for the real app only, and the log names the outcome but not the address |
+| The shell's **Manage** link | leaves the apps host for the owner listener's `/mini-apps/a/<id>`, which opens with the lollo's token and refuses an apps-host one (`invalid sign-in token`) |
+| Approve on `/mini-apps/requests` | the stranger then gets the app, without a Manage link |
 
 ## Upstream seams
 These are the Lettuce behaviours Mini Apps depends on (all of them are listed in [CONTRIBUTING.md](../CONTRIBUTING.md#upstream-seams)):
