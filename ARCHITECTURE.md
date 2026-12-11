@@ -1,18 +1,19 @@
 # Architecture
 
-For developers of lollo-rozzo: what runs for one person, with every profile on, how the parts reach each other, and where each part lives in this repo. The same system in plain terms, for those who install and run it, is [docs/architecture.md](docs/architecture.md). Each person has a stack like this one: its own Compose project (`lollo-<name>`), Cloudflare Tunnel, two Cloudflare Access applications and state directory. Only the document tools' Gotenberg and volume are shared by the stacks of a host.
+For developers of lollo-rozzo: what runs for one person, with every profile on, how the parts reach each other, and where each part lives in this repo. The same system in plain terms, for those who install and run it, is [docs/architecture.md](docs/architecture.md). Each person has a stack like this one: its own Compose project (`lollo-<name>`), Cloudflare Tunnel, two Cloudflare Access applications (three with Mini Apps) and state directory. Only the document tools' Gotenberg and volume are shared by the stacks of a host.
 
 ![One stack with every lollo profile on: its containers, networks, volumes and routes](docs/diagrams/lollo-rozzo-overview.svg)
 
 An interactive version, [lollo-rozzo-overview.html](docs/diagrams/lollo-rozzo-overview.html), opens in a browser from a clone of this repo. Each folder's README has a narrower diagram of its own part.
 
-## Two hosts per stack
+## Hosts per stack
 | Host | Access application | Tunnel routes it to |
 |---|---|---|
 | `<name>.<domain>` | Lettuce's (`CF_ACCESS_AUD`) | `app-server:8080`, the BFF's port in the app-server's network namespace, over `lettuce-ingress` |
-| `<name>-lollo.<domain>` | the lollo's (`CF_LOLLO_AUD`) | `^/vault(/\|$)` to `lollo-vault:8000`, `^/gmail-triggers(/\|$)` to `lollo-gmail-triggers:8000`, `^/news-radar(/\|$)` to `lollo-news-radar:8000`, `^/code-server(/\|$)` to `lollo-code-server:8000`, `^/outlook(/\|$)` to `lollo-outlook:8000`, `^/browser(/\|$)` to `lollo-browser:8000` (each only with its profile), `^/notifications(/\|$)` to `lollo-notifications:8000` (with `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers` or `lollo-news-radar`), `^/(assets/[^/]+)?$` to `landing:8000` (with any of them); anything else gets a 404 |
+| `<name>-lollo.<domain>` | the lollo's (`CF_LOLLO_AUD`) | `^/vault(/\|$)` to `lollo-vault:8000`, `^/gmail-triggers(/\|$)` to `lollo-gmail-triggers:8000`, `^/news-radar(/\|$)` to `lollo-news-radar:8000`, `^/code-server(/\|$)` to `lollo-code-server:8000`, `^/outlook(/\|$)` to `lollo-outlook:8000`, `^/browser(/\|$)` to `lollo-browser:8000`, `^/mini-apps(/\|$)` to `lollo-mini-apps:8001`, its owner pages (each only with its profile), `^/notifications(/\|$)` to `lollo-notifications:8000` (with `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers`, `lollo-news-radar` or `lollo-mini-apps`), `^/(assets/[^/]+)?$` to `landing:8000` (with any of them); anything else gets a 404 |
+| `<name>-apps.<domain>` (with `lollo-mini-apps`, made the first time the profile is on) | the apps host's (`CF_APPS_AUD`), with a policy of its own open to any Google sign-in, and to a one-time PIN when the account has that login method | `^/((a\|static)/.*)?$` to `lollo-mini-apps:8000` while the profile is on; anything else gets a 404 |
 
-Both applications share the stack's Access policy, so `lolloctl users` changes who may sign in to both. The lollo's services accept only the lollo's tokens, never Lettuce's, which agents could catch inside the app-server's namespace. The routes are written by `cf_tunnel_configure` ([lib/cloudflare.sh](lib/cloudflare.sh)) from `PROFILE_ROUTES`, on `add` and on every `profiles` run. `/executor/v1/` and `/healthz` are never routed.
+Lettuce's and the lollo's applications share the stack's Access policy, so `lolloctl users` changes who may sign in to both. The lollo's services accept only the lollo's tokens, never Lettuce's, which agents could catch inside the app-server's namespace. The apps host lets anyone with a Google account, or any email address with the one-time PIN, sign in: Mini Apps decides per app who may open it, its apps listener (8000) accepts only `CF_APPS_AUD`, and every other service refuses that audience. Its owner listener (8001) is a lollo page, on the lollo's audience and `ALLOWED_USERS`, and serves no app ([lib/README.md](lib/README.md#the-apps-host)). The routes are written by `cf_tunnel_configure` ([lib/cloudflare.sh](lib/cloudflare.sh)) from `PROFILE_ROUTES`, on `add` and on every `profiles` run. `/executor/v1/` and `/healthz` are never routed.
 
 ## Containers
 | Service | From | Profile | Networks | Mounts |
@@ -27,6 +28,7 @@ Both applications share the stack's Access policy, so `lolloctl users` changes w
 | `lollo-vault` | [vault/](vault/README.md) | `lollo-vault` | `default`, `agents` | `vault-data` |
 | `lollo-gmail-triggers` | [gmail-triggers/](gmail-triggers/README.md) | `lollo-gmail-triggers` | `default`, `agents` | `state/lollo/gmail-triggers`; `google-creds` and `google-policy` read-only |
 | `lollo-news-radar` | [news-radar/](news-radar/README.md) | `lollo-news-radar` | `default`, `agents` | `news-radar-data` |
+| `lollo-mini-apps` | [mini-apps/](mini-apps/README.md) | `lollo-mini-apps` | `default`, `agents` | `mini-apps-data` |
 | `lollo-pipelock` | [pipelock/](pipelock/README.md) (`PIPELOCK_ROLE=agents`) | `lollo-pipelock` | `agents`, `default` | `pipelock-data` |
 | `lollo-code-server` (the gate) | [code-server/](code-server/README.md) | `lollo-code-server` | `default` | `code-server-sock` read-only |
 | `lollo-code-server-editor` | [code-server/editor/](code-server/README.md) | `lollo-code-server` | `code-exec` | `workspaces`, `code-server-data`, `code-exec-keys`, `code-server-sock` |
@@ -44,7 +46,7 @@ Both applications share the stack's Access policy, so `lolloctl users` changes w
 | Network | Internal | Members | Made by |
 |---|---|---|---|
 | `default` (one per stack) | no | every stack service but the editor, the shell, the browser's engine and, with `lollo-pipelock`, the app-server's namespace | Compose |
-| `agents` | yes | the app-server's namespace and the services agents, the BFF and the executor call (`lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-outlook`, `lollo-browser`, `landing`, `searxng`, `ddg-mcp`, `google-mcp`), and `lollo-pipelock`: with that profile, the namespace's only way out ([pipelock/README.md](pipelock/README.md#pipelock-is-the-agents-only-way-out-and-checks-hosts-only)) | Compose (`compose/networks.yml`) |
+| `agents` | yes | the app-server's namespace and the services agents, the BFF and the executor call (`lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-outlook`, `lollo-mini-apps`, `lollo-browser`, `landing`, `searxng`, `ddg-mcp`, `google-mcp`), and `lollo-pipelock`: with that profile, the namespace's only way out ([pipelock/README.md](pipelock/README.md#pipelock-is-the-agents-only-way-out-and-checks-hosts-only)) | Compose (`compose/networks.yml`) |
 | `lettuce-ingress` | yes | `cloudflared` and the app-server only: the tunnel's way to the BFF | Compose (`compose/networks.yml`) |
 | `browser` | yes | the browser's engine, `lollo-browser` and `lollo-browser-pipelock`: the engine's only way out is its own pipelock, which never reaches a private address and refuses every stack's Lettuce and lollo hosts and the Access team domain (`LOLLO_DENY_HOSTS`) | Compose |
 | `code-exec` | yes | the editor and the shell | Compose |
@@ -58,6 +60,7 @@ Both applications share the stack's Access policy, so `lolloctl users` changes w
 | `vault-data` | `lollo-vault` | the encrypted vault; `backup` copies it read-only, `restore` puts it back |
 | `news-radar-data` | `lollo-news-radar` | monitors, sources, items, reports; `backup` copies it read-only, `restore` puts it back |
 | `outlook-data` | `lollo-outlook` | the sealed Outlook session and the policy; `backup` does not copy it |
+| `mini-apps-data` | `lollo-mini-apps` | apps, versions, their data, sharing, access requests and data copies; `backup` copies it read-only, `restore` puts it back |
 | `browser-data` | `lollo-browser` | kept sign-ins (per site), settings, hand-offs, audit log; never backed up, so sign-ins and settings are made again after a restore |
 | `notifications-data` | `lollo-notifications` | every device's push subscription for the lollo's notifications; `backup` copies it read-only, `restore` puts it back |
 | `pipelock-data` | `lollo-pipelock` | the agents' pipelock's receipt signing key and receipts; `backup` and `receipts` read it read-only, `restore` puts it back |
@@ -80,12 +83,15 @@ Named volumes of a stack are deleted with it by `lolloctl remove` (`compose down
 | Agents | `lollo-vault` | MCP at `http://lollo-vault:8000/mcp`; `vault-run` at `/redeem` |
 | Agents | `lollo-news-radar` | MCP at `http://lollo-news-radar:8000/mcp` |
 | Agents | `lollo-outlook` | MCP at `http://lollo-outlook:8000/mcp`; tools only, never the token |
+| Agents | `lollo-mini-apps` | MCP at `http://lollo-mini-apps:8000/mcp`: create apps and save versions; no data, sharing or control |
+| The person's browser (our shell page) | `lollo-mini-apps` | `/a/<id>/api`, the one way an app's data is reached: the app's sandboxed frame asks the shell by `postMessage`, and the shell calls it with the person's sign-in |
+| Anyone signed in to the apps host | `lollo-mini-apps` | `/a/<id>/request`: asks for access; the same answer whether or not the app exists, and a notice to the owners through `lollo-notifications` only for a real one |
 | Agents | `lollo-browser` | MCP at `http://lollo-browser:8000/mcp`; vault values piped into its typing tool with `vault-run`/`vault-fill` (it never calls the vault) |
 | The app-server's namespace (agents, the BFF, channel-gateway) | `lollo-pipelock` | `HTTPS_PROXY`, the SSH drop-in's CONNECT tunnels and `/fetch` for scanned pages: with that profile its only way out, every connection recorded |
 | Agents | Gotenberg | the PDF MCP, started per call from the doc-tools volume |
 | The lollo executor (cron in the app-server) | `landing`, `lollo-gmail-triggers`, `lollo-news-radar` | `/executor/v1/` with `LOLLO_EXECUTOR_TOKEN`: the agent list, and the requests of Gmail triggers and News Radar, which it runs as `letta cron add --once` ([landing/executor/README.md](landing/executor/README.md)) |
 | `lollo-gmail-triggers` | Gmail | read-only, with the token Settings -> Google stores |
-| `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers`, `lollo-news-radar` | `lollo-notifications` | `/notify/v1/send` with each sender's own token (`NOTIFY_TOKEN`), held only by it and the service, never by the app-server; the service then sends Web Push with the lollo's VAPID key ([notifications/README.md](notifications/README.md#rules)) |
+| `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-mini-apps` | `lollo-notifications` | `/notify/v1/send` with each sender's own token (`NOTIFY_TOKEN`), held only by it and the service, never by the app-server; the service then sends Web Push with the lollo's VAPID key ([notifications/README.md](notifications/README.md#rules)) |
 | `lollo-browser` | the browser's engine | Playwright's WebSocket at a path made from `BROWSER_ENGINE_SECRET`, and the display (VNC), which it relays to the person's page at `/browser/` |
 | The browser's engine | `lollo-browser-pipelock` | every request Chromium makes, loopback included: its only way out, so its pipelock refuses private addresses for it ([pipelock/README.md](pipelock/README.md#rules)) |
 | `lollo-outlook` | `login.microsoftonline.com`, `graph.microsoft.com` | redeems and refreshes the token, then Microsoft Graph; directly, never through pipelock |
@@ -109,6 +115,7 @@ Each stack runs as Compose project `lollo-<name>` with `--env-file stacks/<name>
 | `compose/vault.yml`, [`vault/`](vault/README.md) | the optional vault (`lollo-vault` profile) and its source |
 | `compose/gmail-triggers.yml`, [`gmail-triggers/`](gmail-triggers/README.md) | optional Gmail triggers (`lollo-gmail-triggers` profile) and their source |
 | `compose/news-radar.yml`, [`news-radar/`](news-radar/README.md) | the optional News Radar (`lollo-news-radar` profile) and its source |
+| `compose/mini-apps.yml`, [`mini-apps/`](mini-apps/README.md) | the optional Mini Apps (`lollo-mini-apps` profile), on the apps host with its owner pages under `/mini-apps/` on the lollo host, and its source |
 | `compose/pipelock.yml`, `compose/pipelock-proxy.yml`, [`pipelock/`](pipelock/README.md) | the agents' egress proxy (`lollo-pipelock` profile), which makes it their only way out: the app-server's networks, the proxy settings, the SSH drop-in; and the image both pipelocks run |
 | `compose/code-server.yml`, [`code-server/`](code-server/README.md) | the optional code editor (`lollo-code-server` profile): its gate, the editor's image and the shell's image |
 | `compose/outlook.yml`, [`outlook/`](outlook/README.md) | the optional Outlook sidecar (`lollo-outlook` profile) and its source |
@@ -126,7 +133,7 @@ Each stack runs as Compose project `lollo-<name>` with `--env-file stacks/<name>
 | `scripts/check-ci-gate.sh` | checks that CI's `ci-passed` job, the one check the `main` ruleset requires, waits for every other job |
 | `scripts/check-doc-links.mjs` | checks the Markdown's relative links and anchors, and each folder README's agents' pointer |
 | `scripts/renovate-post-upgrade.sh` | recomputes the hashes, tag commit and lock that go with a version Renovate moved |
-| `tests/` | offline tests (`tests/run.sh`; docker, curl, dig, gh and secret-tool are stubbed), the sidecars' tests (`tests/run-sidecar.sh vault`, `tests/run-sidecar.sh gmail-triggers`, `tests/run-sidecar.sh news-radar`, `tests/run-sidecar.sh code-server`, `tests/run-sidecar.sh outlook`, `tests/run-sidecar.sh landing`, `tests/run-sidecar.sh doc-tools`, `tests/run-sidecar.sh browser`, `tests/run-sidecar.sh notifications`) and pipelock's (`tests/run-pipelock.sh`) |
+| `tests/` | offline tests (`tests/run.sh`; docker, curl, dig, gh and secret-tool are stubbed), the sidecars' tests (`tests/run-sidecar.sh vault`, `tests/run-sidecar.sh gmail-triggers`, `tests/run-sidecar.sh news-radar`, `tests/run-sidecar.sh code-server`, `tests/run-sidecar.sh outlook`, `tests/run-sidecar.sh landing`, `tests/run-sidecar.sh doc-tools`, `tests/run-sidecar.sh browser`, `tests/run-sidecar.sh notifications`, `tests/run-sidecar.sh mini-apps`) and pipelock's (`tests/run-pipelock.sh`) |
 
 Instance data lives in a data directory apart from the code: `~/lollo-rozzo` for a release install (or wherever its admin put it), the clone's untracked `data/` for a clone (`LOLLO_DATA` names another). [docs/operations.md](docs/operations.md#files-on-the-host) lists what is in it.
 

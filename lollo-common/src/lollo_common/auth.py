@@ -139,8 +139,14 @@ def jwks_resolver(team_domain: str) -> KeyResolver:
 
 
 class Authenticator:
-    def __init__(self, settings: AccessSettings, key_resolver: KeyResolver | None = None):
+    """`any_email`: admit any email the token carries, for Mini Apps only, whose
+    Access application lets in anyone who signs in with Google and whose service
+    decides per app who may do what. Every other service leaves it off, so an
+    email outside ALLOWED_USERS is refused there."""
+
+    def __init__(self, settings: AccessSettings, key_resolver: KeyResolver | None = None, any_email: bool = False):
         self._settings = settings
+        self._any_email = any_email
         self._resolve = key_resolver or jwks_resolver(settings.team_domain)
         # Forms carry HMAC(email); the key lives only in this process, so a
         # restart invalidates open forms (the page says to reload).
@@ -176,7 +182,7 @@ class Authenticator:
         if not isinstance(email, str) or not email.strip():
             raise AuthError("the sign-in token has no email")
         email = email.strip().lower()
-        if email not in self._settings.allowed_users:
+        if not self._any_email and email not in self._settings.allowed_users:
             raise AuthError("this account may not use this stack")
         return email
 

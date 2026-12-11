@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Access requests{% endblock %}
+{% block content %}
+<p class="crumb"><a href="{{ root }}/">Mini Apps</a></p>
+<h1>Access requests</h1>
+{% if notice %}<div class="banner ok" role="status"><p>{{ notice }}</p></div>{% endif %}
+<p class="muted intro">People who signed in at an app's address and asked to use it. The address is the one they signed in with: approve only one you know. A request you leave is forgotten after {{ request_days }} days.</p>
+{% if requests %}
+<ul class="apps">
+  {% for r, app in requests %}
+  <li class="grant-row">
+    <span><strong>{{ r.email }}</strong> asks to use <a href="{{ root }}/a/{{ app.id }}">{{ app.name }}</a><br><span class="muted small">{{ r.created|time }}</span></span>
+    <span class="app-tags">
+      <form method="post" action="{{ root }}/requests/{{ r.id }}/approve" class="share-form">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label>As <select name="role">{% for role in roles %}<option value="{{ role }}">{{ "viewer: uses the app, with data of their own" if role == "viewer" else "editor: also changes its shared data" }}</option>{% endfor %}</select></label>
+        <button class="button" type="submit">Approve</button>
+      </form>
+      <form method="post" action="{{ root }}/requests/{{ r.id }}/decline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="button ghost" type="submit">Decline</button>
+      </form>
+    </span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="empty">No one is waiting.</p>
+{% endif %}
+{% endblock %}

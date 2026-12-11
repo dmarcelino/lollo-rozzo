@@ -200,7 +200,7 @@ PL_OUT=$(ip_of "$id-pipelock" "$id-out")
 PL_LAN=$(ip_of "$id-pipelock" "$id-lan")
 
 # The proxy settings compose/pipelock-proxy.yml gives the app-server and the BFF.
-np=localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-browser,landing,searxng,ddg-mcp,google-mcp,gotenberg
+np=localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-browser,lollo-mini-apps,landing,searxng,ddg-mcp,google-mcp,gotenberg
 proxy=(-e HTTPS_PROXY=http://lollo-pipelock:8888 -e HTTP_PROXY=http://lollo-pipelock:8888
   -e https_proxy=http://lollo-pipelock:8888 -e http_proxy=http://lollo-pipelock:8888 -e "NO_PROXY=$np" -e "no_proxy=$np")
 # The drop-in's content, as the overlay writes it.
@@ -309,11 +309,12 @@ render() {
     docker compose -p lollo-alfred --project-directory "$tmp/up/docker" -f "$tmp/up/docker/compose.yml" \
     -f "$ROOT/compose/hardening.yml" -f "$ROOT/compose/multi.yml" -f "$ROOT/compose/networks.yml" \
     -f "$ROOT/compose/vault.yml" -f "$ROOT/compose/gmail-triggers.yml" -f "$ROOT/compose/news-radar.yml" \
+    -f "$ROOT/compose/mini-apps.yml" \
     -f "$ROOT/compose/pipelock.yml" -f "$ROOT/compose/code-server.yml" -f "$ROOT/compose/outlook.yml" -f "$ROOT/compose/browser.yml" \
     -f "$ROOT/compose/notifications.yml" -f "$ROOT/compose/landing.yml" "${extra[@]}" \
     --env-file "$tmp/stack.env" config --format json 2>/dev/null
 }
-base=cloudflared,lollo-vault,lollo-news-radar,lollo-browser
+base=cloudflared,lollo-vault,lollo-news-radar,lollo-mini-apps,lollo-browser
 for combo in "lollo-pipelock" "lollo-pipelock,lollo-doc-tools" "" "lollo-doc-tools"; do
   r=$(render "$base${combo:+,$combo}") || { fail "render: $base,$combo"; continue; }
   case $combo in
@@ -330,7 +331,7 @@ for combo in "lollo-pipelock" "lollo-pipelock,lollo-doc-tools" "" "lollo-doc-too
     '^\[true,true,true\]$'
   has "render (${combo:-neither}): the agents network holds the services agents call" \
     "$(jq -c '[.services | to_entries[] | select(.value.networks // {} | has("agents")) | .key] | sort' <<<"$r")" \
-    '"lollo-browser"' '"lollo-news-radar"' '"lollo-vault"'
+    '"lollo-browser"' '"lollo-mini-apps"' '"lollo-news-radar"' '"lollo-vault"'
   has "render (${combo:-neither}): the browser's pipelock is in its role, with no private destination" \
     "$(jq -c '.services["lollo-browser-pipelock"] | [.environment.PIPELOCK_ROLE, (.environment | has("PIPELOCK_ALLOW_PRIVATE")), (.networks | keys)]' <<<"$r")" \
     '^\["browser",false,\["browser","default"\]\]$'

@@ -126,8 +126,8 @@ Do the switch at a quiet time, not right before you need email.
 ## 3. Enable Zero Trust
 1. In the Cloudflare dashboard's left sidebar, click **Zero Trust**. This opens the Zero Trust dashboard (also at https://one.dash.cloudflare.com).
 2. On the onboarding screen, enter a **team name**. It becomes `<team>.cloudflareaccess.com`: the address of the sign-in page people see, and part of the Google redirect URI in step 4. Choose something neutral you won't want to change.
-3. Choose the **Zero Trust Free** plan and enter payment details. Cloudflare requires them even for the $0 plan; you are not charged. The plan covers up to 50 users.
-4. Finish onboarding. Cloudflare's own one-time-PIN login is added as a default login method. That's fine: lolloctl restricts each application to Google.
+3. Choose the **Zero Trust Free** plan and enter payment details. Cloudflare requires them even for the $0 plan; you are not charged. The plan covers up to 50 users. With Mini Apps (`lollo-mini-apps`), anyone an owner shares an app with signs in too, and each such person uses one of those seats: see step 6.
+4. Finish onboarding. Cloudflare's own one-time-PIN login is added as a default login method. That's fine: lolloctl restricts Lettuce's and the lollo's applications to Google, and allows the one-time PIN only on Mini Apps' host (step 4.5).
 
 You can view the team name later under **Settings** -> **Team name and domain**. Older screens put it under **Custom pages**. Renaming the team later means updating the Google redirect URIs too.
 
@@ -179,6 +179,14 @@ Changes on Google's side can take from 5 minutes to a few hours to apply.
 5. Click **Save**.
 6. Back in **Integrations** -> **Identity providers**, click **Test** next to Google. A window should sign you in with Google and show your email and a success message. If it fails, re-check the two URIs in 4.3 (`<team>` spelled exactly), or wait a few minutes for Google to apply them.
 
+### 4.5 Cloudflare: one-time PIN for Mini Apps
+Only for Mini Apps (`lollo-mini-apps`). With the one-time PIN login method, the people an owner shares an app with, or who ask for access, can sign in with a code Cloudflare emails them instead of a Google account. `lolloctl init` looks for it and records it (`CF_OTP_IDP_ID` in `config.env`); without it, Mini Apps works with Google sign-ins only, and `init` says so.
+1. In Zero Trust, **Integrations** -> **Identity providers** *(may differ)*: **One-time PIN** is usually listed already, added by onboarding (step 3).
+2. If it isn't, click **Add new identity provider**, then **One-time PIN**, and **Save**.
+3. Run `lolloctl init` again (step 6) so it records the method, then `lolloctl profiles` with each stack's current list so the apps host lets people choose it. Lettuce's host and the lollo host keep Google alone.
+
+Anyone with an email address can then sign in to the apps host, and take a Zero Trust seat by doing so (step 6). They see only what an owner shared with that address, and can ask for access. To stop it, delete the method here, run `lolloctl init` and the `profiles` commands again.
+
 ---
 
 ## 5. Create the API token for lolloctl
@@ -224,9 +232,15 @@ lolloctl init        # first run creates config.env: set DOMAIN, PUSH_CONTACT_EM
 $EDITOR ~/lollo-rozzo/stacks.conf   # one line per person: alfred alfred@gmail.com
 lolloctl apply       # shows the plan, then sets up and starts every stack, and installs the agent skills
 ```
-`init` checks this guide's steps in order, each scope the token needs (step 5) and whether the zone is active (step 2.8), and stops at the first one missing. `apply` runs `lolloctl add` for each new stack ([operations.md](operations.md#people)), which uses `<name>.example.com` for Lettuce and `<name>-lollo.example.com` for the lollo extras (the vault, Gmail triggers, News Radar, the code editor, Outlook), each with its own Access application; both use the stack's one list of people. When Lettuce's name already exists in DNS, it uses `lollo-<name>.example.com` instead (`HOSTNAME_FALLBACK`); the lollo's name always follows Lettuce's (`lollo-<name>-lollo.example.com` then), and when that one is taken, `add` uses the first free of `<...>-lollo-2` to `<...>-lollo-9`. Stack names are a single DNS label on purpose, and may not end in `-lollo`: Cloudflare's free certificate covers `*.example.com` but not `a.b.example.com`.
+`init` checks this guide's steps in order, each scope the token needs (step 5) and whether the zone is active (step 2.8), and stops at the first one missing. `apply` runs `lolloctl add` for each new stack ([operations.md](operations.md#people)), which uses `<name>.example.com` for Lettuce and `<name>-lollo.example.com` for the lollo extras (the vault, Gmail triggers, News Radar, the code editor, Outlook), each with its own Access application; both use the stack's one list of people. When Lettuce's name already exists in DNS, it uses `lollo-<name>.example.com` instead (`HOSTNAME_FALLBACK`); the lollo's name always follows Lettuce's (`lollo-<name>-lollo.example.com` then), and when that one is taken, `add` uses the first free of `<...>-lollo-2` to `<...>-lollo-9`. Stack names are a single DNS label on purpose, and may not end in `-lollo` or `-apps`: Cloudflare's free certificate covers `*.example.com` but not `a.b.example.com`.
+
+With the `lollo-mini-apps` profile a stack gets a third name, `<name>-apps.example.com` (then `-apps-2` to `-9`), made by `add`, or by the first `profiles` or `apply` that turns it on. Its Access application has a policy of its own that lets in **anyone who signs in with Google**, or with a one-time PIN when the account has that login method (step 4.5): the people an owner shares an app with have no line in `stacks.conf`, and Mini Apps itself decides, per app, who may open it ([mini-apps.md](mini-apps.md#security-model)). Nothing else accepts that host's sign-in. Two things to know:
+- Each person who signs in there takes a Zero Trust seat (Free covers 50); check **Zero Trust** -> **Settings** -> **Account** *(may differ)* for the count, and remove a seat there for someone who no longer uses the apps.
+- Anyone with a Google account, or with any email address when the one-time PIN is on, can reach the sign-in and the Mini Apps start page; they see only what an owner shared with their exact address, and can ask an owner for access to an app whose address they have.
+- The owners manage the apps on the lollo host, under `https://<name>-lollo.example.com/mini-apps/`, behind the stack's own policy.
 
 Check it works:
 - `curl -sI https://alfred.example.com` answers `302` with a `location:` on `https://<team>.cloudflareaccess.com/...`.
 - In a private browser window you get Google sign-in, then Lettuce.
 - Signing in with an account that is not on that stack's list ends on Cloudflare's "access denied" page.
+- With Mini Apps, `curl -sI https://alfred-apps.example.com` also answers `302` to the sign-in page; signed in with an account that is not on the list, the page says nothing has been shared with it.

@@ -337,6 +337,19 @@ test("removing Outlook takes out only its exact HTTP entries, and leaves the vau
   assert.deepEqual(serversIn(file), [GOOGLE, other]);
 });
 
+test("Mini Apps owns only its exact HTTP entry", async () => {
+  const MINI_APPS = { name: "mini-apps", transport: "http", url: "http://lollo-mini-apps:8000/mcp" };
+  const file = tmpFile(render(settings([GOOGLE, OUR_VAULT])));
+  const added = await update(file, "add", "mini-apps", { settleMs: 0 });
+  assert.deepEqual(added.added, ["mini-apps"]);
+  assert.deepEqual(serversIn(file), [GOOGLE, OUR_VAULT, MINI_APPS]);
+  const again = await update(file, "add", "mini-apps", { settleMs: 0 });
+  assert.deepEqual(again.added, []);
+  const removed = await update(file, "remove", "mini-apps", { settleMs: 0 });
+  assert.deepEqual(removed.removed, ["mini-apps"]);
+  assert.deepEqual(serversIn(file), [GOOGLE, OUR_VAULT]);
+});
+
 test("the browser owns only its exact HTTP entry, and leaves a server of the person's named browser", async () => {
   const BROWSER = { name: "browser", transport: "http", url: "http://lollo-browser:8000/mcp" };
   const NEWS_RADAR = { name: "news-radar", transport: "http", url: "http://lollo-news-radar:8000/mcp" };

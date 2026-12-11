@@ -745,8 +745,9 @@ DENY_HOST_RE='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
 DENY_HOSTS_MAX=500
 
 # stack_hosts ENV_FILE -> the stack's Lettuce host (PUBLIC_ORIGIN's), its lollo
-# host (LOLLO_HOSTNAME) and its Access team domain (<CF_ACCESS_TEAM_DOMAIN>
-# .cloudflareaccess.com), lower case, one per line; a value it lacks is left out
+# host (LOLLO_HOSTNAME), its Mini Apps host (APPS_HOSTNAME) and its Access team
+# domain (<CF_ACCESS_TEAM_DOMAIN>.cloudflareaccess.com), lower case, one per
+# line; a value it lacks is left out
 stack_hosts() {
   local h
   h=$(env_get "$1" PUBLIC_ORIGIN)
@@ -755,6 +756,8 @@ stack_hosts() {
   h=${h%%:*}
   [[ -z $h ]] || printf '%s\n' "${h,,}"
   h=$(env_get "$1" LOLLO_HOSTNAME)
+  [[ -z $h ]] || printf '%s\n' "${h,,}"
+  h=$(env_get "$1" APPS_HOSTNAME)
   [[ -z $h ]] || printf '%s\n' "${h,,}"
   h=$(env_get "$1" CF_ACCESS_TEAM_DOMAIN)
   [[ -z $h ]] || printf '%s.cloudflareaccess.com\n' "${h,,}"
@@ -840,6 +843,7 @@ compose_env() {
     -f "$LOLLO_HOME/compose/vault.yml" \
     -f "$LOLLO_HOME/compose/gmail-triggers.yml" \
     -f "$LOLLO_HOME/compose/news-radar.yml" \
+    -f "$LOLLO_HOME/compose/mini-apps.yml" \
     -f "$LOLLO_HOME/compose/pipelock.yml" \
     -f "$LOLLO_HOME/compose/code-server.yml" \
     -f "$LOLLO_HOME/compose/outlook.yml" \
@@ -925,6 +929,7 @@ has_browser_receipts() { has_volume "$1" browser-pipelock-data; }
 # news_radar_volume NAME -> the Docker volume holding the stack's monitors, sources and items
 news_radar_volume() { stack_volume "$1" news-radar-data; }
 has_news_radar() { has_volume "$1" news-radar-data; }
+has_mini_apps() { has_volume "$1" mini-apps-data; }
 
 # compose_label_mask CONFIG -> `--label KEY=` for each Compose label of an
 # image's config (`image inspect`'s .Config, as JSON). A container inherits its
@@ -1033,7 +1038,8 @@ ensure_outlook_secret() {
 # NOTIFY_SOURCES: the senders of the notifications service, "<SOURCE> <service>":
 # each has its own token, stack.env's NOTIFY_TOKEN_<SOURCE>, which only that
 # Compose service and NOTIFY_SERVICE get.
-NOTIFY_SOURCES=('VAULT lollo-vault' 'BROWSER lollo-browser' 'GMAIL_TRIGGERS lollo-gmail-triggers' 'NEWS_RADAR lollo-news-radar')
+NOTIFY_SOURCES=('VAULT lollo-vault' 'BROWSER lollo-browser' 'GMAIL_TRIGGERS lollo-gmail-triggers' 'NEWS_RADAR lollo-news-radar'
+  'MINI_APPS lollo-mini-apps')
 # The notifications service: the only one with the lollo's VAPID private key and
 # every sender's token. Compose runs it whenever a sender's profile is on.
 NOTIFY_SERVICE='lollo-notifications'
@@ -1140,14 +1146,16 @@ sync_news_radar_settings() {
 }
 
 # sync_lollo_profiles NAME -> LOLLO_PROFILES, the lollo pages the landing page
-# links to, follows COMPOSE_PROFILES. Only the landing service gets it (not the
-# vault, which a recreate would relock), and only this list, so a profile
-# without a lollo page changes nothing in its config.
+# links to (Mini Apps' owner pages, /mini-apps/, among them), follows
+# COMPOSE_PROFILES. Only the landing service gets it (not the vault, which a
+# recreate would relock), so another profile changes nothing in its config.
+# LOLLO_APPS_ORIGIN, from a build that linked the apps host instead, goes.
 sync_lollo_profiles() {
   local f lollo
   f=$(stack_env "$1")
   lollo=$(lollo_profiles "$(env_get "$f" COMPOSE_PROFILES)")
   [[ $(env_get "$f" LOLLO_PROFILES) == "$lollo" ]] || env_set "$f" LOLLO_PROFILES "$lollo"
+  ! env_has "$f" LOLLO_APPS_ORIGIN || env_unset "$f" LOLLO_APPS_ORIGIN
 }
 
 # The config check_stack last rendered from a stack's own stack.env, and its name.
@@ -1233,12 +1241,12 @@ check_stack() {
       | select([(.value.volumes // [])[] | select(.source == "google-creds" or .source == "vault-data"
         or .source == "pipelock-data" or .source == "browser-pipelock-data" or .source == "code-server-data" or .source == "code-exec-keys"
         or .source == "code-server-sock" or .source == "news-radar-data" or .source == "outlook-data" or .source == "browser-data"
-        or .source == "notifications-data")] | length > 0)
-      | .key] + ["lollo-gmail-triggers", "lollo-vault", "lollo-pipelock", "lollo-browser-pipelock", "lollo-news-radar", "lollo-outlook", "lollo-code-server", "lollo-code-server-editor", "lollo-code-server-exec", "lollo-browser", "lollo-notifications"]) as $held
+        or .source == "notifications-data" or .source == "mini-apps-data")] | length > 0)
+      | .key] + ["lollo-gmail-triggers", "lollo-vault", "lollo-pipelock", "lollo-browser-pipelock", "lollo-news-radar", "lollo-outlook", "lollo-code-server", "lollo-code-server-editor", "lollo-code-server-exec", "lollo-browser", "lollo-notifications", "lollo-mini-apps"]) as $held
     | [.services | to_entries[] | .key as $k | (.value.volumes_from // [])[]
       | sub("^service:"; "") | sub(":(ro|rw)$"; "") | select(. as $t | $held | index($t)) | "\($k) from \(.)"]
     | join(", ")' <<<"$rendered")
-  [[ -z $k ]] || die "$name: volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the Outlook session, the browser's data, the notification subscriptions or the code editor ($k)"
+  [[ -z $k ]] || die "$name: volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the Outlook session, Mini Apps, the browser's data, the notification subscriptions or the code editor ($k)"
   # Both volumes outlive their profile, so these hold whatever the profiles.
   k=$(volume_users "$rendered" vault-data lollo-vault)
   [[ -z $k ]] || die "$name: $k mount(s) the vault's volume; only the vault service may"
@@ -1250,6 +1258,8 @@ check_stack() {
   [[ -z $k ]] || die "$name: $k mount(s) News Radar's volume; only lollo-news-radar may"
   k=$(volume_users "$rendered" outlook-data lollo-outlook)
   [[ -z $k ]] || die "$name: $k mount(s) the Outlook session volume (the bearer token); only lollo-outlook may"
+  k=$(volume_users "$rendered" mini-apps-data lollo-mini-apps)
+  [[ -z $k ]] || die "$name: $k mount(s) Mini Apps' volume (every app's data); only lollo-mini-apps may"
   k=$(volume_users "$rendered" browser-data lollo-browser)
   [[ -z $k ]] || die "$name: $k mount(s) the browser's volume (its kept sign-ins, settings and audit log); only lollo-browser may"
   k=$(volume_users "$rendered" notifications-data "$NOTIFY_SERVICE")
@@ -1300,6 +1310,9 @@ check_stack() {
   fi
   if has_profile "$profiles" lollo-outlook; then
     check_outlook "$name" "$rendered" "$f"
+  fi
+  if has_profile "$profiles" lollo-mini-apps; then
+    check_mini_apps "$name" "$rendered" "$f"
   fi
   if has_profile "$profiles" lollo-browser; then
     [[ $(env_get "$f" BROWSER_ENGINE_SECRET) =~ $BROWSER_SECRET_RE ]] ||
@@ -1477,7 +1490,7 @@ check_sidecar() {
 # The services agents, the BFF and the lollo executor call inside the stack,
 # which compose/networks.yml puts on the internal `agents` network beside the
 # app-server; with lollo-pipelock the agents' pipelock joins them.
-AGENTS_NETWORK_MEMBERS=" app-server lollo-pipelock lollo-vault lollo-gmail-triggers lollo-news-radar lollo-outlook lollo-browser landing searxng ddg-mcp google-mcp "
+AGENTS_NETWORK_MEMBERS=" app-server lollo-pipelock lollo-vault lollo-gmail-triggers lollo-news-radar lollo-outlook lollo-browser lollo-mini-apps landing searxng ddg-mcp google-mcp "
 # The SSH drop-in compose/pipelock-proxy.yml copies into the app-server and the
 # BFF: every SSH connection through a CONNECT tunnel to lollo-pipelock.
 SSH_DROPIN_TARGET=/etc/ssh/ssh_config.d/lollo-egress.conf
@@ -1577,15 +1590,19 @@ check_landing() {
 # and PUBLIC_ORIGIN is its LOLLO_ORIGIN. Lettuce's token reaches the BFF in
 # plain HTTP inside the namespace agents share; the lollo must refuse it.
 check_lollo_audience() {
-  local name=$1 rendered=$2 f=$3 s aud origin
+  local name=$1 rendered=$2 f=$3 s aud origin aud_key origin_key
   for s in $(lollo_services); do
     jq -e --arg s "$s" '.services | has($s)' <<<"$rendered" >/dev/null || continue
-    aud=$(jq -r --arg s "$s" '.services[$s].environment.CF_ACCESS_AUD // ""' <<<"$rendered")
-    origin=$(jq -r --arg s "$s" '.services[$s].environment.PUBLIC_ORIGIN // ""' <<<"$rendered")
+    # Mini Apps serves the lollo host from its owner listener, which has
+    # variables of its own; check_mini_apps holds its apps listener.
+    aud_key=CF_ACCESS_AUD origin_key=PUBLIC_ORIGIN
+    [[ $s != lollo-mini-apps ]] || aud_key=OWNER_ACCESS_AUD origin_key=OWNER_ORIGIN
+    aud=$(jq -r --arg s "$s" --arg k "$aud_key" '.services[$s].environment[$k] // ""' <<<"$rendered")
+    origin=$(jq -r --arg s "$s" --arg k "$origin_key" '.services[$s].environment[$k] // ""' <<<"$rendered")
     [[ -n $aud && $aud == "$(env_get "$f" CF_LOLLO_AUD)" && $aud != "$(env_get "$f" CF_ACCESS_AUD)" ]] ||
-      die "$name: $s must accept only the lollo's Access application (CF_ACCESS_AUD = CF_LOLLO_AUD), never Lettuce's, whose token agents could catch"
+      die "$name: $s must accept only the lollo's Access application ($aud_key = CF_LOLLO_AUD), never Lettuce's, whose token agents could catch"
     [[ $origin == "$(env_get "$f" LOLLO_ORIGIN)" ]] ||
-      die "$name: $s must have PUBLIC_ORIGIN = LOLLO_ORIGIN, the lollo's own host"
+      die "$name: $s must have $origin_key = LOLLO_ORIGIN, the lollo's own host"
   done
 }
 
@@ -1702,6 +1719,38 @@ check_outlook() {
     die "$name: lollo-outlook may mount only its volume outlook-data, at /data (compose/outlook.yml)"
   k=$(env_get "$3" OUTLOOK_SECRET)
   ((${#k} >= 32)) || die "$name: OUTLOOK_SECRET must be at least 32 characters (delete the line and run: lolloctl up $name)"
+}
+
+# check_mini_apps NAME RENDERED ENV_FILE -> the Mini Apps service keeps what
+# compose/mini-apps.yml gives it (mini-apps/README.md, "Rules"): a hardened
+# sidecar on the default and agents networks only, mounting only its own
+# volume, mini-apps-data, at /data; the apps host's own audience and origin,
+# set and distinct from the lollo's and Lettuce's, so a token from the apps
+# host, where agent-written code runs, opens nothing else; and no profile list
+# or proxy setting.
+check_mini_apps() {
+  local name=$1 rendered=$2 f=$3 svc aud k
+  check_sidecar "$name" "$rendered" lollo-mini-apps lollo-mini-apps compose/mini-apps.yml
+  svc=$(jq -c '.services["lollo-mini-apps"]' <<<"$rendered")
+  # default: cloudflared; agents (compose/networks.yml): the app-server, for /mcp.
+  jq -e '(.networks // {"default": null} | keys) == ["agents", "default"]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-mini-apps must be on the default and agents networks only (compose/networks.yml)"
+  jq -e '[(.volumes // [])[] | select(.type != "tmpfs") | {type, source, target}]
+    == [{"type": "volume", "source": "mini-apps-data", "target": "/data"}]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-mini-apps may mount only its volume mini-apps-data, at /data (compose/mini-apps.yml)"
+  for k in APPS_HOSTNAME APPS_ORIGIN CF_APPS_AUD; do
+    [[ -n $(env_get "$f" "$k") ]] ||
+      die "$name: $k is empty: Mini Apps has no host yet; run: lolloctl profiles $name $(env_get "$f" COMPOSE_PROFILES) (or apply), which makes it"
+  done
+  aud=$(jq -r '.environment.CF_ACCESS_AUD // ""' <<<"$svc")
+  [[ $aud == "$(env_get "$f" CF_APPS_AUD)" ]] ||
+    die "$name: lollo-mini-apps must accept only the apps host's Access application (CF_ACCESS_AUD = CF_APPS_AUD)"
+  [[ $aud != "$(env_get "$f" CF_LOLLO_AUD)" && $aud != "$(env_get "$f" CF_ACCESS_AUD)" ]] ||
+    die "$name: CF_APPS_AUD must differ from CF_LOLLO_AUD and CF_ACCESS_AUD: agent-written apps run on the apps host, and its token must open nothing else"
+  [[ $(jq -r '.environment.PUBLIC_ORIGIN // ""' <<<"$svc") == "$(env_get "$f" APPS_ORIGIN)" ]] ||
+    die "$name: lollo-mini-apps must have PUBLIC_ORIGIN = APPS_ORIGIN, the apps host"
+  k=$(jq -r '[.environment // {} | keys[] | select(test("^(COMPOSE_PROFILES|LOLLO_PROFILES|HTTPS?_PROXY|https?_proxy|NO_PROXY|no_proxy|ALL_PROXY|all_proxy)$"))] | join(", ")' <<<"$svc")
+  [[ -z $k ]] || die "$name: lollo-mini-apps must not get $k (compose/mini-apps.yml)"
 }
 
 # browser_network_members NAME RENDERED -> the services on the browser's

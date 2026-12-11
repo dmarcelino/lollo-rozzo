@@ -25,6 +25,7 @@ Each extra is a Compose profile whose name starts with `lollo-`. `config.env`'s 
 | `lollo-vault` | An encrypted vault with Bitwarden's item types (logins, cards, identities, notes, SSH keys), importable from a Bitwarden export. Agents ask for a secret over MCP, and the person approves each request on the vault's page or by push notification, unless they let an everyday detail (an address, a note) be used without asking. Agents fill values in with placeholders, so they don't reach the AI provider. | [Vault](docs/vault.md) |
 | `lollo-gmail-triggers` | Rules such as "when an email arrives in label X, ask agent Y to do Z". Lollo Rozzo polls Gmail read-only and starts each agent through Lettuce's own scheduler. Needs `google`. | [Gmail triggers](docs/gmail-triggers.md) |
 | `lollo-news-radar` | Ask an agent to keep an eye on something (films, concerts, events, news on a topic) and report on a schedule. A small service checks the sources without a model; the agent reports only when something is new. | [News Radar](docs/news-radar.md) |
+| `lollo-mini-apps` | Ask an agent for a small app (a shopping list, a budget with charts, a trip planner) that you open at its own address and use without the agent. Its data is kept, you can share it with anyone by Google account, and the app runs as untrusted code in a sandbox on a host of its own. | [Mini Apps](docs/mini-apps.md) |
 | `lollo-code-server` | VS Code in the browser on the agents' workspaces. Its terminals run in a separate container that has the agents' tools and is no stronger than an agent. | [Code editor](docs/code-server.md) |
 | `lollo-outlook` | One Outlook mailbox (mail, calendar, tasks, and read-only shared mailboxes) for agents, under a policy the person sets: what agents may do with mail, events and tasks, and whom they may write to. The person connects their signed-in Outlook on the web with a bookmarklet; no app registration or admin consent. | [Outlook](docs/outlook.md) |
 | `lollo-pipelock` | The agents' only way out: an egress proxy that everything leaving the agents' container goes through (model calls and SSH included). It checks where each connection goes, scans pages fetched through it and signs a receipt for every decision. It sees hosts, not content, and lets any public site through. | [Egress proxy](docs/egress-firewall.md) |
@@ -68,7 +69,7 @@ Developing Lollo Rozzo runs `./lolloctl` from a clone instead, which builds ever
 ## Documentation
 **Using a stack** (for the people you give one to)
 - [Your stack](docs/user-guide.md): addresses, signing in, first steps, what to keep in mind.
-- The "Using it" section of each extra: [vault](docs/vault.md#using-it), [Gmail triggers](docs/gmail-triggers.md#using-it), [News Radar](docs/news-radar.md#using-it), [code editor](docs/code-server.md#using-it), [Outlook](docs/outlook.md#using-it), [browser](docs/browser.md#using-it), [document tools](docs/doc-tools.md#using-it).
+- The "Using it" section of each extra: [vault](docs/vault.md#using-it), [Gmail triggers](docs/gmail-triggers.md#using-it), [News Radar](docs/news-radar.md#using-it), [Mini Apps](docs/mini-apps.md#using-it), [code editor](docs/code-server.md#using-it), [Outlook](docs/outlook.md#using-it), [browser](docs/browser.md#using-it), [document tools](docs/doc-tools.md#using-it).
 
 **Installing and running it** (for admins)
 - [One-time Cloudflare and Google setup](docs/cloudflare-setup.md): the domain, Zero Trust, Google sign-in and the API token.
@@ -76,12 +77,12 @@ Developing Lollo Rozzo runs `./lolloctl` from a clone instead, which builds ever
 - [How it works](docs/architecture.md): the design, the two addresses per stack, what runs, where the data lives, limits.
 - [After a suspected prompt injection](docs/incident-response.md): inspect a stack with `lolloctl audit`, contain it, clean it, and which secrets to rotate.
 - [Google for agents](docs/google-setup.md): Gmail, Calendar, Tasks and Contacts for the agents (`google` profile).
-- The guide of each extra, with how to run it and its security model: [vault](docs/vault.md), [Gmail triggers](docs/gmail-triggers.md), [News Radar](docs/news-radar.md), [code editor](docs/code-server.md), [Outlook](docs/outlook.md), [browser](docs/browser.md), [egress proxy](docs/egress-firewall.md), [document tools](docs/doc-tools.md).
+- The guide of each extra, with how to run it and its security model: [vault](docs/vault.md), [Gmail triggers](docs/gmail-triggers.md), [News Radar](docs/news-radar.md), [Mini Apps](docs/mini-apps.md), [code editor](docs/code-server.md), [Outlook](docs/outlook.md), [browser](docs/browser.md), [egress proxy](docs/egress-firewall.md), [document tools](docs/doc-tools.md).
 
 **Developing Lollo Rozzo**
 - [CONTRIBUTING.md](CONTRIBUTING.md): where to start, the rules, tests and how the docs are organised.
 - [ARCHITECTURE.md](ARCHITECTURE.md): the whole stack's containers, networks, volumes and routes, and a map of the repo.
-- Each folder's README ([lib/](lib/README.md), [compose/](compose/README.md), [vault/](vault/README.md), [gmail-triggers/](gmail-triggers/README.md), [news-radar/](news-radar/README.md), [code-server/](code-server/README.md), [outlook/](outlook/README.md), [browser/](browser/README.md), [notifications/](notifications/README.md), [landing/](landing/README.md), [lollo-common/](lollo-common/README.md), [pipelock/](pipelock/README.md), [doc-tools/](doc-tools/README.md), [agent-skills/](agent-skills/README.md), [backup/](backup/README.md), [tests/](tests/README.md)), each with its rules.
+- Each folder's README ([lib/](lib/README.md), [compose/](compose/README.md), [vault/](vault/README.md), [gmail-triggers/](gmail-triggers/README.md), [news-radar/](news-radar/README.md), [mini-apps/](mini-apps/README.md), [code-server/](code-server/README.md), [outlook/](outlook/README.md), [browser/](browser/README.md), [notifications/](notifications/README.md), [landing/](landing/README.md), [lollo-common/](lollo-common/README.md), [pipelock/](pipelock/README.md), [doc-tools/](doc-tools/README.md), [agent-skills/](agent-skills/README.md), [backup/](backup/README.md), [tests/](tests/README.md)), each with its rules.
 - [AGENTS.md](AGENTS.md): the short directives for coding agents, linking to those rules.
 
 ## Licence

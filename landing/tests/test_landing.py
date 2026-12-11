@@ -322,3 +322,17 @@ def test_without_the_editor_no_list_is_asked_for_or_shown(landing_for):
     page = landing.page().text
     assert "lucius" not in page and "Code editor" not in page
     assert not landing.wanted()
+
+
+def test_with_mini_apps_on_the_page_links_to_its_owner_pages(landing_for):
+    # Its owner pages are a lollo page; the apps themselves run on their own host.
+    page = landing_for("lollo-vault,lollo-mini-apps").page().text
+    assert page.count('href="/mini-apps/"') == 1 and ">Mini Apps</span>" in page and "-apps." not in page
+    # Alone, it is still a feature to list, and a sender: the notifications page is linked.
+    page = landing_for("lollo-mini-apps").page().text
+    assert 'href="/mini-apps/"' in page and "No lollo features" not in page and 'href="/notifications/"' in page
+
+
+def test_without_mini_apps_there_is_no_link(landing_for):
+    page = landing_for("lollo-vault").page().text
+    assert "Mini Apps" not in page and "/mini-apps/" not in page

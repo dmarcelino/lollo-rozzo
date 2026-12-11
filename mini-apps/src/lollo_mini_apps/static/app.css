@@ -1,0 +1,100 @@
+/* Mini Apps only; the shared look is lollo.css. */
+
+.intro {
+  margin-top: -8px;
+}
+
+.apps,
+.grants {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0 0 24px;
+  padding: 0;
+  list-style: none;
+}
+.app-row,
+.grant-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.grant-row span:first-child {
+  flex: 1;
+  word-break: break-all;
+}
+.app-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 12rem;
+  text-decoration: none;
+}
+.app-name {
+  font-weight: 600;
+}
+.app-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.versions {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.versions th,
+.versions td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+/* The shell: a thin bar, then the app's frame filling the rest. */
+body.framed {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+}
+.appbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+.appbar-home img {
+  display: block;
+}
+.appbar-name {
+  font-weight: 600;
+}
+.appbar-note {
+  color: var(--muted, #667);
+}
+.appbar-link {
+  margin-left: auto;
+}
+.frame-host {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.frame-host iframe {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
