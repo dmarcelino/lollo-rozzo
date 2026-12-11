@@ -170,6 +170,12 @@ def test_settings_from_the_environment():
     assert s.lollo_profiles == ("lollo-vault", "lollo-gmail-triggers", "lollo-code-server")
     assert s.executor_token == TOKEN and TOKEN not in repr(s)
     assert Settings.from_env({**BASE, "LOLLO_PROFILES": ""}).lollo_profiles == ()
+    assert s.apps_origin == ""
+    assert Settings.from_env({**BASE, "APPS_ORIGIN": "https://alfred-apps.example.com/"}).apps_origin == (
+        "https://alfred-apps.example.com"
+    )
+    with pytest.raises(ConfigError, match="APPS_ORIGIN"):
+        Settings.from_env({**BASE, "APPS_ORIGIN": "http://alfred-apps.example.com"})
 
 
 @pytest.mark.parametrize(

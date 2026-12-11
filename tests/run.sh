@@ -1426,7 +1426,7 @@ test_check_refuses_another_service_on_a_symlink_to_the_rules() {
 }
 
 test_check_refuses_volumes_from_gmail_triggers() {
-  triggers_refused ".services.bff.volumes_from = [\"lollo-gmail-triggers:ro\"]" "volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the browser's data, the notification subscriptions or the code editor (bff from lollo-gmail-triggers)"
+  triggers_refused ".services.bff.volumes_from = [\"lollo-gmail-triggers:ro\"]" "volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, Mini Apps, the browser's data, the notification subscriptions or the code editor (bff from lollo-gmail-triggers)"
 }
 
 test_check_refuses_a_volume_bound_to_the_rules() {
@@ -1487,7 +1487,7 @@ test_check_refuses_volumes_from_a_google_creds_holder_whatever_the_profiles() {
     | .services.searxng = {"cap_drop":["NET_RAW"],"volumes_from":["service:bff"]}'
   ctl check alfred
   bad_rc
-  out_has "alfred: volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the browser's data, the notification subscriptions or the code editor (searxng from bff)"
+  out_has "alfred: volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, Mini Apps, the browser's data, the notification subscriptions or the code editor (searxng from bff)"
 }
 
 test_check_refuses_volumes_from_the_vault() {
@@ -1660,6 +1660,260 @@ test_check_refuses_another_service_on_the_news_radar_volume_whatever_the_profile
   ctl check alfred
   bad_rc
   out_has "searxng from lollo-news-radar"
+}
+
+# ── Mini Apps ───────────────────────────────────────────────────────────────
+# The apps host's ingress: Mini Apps' paths with the profile, then 404.
+APPS_ROUTE='{"hostname":"alfred-apps.example.org","path":"^/((a|static)/.*)?$","service":"http://lollo-mini-apps:8000"}'
+APPS_404='{"hostname":"alfred-apps.example.org","service":"http_status:404"}'
+MA='.services["lollo-mini-apps"]'
+
+# mini_apps_config -> the rendered config also holds the Mini Apps service
+# compose/mini-apps.yml renders: the apps host's audience and origin
+mini_apps_config() {
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  config_edit "$MA"' = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"security_opt":["no-new-privileges:true"],
+      "environment":{"CF_ACCESS_AUD":"${CF_APPS_AUD}","PUBLIC_ORIGIN":"${APPS_ORIGIN}","ALLOWED_USERS":"${ALLOWED_USERS}"},
+      "networks":{"agents":null,"default":null},
+      "volumes":[{"type":"volume","source":"mini-apps-data","target":"/data","volume":{}}]}'
+}
+
+# with_mini_apps -> alfred, added, runs lollo-mini-apps (its own list), with its apps host
+with_mini_apps() {
+  added
+  mini_apps_config
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  ok_rc
+  : >"$T/calls.log"
+}
+
+# mini_apps_refused JQ EXPECTED -> with alfred's hardened Mini Apps edited by the
+# jq filter JQ, `check` fails and says EXPECTED (on a fresh fixture)
+mini_apps_refused() {
+  teardown
+  setup
+  with_mini_apps
+  config_edit "$1"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: $2"
+}
+
+test_add_with_mini_apps_makes_the_apps_host_in_order() {
+  mini_apps_config
+  ctl add alfred alfred@example.com --profiles cloudflared,lollo-mini-apps
+  ok_rc
+  # Its name, policy and application with the others', before the tunnel's
+  # routes; its DNS record after the lollo's, before Lettuce's, the last.
+  eq "$(calls | tr '\n' ';')" "GET /zones/zone1/dns_records;GET /zones/zone1/dns_records;POST /accounts/acc1/access/policies;POST /accounts/acc1/access/apps;POST /accounts/acc1/access/apps;GET /zones/zone1/dns_records;POST /accounts/acc1/access/policies;POST /accounts/acc1/access/apps;POST /accounts/acc1/cfd_tunnel;GET /accounts/acc1/cfd_tunnel/tun1/token;PUT /accounts/acc1/cfd_tunnel/tun1/configurations;POST /zones/zone1/dns_records;POST /zones/zone1/dns_records;POST /zones/zone1/dns_records;"
+  eq "$(grep '^curl POST /zones/zone1/dns_records ' "$T/calls.log" | cut -d' ' -f4- | jq -r .name | paste -sd' ')" \
+    "alfred-lollo.example.org alfred-apps.example.org alfred.example.org"
+  eq "$(senv alfred APPS_HOSTNAME) $(senv alfred APPS_ORIGIN)" "alfred-apps.example.org https://alfred-apps.example.org"
+  eq "$(senv alfred CF_APPS_POLICY_ID) $(senv alfred CF_APPS_APP_ID) $(senv alfred CF_APPS_AUD) $(senv alfred CF_APPS_DNS_RECORD_ID)" "pol3 app3 aud3 rec3"
+  eq "$(ingress)" "[$LOLLO_404,$APPS_ROUTE,$APPS_404,$LETTUCE_TAIL]"
+  out_has "Its Mini Apps: https://alfred-apps.example.org/"
+}
+
+test_add_with_mini_apps_payloads() {
+  mini_apps_config
+  ctl add alfred alfred@example.com --profiles cloudflared,lollo-mini-apps
+  ok_rc
+  # Anyone who signs in with Google; the service decides per app.
+  eq "$(body_of POST /accounts/acc1/access/policies)" \
+    '{"name":"lollo-alfred-apps","decision":"allow","include":[{"everyone":{}}],"require":[{"login_method":{"id":"idp-g"}}]}'
+  local apps lettuce
+  apps=$(body_of POST /accounts/acc1/access/apps)
+  lettuce=$(first_body_of POST /accounts/acc1/access/apps)
+  eq "$(jq -c '[.name, .domain, .policies]' <<<"$apps")" '["lollo-alfred-apps","alfred-apps.example.org",[{"id":"pol3","precedence":1}]]'
+  # The same settings as the others' (cf_app_body), its HttpOnly, SameSite=Lax cookie included.
+  eq "$(jq -c 'del(.name, .domain, .destinations, .policies)' <<<"$apps")" "$(jq -c 'del(.name, .domain, .destinations, .policies)' <<<"$lettuce")"
+}
+
+test_add_without_mini_apps_makes_no_apps_host() {
+  ctl add alfred alfred@example.com
+  ok_rc
+  log_lacks "alfred-apps"
+  eq "$(senv alfred APPS_HOSTNAME)" ""
+}
+
+test_add_refuses_a_name_ending_in_apps() {
+  ctl add alfred-apps alfred@example.com
+  bad_rc
+  out_has "it may not end in -apps"
+  log_lacks "curl POST"
+}
+
+test_profiles_makes_the_apps_host_before_the_check_and_routes_it() {
+  added
+  mini_apps_config
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  ok_rc
+  eq "$(calls | tr '\n' ';')" "GET /zones/zone1/dns_records;POST /accounts/acc1/access/policies;POST /accounts/acc1/access/apps;POST /zones/zone1/dns_records;PUT /accounts/acc1/cfd_tunnel/tun1/configurations;PUT /accounts/acc1/access/apps/app1;PUT /accounts/acc1/access/apps/app2;PUT /accounts/acc1/access/policies/pol3;PUT /accounts/acc1/access/apps/app3;"
+  # check_stack renders the config with the audience in place.
+  (($(line_of "curl POST /zones/zone1/dns_records") < $(line_of "config --format json"))) || fail "checked before the apps host existed"
+  (($(line_of "curl PUT /accounts/acc1/access/apps/app3") < $(line_of "up -d --no-build"))) || fail "started before its routes"
+  eq "$(ingress)" "[$LOLLO_404,$APPS_ROUTE,$APPS_404,$LETTUCE_TAIL]"
+  eq "$(body_of PUT /accounts/acc1/access/policies/pol3 | jq -c .include)" '[{"everyone":{}}]'
+  # A second run finds it made and only routes it again.
+  : >"$T/calls.log"
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  ok_rc
+  log_lacks "curl POST"
+}
+
+test_profiles_dropping_mini_apps_keeps_the_apps_host_and_answers_404() {
+  with_mini_apps
+  ctl profiles alfred cloudflared
+  ok_rc
+  log_lacks "curl DELETE"
+  log_lacks "curl POST"
+  eq "$(ingress)" "[$LOLLO_404,$APPS_404,$LETTUCE_TAIL]"
+  eq "$(senv alfred CF_APPS_APP_ID)" app3
+}
+
+test_profiles_resumes_an_apps_host_cloudflare_refused() {
+  added
+  mini_apps_config
+  stub 'STUB_CF_FAIL="POST /accounts/acc1/access/apps"'
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  bad_rc
+  out_has "alfred: could not make its Mini Apps host"
+  eq "$(senv alfred CF_APPS_POLICY_ID)" pol3
+  eq "$(senv alfred CF_APPS_APP_ID)" ""
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  log_lacks "up -d"
+  : >"$T/stub.env"
+  : >"$T/calls.log"
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  ok_rc
+  eq "$(calls | head -2 | tr '\n' ';')" "POST /accounts/acc1/access/apps;POST /zones/zone1/dns_records;"
+  eq "$(senv alfred CF_APPS_AUD)" aud3
+}
+
+test_apply_makes_the_apps_host_for_a_list_that_gains_the_profile() {
+  added
+  mini_apps_config
+  sed -i 's/^alfred .*/alfred alfred@example.com cloudflared,lollo-mini-apps/' "$D/stacks.conf"
+  ctl apply --yes
+  ok_rc
+  log_has "curl POST /accounts/acc1/access/policies"
+  eq "$(senv alfred CF_APPS_DNS_RECORD_ID)" rec3
+  (($(line_of "curl POST /zones/zone1/dns_records") < $(line_of "config --format json"))) || fail "checked before the apps host existed"
+}
+
+test_up_refuses_mini_apps_without_its_host_and_calls_no_cloudflare() {
+  added
+  mini_apps_config
+  # Its list edited by hand, then `up` without `apply`.
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,lollo-mini-apps/' "$D/stacks/alfred/stack.env"
+  sed -i 's/^alfred .*/alfred alfred@example.com cloudflared,lollo-mini-apps/' "$D/stacks.conf"
+  ctl up alfred
+  bad_rc
+  out_has "alfred: APPS_HOSTNAME is empty: Mini Apps has no host yet; run: lolloctl profiles alfred cloudflared,lollo-mini-apps"
+  log_lacks "curl "
+}
+
+test_remove_deletes_the_apps_host_in_reverse_order() {
+  with_mini_apps
+  ctl remove alfred <<<"alfred"
+  ok_rc
+  out_has "Its Mini Apps, their data and their sharing are deleted too"
+  eq "$(calls | tr '\n' ';')" "DELETE /zones/zone1/dns_records/rec1;DELETE /zones/zone1/dns_records/rec3;DELETE /zones/zone1/dns_records/rec2;DELETE /accounts/acc1/cfd_tunnel/tun1/connections;DELETE /accounts/acc1/cfd_tunnel/tun1;DELETE /accounts/acc1/access/apps/app3;DELETE /accounts/acc1/access/policies/pol3;DELETE /accounts/acc1/access/apps/app2;DELETE /accounts/acc1/access/apps/app1;DELETE /accounts/acc1/access/policies/pol1;"
+  local k
+  for k in CF_APPS_DNS_RECORD_ID CF_APPS_APP_ID CF_APPS_AUD CF_APPS_POLICY_ID; do
+    eq "$(senv alfred "$k")" ""
+  done
+}
+
+test_remove_keeps_an_apps_policy_it_could_not_delete() {
+  with_mini_apps
+  stub 'STUB_CF_FAIL="DELETE /accounts/acc1/access/policies/pol3"'
+  ctl remove alfred <<<"alfred"
+  ok_rc
+  out_has "Access policy pol3"
+  eq "$(senv alfred CF_APPS_POLICY_ID)" pol3
+  eq "$(senv alfred CF_APPS_APP_ID)" ""
+}
+
+test_deny_hosts_names_the_apps_host() {
+  with_mini_apps
+  ctl up alfred
+  ok_rc
+  log_has "docker-env LOLLO_DENY_HOSTS=alfred-apps.example.org,alfred-lollo.example.org,alfred.example.org,team.cloudflareaccess.com"
+}
+
+# The landing page links to Mini Apps while its profile is on; the host stays after.
+test_up_gives_landing_the_apps_origin_only_with_the_profile() {
+  with_mini_apps
+  eq "$(senv alfred LOLLO_APPS_ORIGIN)" https://alfred-apps.example.org
+  ctl profiles alfred cloudflared
+  ok_rc
+  eq "$(senv alfred LOLLO_APPS_ORIGIN)" ""
+  eq "$(senv alfred APPS_ORIGIN)" https://alfred-apps.example.org
+  # shellcheck disable=SC2016 # the overlay's own text, not for bash
+  grep -qxF '      APPS_ORIGIN: ${LOLLO_APPS_ORIGIN:-}' "$ROOT/compose/landing.yml" || fail "landing lacks the apps origin"
+  [[ $(grep -l 'LOLLO_APPS_ORIGIN' "$ROOT"/compose/*.yml | xargs -n1 basename) == landing.yml ]] || fail "another service gets LOLLO_APPS_ORIGIN"
+}
+
+test_check_accepts_the_hardened_mini_apps() {
+  with_mini_apps
+  ctl check alfred
+  ok_rc
+}
+
+test_check_mini_apps_refuses_a_service_that_loses_its_isolation() {
+  mini_apps_refused "del($MA)" "the lollo-mini-apps profile is on but lollo-mini-apps is not in the rendered config"
+  mini_apps_refused "del($MA.read_only)" "lollo-mini-apps must have read_only: true"
+  mini_apps_refused "$MA.cap_drop = [\"NET_RAW\"]" "lollo-mini-apps must drop all capabilities"
+  mini_apps_refused "$MA.network_mode = \"service:app-server\"" "lollo-mini-apps must not set network_mode"
+  mini_apps_refused "$MA.volumes += [{\"type\":\"bind\",\"source\":\"/srv\",\"target\":\"/srv\"}]" "lollo-mini-apps must not mount host paths"
+  mini_apps_refused "$MA.volumes += [{\"type\":\"volume\",\"source\":\"vault-data\",\"target\":\"/v\"}]" "lollo-mini-apps mount(s) the vault's volume"
+  mini_apps_refused "$MA.volumes = [{\"type\":\"volume\",\"source\":\"scratch\",\"target\":\"/data\"}]" "lollo-mini-apps may mount only its volume mini-apps-data"
+  mini_apps_refused "$MA.networks += {\"code-egress\":null}" "lollo-mini-apps must be on the default and agents networks only"
+  mini_apps_refused "$MA.networks = {\"default\":null}" "lollo-mini-apps must be on the default and agents networks only"
+}
+
+test_check_mini_apps_refuses_another_audience_or_origin() {
+  mini_apps_refused "$MA.environment.CF_ACCESS_AUD = \"\${CF_LOLLO_AUD}\"" "lollo-mini-apps must accept only the apps host's Access application"
+  mini_apps_refused "$MA.environment.CF_ACCESS_AUD = \"\${CF_ACCESS_AUD}\"" "lollo-mini-apps must accept only the apps host's Access application"
+  mini_apps_refused "$MA.environment.PUBLIC_ORIGIN = \"\${LOLLO_ORIGIN}\"" "lollo-mini-apps must have PUBLIC_ORIGIN = APPS_ORIGIN"
+  mini_apps_refused "$MA.environment.HTTPS_PROXY = \"http://lollo-pipelock:8888\"" "lollo-mini-apps must not get HTTPS_PROXY"
+  mini_apps_refused "$MA.environment.LOLLO_PROFILES = \"\${LOLLO_PROFILES}\"" "lollo-mini-apps must not get LOLLO_PROFILES"
+  # One audience for two hosts: a token from where agent-written code runs would open the lollo.
+  teardown
+  setup
+  with_mini_apps
+  sed -i 's/^CF_APPS_AUD=.*/CF_APPS_AUD=aud2/' "$D/stacks/alfred/stack.env"
+  ctl check alfred
+  bad_rc
+  out_has "CF_APPS_AUD must differ from CF_LOLLO_AUD and CF_ACCESS_AUD"
+}
+
+test_check_refuses_the_apps_audience_on_a_lollo_page() {
+  with_mini_apps
+  vault_config
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,lollo-mini-apps,lollo-vault/' "$D/stacks/alfred/stack.env"
+  sed -i 's/^alfred .*/alfred alfred@example.com cloudflared,lollo-mini-apps,lollo-vault/' "$D/stacks.conf"
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  config_edit '.services["lollo-vault"].environment.CF_ACCESS_AUD = "${CF_APPS_AUD}"'
+  ctl check alfred
+  bad_rc
+  out_has "lollo-vault must accept only the lollo's Access application"
+}
+
+test_check_refuses_another_service_on_the_mini_apps_volume_whatever_the_profiles() {
+  added
+  config_edit '.services.bff.volumes = [{"type":"volume","source":"mini-apps-data","target":"/x"}]'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: bff mount(s) Mini Apps' volume (every app's data); only lollo-mini-apps may"
+  teardown
+  setup
+  added
+  config_edit '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.volumes_from = ["lollo-mini-apps"]'
+  ctl check alfred
+  bad_rc
+  out_has "searxng from lollo-mini-apps"
 }
 
 # ── browser ─────────────────────────────────────────────────────────────────
@@ -1988,7 +2242,7 @@ test_check_refuses_volumes_from_the_browser_whatever_the_profiles() {
   config_edit '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.volumes_from = ["service:lollo-browser:ro"]'
   ctl check alfred
   bad_rc
-  out_has "volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the browser's data, the notification subscriptions or the code editor (searxng from lollo-browser)"
+  out_has "volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, Mini Apps, the browser's data, the notification subscriptions or the code editor (searxng from lollo-browser)"
 }
 
 test_check_refuses_sharing_the_browsers_network_namespace_whatever_the_profiles() {
@@ -3022,7 +3276,7 @@ test_compose_ignores_the_callers_environment() {
   PUBLIC_ORIGIN=https://evil.example ctl up alfred
   ok_rc
   log_lacks "PUBLIC_ORIGIN=https://evil.example"
-  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
   log_lacks "pipelock-proxy.yml"
 }
 
@@ -6333,7 +6587,7 @@ test_backup_skips_a_vault_that_does_not_exist() {
 
 test_backup_includes_the_receipts() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data lollo-alfred_mini-apps-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "docker volume inspect lollo-alfred_pipelock-data"
@@ -6344,7 +6598,7 @@ test_backup_includes_the_receipts() {
 # The browser's own pipelock keeps its receipts on a volume of its own.
 test_backup_includes_the_browsers_receipts() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data lollo-alfred_mini-apps-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "-v lollo-alfred_browser-pipelock-data:/src/browser-pipelock:ro -v $B/alfred/.partial-"
@@ -6352,7 +6606,7 @@ test_backup_includes_the_browsers_receipts() {
 
 test_backup_skips_receipts_that_do_not_exist() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_pipelock-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_pipelock-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data lollo-alfred_mini-apps-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "-v lollo-alfred_vault-data:/src/vault:ro -v $B/alfred/.partial-"
@@ -6361,7 +6615,7 @@ test_backup_skips_receipts_that_do_not_exist() {
 
 test_backup_includes_the_news_radar() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_notifications-data lollo-alfred_mini-apps-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "docker volume inspect lollo-alfred_news-radar-data"
@@ -6371,7 +6625,7 @@ test_backup_includes_the_news_radar() {
 # The subscriptions are copied, read-only, so a restored stack still reaches its devices.
 test_backup_includes_the_notification_subscriptions() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_mini-apps-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "docker volume inspect lollo-alfred_notifications-data"
@@ -6384,6 +6638,24 @@ test_backup_skips_notification_subscriptions_that_do_not_exist() {
   ctl backup alfred "$B"
   ok_rc
   log_lacks "/src/notifications"
+}
+
+# Every app's versions, data and snapshots, so a restored stack keeps them.
+test_backup_includes_mini_apps() {
+  backed
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  ctl backup alfred "$B"
+  ok_rc
+  log_has "docker volume inspect lollo-alfred_mini-apps-data"
+  log_has "-v lollo-alfred_mini-apps-data:/src/mini-apps:ro -v $B/alfred/.partial-"
+}
+
+test_backup_skips_mini_apps_that_do_not_exist() {
+  backed
+  stub STUB_VOLUMES_MISSING=lollo-alfred_mini-apps-data
+  ctl backup alfred "$B"
+  ok_rc
+  log_lacks "/src/mini-apps"
 }
 
 test_backup_skips_a_news_radar_that_does_not_exist() {
@@ -7096,7 +7368,7 @@ test_up_with_doc_tools_builds_creates_and_connects_before_reporting() {
   log_has "docker network create --internal --label lollo.doc-tools.stack=alfred lollo-doc-tools-alfred"
   log_has "docker network connect --alias gotenberg lollo-doc-tools-alfred gotenberg-id"
   # The network exists before the app-server joins it, and Gotenberg joins after.
-  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
+  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
     fail "the network was created after compose up"
   (($(line_of "-p lollo_shared") > $(line_of "up -d --no-build --pull missing --remove-orphans"))) || fail "gotenberg started before the stack"
 }
@@ -7715,7 +7987,7 @@ test_mcp_needs_the_doc_tools_or_the_vault_profile() {
   added
   ctl mcp alfred
   bad_rc
-  out_has "the lollo-doc-tools, lollo-vault, lollo-news-radar and lollo-browser profiles are all off for alfred; turn one on first, e.g.: lolloctl profiles cloudflared,search,lollo-doc-tools"
+  out_has "the lollo-doc-tools, lollo-vault, lollo-news-radar, lollo-browser and lollo-mini-apps profiles are all off for alfred; turn one on first, e.g.: lolloctl profiles cloudflared,search,lollo-doc-tools"
   log_lacks "node --input-type=module"
   ctl mcp all
   bad_rc
@@ -7733,7 +8005,7 @@ test_mcp_all_registers_each_stacks_own_groups() {
   mcp_answer '{"added":["vault"],"present":[],"conflicts":[],"removed":[],"attempts":1}'
   ctl mcp all
   ok_rc
-  out_has "alfred: none of the lollo-doc-tools, lollo-vault, lollo-news-radar and lollo-browser profiles is on; nothing to register"
+  out_has "alfred: none of the lollo-doc-tools, lollo-vault, lollo-news-radar, lollo-browser and lollo-mini-apps profiles is on; nothing to register"
   grep -q "^docker compose -p lollo-hal .*$VAULT_ADD" "$T/calls.log" || fail "hal's vault not registered"
   ! grep -q "^docker compose -p lollo-alfred .*node --input-type=module" "$T/calls.log" || fail "something registered on alfred"
   eq "$(senv hal VAULT_MCP_REGISTERED)" 1
@@ -8036,6 +8308,32 @@ test_up_removes_the_browsers_server_when_its_profile_is_off() {
   ok_rc
   log_has "$BROWSER_REMOVE"
   eq "$(senv alfred BROWSER_MCP_REGISTERED)" ""
+}
+
+MINI_APPS_ADD="exec -T app-server node --input-type=module - add /root/.letta/mcp-home/.letta/settings.json mini-apps"
+MINI_APPS_REMOVE="exec -T app-server node --input-type=module - remove /root/.letta/mcp-home/.letta/settings.json mini-apps"
+
+test_mcp_registers_mini_apps_with_its_profile() {
+  with_mini_apps
+  mcp_answer '{"added":["mini-apps"],"present":[],"conflicts":[],"removed":[],"attempts":1}'
+  ctl mcp alfred
+  ok_rc
+  log_has "$MINI_APPS_ADD"
+  log_lacks "$VAULT_ADD"
+  out_has "alfred: added mini-apps to Settings -> MCP"
+  eq "$(senv alfred MINI_APPS_MCP_REGISTERED)" 1
+  (($(line_of "restart --no-deps bff") > $(line_of "$MINI_APPS_ADD"))) || fail "the BFF restarted before the change"
+}
+
+test_profiles_dropping_mini_apps_removes_its_server() {
+  with_mini_apps
+  echo "MINI_APPS_MCP_REGISTERED=1" >>"$D/stacks/alfred/stack.env"
+  mcp_answer '{"added":[],"present":[],"conflicts":[],"removed":["mini-apps"],"attempts":1}'
+  ctl profiles alfred cloudflared
+  ok_rc
+  log_has "$MINI_APPS_REMOVE"
+  out_has "alfred: removed mini-apps from Settings -> MCP (the lollo-mini-apps profile is off)"
+  eq "$(senv alfred MINI_APPS_MCP_REGISTERED)" ""
 }
 
 test_mcp_failures_fail_at_the_end_without_a_mark() {
@@ -10123,7 +10421,7 @@ test_wrapper_self_upgrade_runs_the_new_wrapper_with_the_same_bash() {
 post_upgrade_fixture() {
   local f
   for f in scripts/renovate-post-upgrade.sh .github/workflows/ci.yml code-server/editor/Dockerfile \
-    doc-tools/Dockerfile doc-tools/requirements.lock doc-tools/pyproject.toml pipelock/Dockerfile; do
+    doc-tools/Dockerfile doc-tools/requirements.lock doc-tools/pyproject.toml pipelock/Dockerfile mini-apps/Dockerfile; do
     mkdir -p "$H/${f%/*}"
     cp "$ROOT/$f" "$H/$f"
   done
@@ -10321,6 +10619,52 @@ test_post_upgrade_doc_tools_lock_keeps_the_lock_when_compiling_fails() {
   post_upgrade doc-tools-lock
   bad_rc
   kept_as_they_were doc-tools/requirements.lock
+}
+
+# npm_version PACKAGE VERSION INTEGRITY -> what the registry answers for that version
+npm_version() {
+  mkdir -p "$T/npm"
+  jq -cn --arg n "$1" --arg v "$2" --arg i "$3" '{name: $n, version: $v, dist: {integrity: $i, shasum: "0"}}' >"$T/npm/$1_$2.json"
+}
+# sri HEX -> HEX as a sha512- integrity string
+sri() { printf 'sha512-%s' "$(printf '%s' "$1" | sed 's/../\\x&/g' | xargs -0 printf '%b' | base64 -w0)"; }
+HEX512_A=$(printf 'a%.0s' {1..128})
+HEX512_B=$(printf '0123456789abcdef%.0s' {1..8})
+
+test_post_upgrade_mini_apps_libs_takes_the_registrys_sha512() {
+  post_upgrade_fixture
+  bump mini-apps/Dockerfile HTM_VERSION 3.2.0
+  bump mini-apps/Dockerfile CHARTJS_VERSION 4.7.0
+  npm_version htm 3.2.0 "$(sri "$HEX512_A")"
+  npm_version chart.js 4.7.0 "$(sri "$HEX512_B")"
+  post_upgrade mini-apps-libs
+  ok_rc
+  eq "$(pin mini-apps/Dockerfile HTM_SHA512)" "$HEX512_A"
+  eq "$(pin mini-apps/Dockerfile CHARTJS_SHA512)" "$HEX512_B"
+  log_has "curl-get https://registry.npmjs.org/htm/3.2.0"
+  log_has "curl-get https://registry.npmjs.org/chart.js/4.7.0"
+}
+
+test_post_upgrade_mini_apps_libs_writes_nothing_without_a_sha512() {
+  post_upgrade_fixture
+  bump mini-apps/Dockerfile CHARTJS_VERSION 4.7.0
+  keep mini-apps/Dockerfile
+  npm_version htm 3.1.1 "$(sri "$HEX512_A")"
+  npm_version chart.js 4.7.0 "sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  post_upgrade mini-apps-libs
+  bad_rc
+  out_has "chart.js 4.7.0 has no SHA-512 in the npm registry"
+  kept_as_they_were mini-apps/Dockerfile
+  # A version the registry does not have.
+  rm "$T/npm/chart.js_4.7.0.json"
+  post_upgrade mini-apps-libs
+  bad_rc
+  out_has "cannot read chart.js 4.7.0 from the npm registry"
+  kept_as_they_were mini-apps/Dockerfile
+  bump mini-apps/Dockerfile HTM_VERSION "3.1.1;x"
+  post_upgrade mini-apps-libs
+  bad_rc
+  out_has "HTM_VERSION in mini-apps/Dockerfile is not a version"
 }
 
 test_post_upgrade_refuses_an_unknown_kind() {

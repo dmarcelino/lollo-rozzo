@@ -4,7 +4,9 @@
 # curl config carrying the token) in $STUB_STDIN, and answers with canned ids:
 # account acc1, zone zone1, policy pol1, app app1 (aud aud1), tunnel tun1
 # (token tuntok1), DNS record rec1; for the lollo host (a name ending in
-# -lollo; its Access app ends in -pages), app app2 (aud aud2) and DNS record rec2.
+# -lollo; its Access app ends in -pages), app app2 (aud aud2) and DNS record rec2;
+# for the Mini Apps host (a name with -apps), policy pol3, app app3 (aud aud3)
+# and DNS record rec3.
 # Downloads from github.com (Lettuce's source archive, a release's files) are
 # logged as "curl-get URL" and answered from $STUB_ROOT/github/<file name>.
 # stub.env settings:
@@ -30,6 +32,16 @@ while (($#)); do
   esac
   shift
 done
+# The npm registry (the post-upgrade script's mini-apps-libs): answered from
+# $STUB_ROOT/npm/<package>_<version>.json.
+if [[ $url == https://registry.npmjs.org/* ]]; then
+  printf 'curl-get %s\n' "$url" >>"$STUB_LOG"
+  f=${url#https://registry.npmjs.org/}
+  f=$STUB_ROOT/npm/${f//\//_}.json
+  [[ -f $f ]] || exit 22
+  cat "$f"
+  exit 0
+fi
 if [[ $url == https://github.com/* ]]; then
   printf 'curl-get %s\n' "$url" >>"$STUB_LOG"
   f=$STUB_ROOT/github/${url##*/}
@@ -59,17 +71,28 @@ case "$method ${path%%\?*}" in
   "GET /zones/zone1/dns_records")
     q=${path#*name.exact=}; q=${q%%&*}
     if [[ " ${STUB_CF_TAKEN:-} " == *" $q "* ]]; then ok '[{"id":"r0"}]'; else ok '[]'; fi ;;
-  "POST /accounts/acc1/access/policies") ok '{"id":"pol1"}' ;;
+  "POST /accounts/acc1/access/policies")
+    if [[ $(jq -r .name <<<"$body") == *-apps ]]; then ok '{"id":"pol3"}'; else ok '{"id":"pol1"}'; fi ;;
   "PUT /accounts/acc1/access/policies/pol1") ok '{"id":"pol1"}' ;;
+  "PUT /accounts/acc1/access/policies/pol3") ok '{"id":"pol3"}' ;;
   "POST /accounts/acc1/access/apps")
-    if [[ $(jq -r .name <<<"$body") == *-pages ]]; then ok '{"id":"app2","aud":"aud2"}'; else ok '{"id":"app1","aud":"aud1"}'; fi ;;
+    case $(jq -r .name <<<"$body") in
+      *-pages) ok '{"id":"app2","aud":"aud2"}' ;;
+      *-apps) ok '{"id":"app3","aud":"aud3"}' ;;
+      *) ok '{"id":"app1","aud":"aud1"}' ;;
+    esac ;;
   "PUT /accounts/acc1/access/apps/app1") ok '{"id":"app1","aud":"aud1"}' ;;
   "PUT /accounts/acc1/access/apps/app2") ok '{"id":"app2","aud":"aud2"}' ;;
+  "PUT /accounts/acc1/access/apps/app3") ok '{"id":"app3","aud":"aud3"}' ;;
   "POST /accounts/acc1/cfd_tunnel") ok '{"id":"tun1"}' ;;
   "GET /accounts/acc1/cfd_tunnel/tun1/token") ok '"tuntok1"' ;;
   "PUT /accounts/acc1/cfd_tunnel/tun1/configurations") ok '{}' ;;
   "POST /zones/zone1/dns_records")
-    if [[ $(jq -r .name <<<"$body") == *-lollo* ]]; then ok '{"id":"rec2"}'; else ok '{"id":"rec1"}'; fi ;;
+    case $(jq -r .name <<<"$body") in
+      *-lollo*) ok '{"id":"rec2"}' ;;
+      *-apps*) ok '{"id":"rec3"}' ;;
+      *) ok '{"id":"rec1"}' ;;
+    esac ;;
   DELETE*) ok '{"id":"deleted"}' ;;
   *) echo '{"success":false,"errors":[{"code":0,"message":"stub: unknown route"}],"result":null}' ;;
 esac

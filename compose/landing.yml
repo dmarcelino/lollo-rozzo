@@ -34,6 +34,9 @@ services:
       # The landing page links only to the lollo pages that are on (lolloctl
       # derives the list from COMPOSE_PROFILES).
       LOLLO_PROFILES: ${LOLLO_PROFILES:-}
+      # Mini Apps' host, for a link, while its profile is on (lolloctl sets it
+      # with LOLLO_PROFILES; empty without the profile).
+      APPS_ORIGIN: ${LOLLO_APPS_ORIGIN:-}
       LOLLO_EXECUTOR_TOKEN: ${LOLLO_EXECUTOR_TOKEN:-}
       TZ: ${TZ:-UTC}
     networks:

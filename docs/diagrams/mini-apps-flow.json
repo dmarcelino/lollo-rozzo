@@ -1,0 +1,282 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Mini Apps: from a request in chat to an app people open and share",
+    "output": "docs/diagrams/mini-apps-flow.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/dmarcelino/lollo-rozzo.git",
+      "provider": "github",
+      "link_mode": "local-only",
+      "revision": "656daf262501d3ed701de6075a09db3e223d067c"
+    }
+  },
+  "participants": [
+    {
+      "id": "you",
+      "type": "external",
+      "icon": "person",
+      "label": "You",
+      "sublabel": "chat, and the app's page",
+      "sources": [
+        {
+          "path": "docs/mini-apps.md",
+          "line": 12,
+          "label": "using it",
+          "end_line": 18
+        }
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "Your agent",
+      "sublabel": "writes the code",
+      "sources": [
+        {
+          "path": "agent-skills/mini-apps/SKILL.md",
+          "line": 28,
+          "label": "the agents' tools",
+          "end_line": 31
+        }
+      ]
+    },
+    {
+      "id": "service",
+      "type": "backend",
+      "label": "Mini Apps",
+      "sublabel": "<name>-apps.<domain>",
+      "sources": [
+        {
+          "path": "docs/mini-apps.md",
+          "line": 43,
+          "label": "its own host"
+        }
+      ]
+    },
+    {
+      "id": "shell",
+      "type": "frontend",
+      "label": "Our page",
+      "sublabel": "in your browser",
+      "sources": [
+        {
+          "path": "mini-apps/src/lollo_mini_apps/static/shell.js",
+          "line": 50,
+          "label": "closes a frame that loads twice",
+          "end_line": 52
+        }
+      ]
+    },
+    {
+      "id": "app",
+      "type": "frontend",
+      "label": "The app",
+      "sublabel": "sandboxed frame",
+      "sources": [
+        {
+          "path": "docs/mini-apps.md",
+          "line": 52,
+          "label": "run as untrusted",
+          "end_line": 53
+        }
+      ]
+    },
+    {
+      "id": "others",
+      "type": "external",
+      "icon": "person",
+      "label": "People you share with",
+      "sublabel": "any Google account",
+      "sources": [
+        {
+          "path": "docs/mini-apps.md",
+          "line": 15,
+          "label": "share it"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 150,
+      "to": 275,
+      "label": "Once"
+    },
+    {
+      "from": 290,
+      "to": 540,
+      "label": "Every time someone opens it"
+    },
+    {
+      "from": 555,
+      "to": 680,
+      "label": "Sharing"
+    },
+    {
+      "from": 695,
+      "to": 875,
+      "label": "A new version of a shared app"
+    }
+  ],
+  "messages": [
+    {
+      "id": "ask",
+      "from": "you",
+      "to": "agent",
+      "y": 170,
+      "label": "a shopping list we can both tick off"
+    },
+    {
+      "id": "create",
+      "from": "agent",
+      "to": "service",
+      "y": 200,
+      "label": "app_create: one HTML file",
+      "note": "tools write code; none reads data or shares"
+    },
+    {
+      "id": "link",
+      "from": "agent",
+      "to": "you",
+      "y": 260,
+      "label": "its address; private until you share it",
+      "variant": "return"
+    },
+    {
+      "id": "open",
+      "from": "you",
+      "to": "service",
+      "y": 310,
+      "label": "open it, signed in with Google",
+      "variant": "security",
+      "note": "owner, or a grant for that exact email"
+    },
+    {
+      "id": "page",
+      "from": "service",
+      "to": "shell",
+      "y": 355,
+      "label": "our page: bar, Manage, the frame",
+      "variant": "return"
+    },
+    {
+      "id": "doc",
+      "from": "shell",
+      "to": "app",
+      "y": 390,
+      "label": "the app's code, SDK and libraries inlined",
+      "note": "opaque origin: no cookie, no network calls"
+    },
+    {
+      "id": "call",
+      "from": "app",
+      "to": "shell",
+      "y": 445,
+      "label": "lollo.store(\"shared\").put(...)"
+    },
+    {
+      "id": "api",
+      "from": "shell",
+      "to": "service",
+      "y": 475,
+      "label": "checked call, with your rights",
+      "variant": "security",
+      "note": "viewers can't write shared data"
+    },
+    {
+      "id": "saved",
+      "from": "service",
+      "to": "shell",
+      "y": 525,
+      "label": "the record and its new rev, for the app",
+      "variant": "return"
+    },
+    {
+      "id": "grant",
+      "from": "you",
+      "to": "service",
+      "y": 570,
+      "label": "Manage -> Sharing: email, view or edit",
+      "variant": "security"
+    },
+    {
+      "id": "use",
+      "from": "others",
+      "to": "service",
+      "y": 610,
+      "label": "open the same address, sign in",
+      "note": "the start page lists what is shared with them"
+    },
+    {
+      "id": "same",
+      "from": "service",
+      "to": "others",
+      "y": 665,
+      "label": "the published version, their rights",
+      "variant": "return"
+    },
+    {
+      "id": "change",
+      "from": "agent",
+      "to": "service",
+      "y": 715,
+      "label": "app_save_version, maybe with data steps",
+      "note": "a draft: only owners see it"
+    },
+    {
+      "id": "try",
+      "from": "service",
+      "to": "you",
+      "y": 760,
+      "label": "the draft, on a test copy if the data changes",
+      "variant": "return"
+    },
+    {
+      "id": "publish",
+      "from": "you",
+      "to": "service",
+      "y": 800,
+      "label": "Publish, after reading each data change",
+      "variant": "emphasis",
+      "note": "a copy of the data first, then every step"
+    },
+    {
+      "id": "new",
+      "from": "service",
+      "to": "others",
+      "y": 855,
+      "label": "the new version",
+      "variant": "return"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "What you control",
+      "items": [
+        "Who sees each app, and whether they may change its shared data",
+        "When people you share with get a new version",
+        "Going back to an older version, exporting the data, deleting the app"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "What it does not stop",
+      "items": [
+        "An app could still leak what it holds through WebRTC or by navigating its own frame",
+        "A careless version acts with the rights of whoever has it open"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Limits",
+      "items": [
+        "50 apps per stack, 20 MiB of data per app, 50 people per app",
+        "No live update: changes show when you come back to the tab"
+      ]
+    }
+  ]
+}

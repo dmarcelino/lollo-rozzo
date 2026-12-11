@@ -412,6 +412,7 @@ case $args in
         lollo-vault) echo lollo-vault ;;
         lollo-gmail-triggers) echo lollo-gmail-triggers ;;
         lollo-news-radar) echo lollo-news-radar ;;
+        lollo-mini-apps) echo lollo-mini-apps ;;
         lollo-pipelock) echo lollo-pipelock ;;
         lollo-code-server) printf '%s\n' lollo-code-server lollo-code-server-editor lollo-code-server-exec ;;
         lollo-browser) printf '%s\n' lollo-browser-engine lollo-browser ;;
