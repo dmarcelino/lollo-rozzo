@@ -217,9 +217,9 @@ docker network connect lollo-lollito_lettuce-ingress lollito-edge && docker star
 ```
 
 ### 7. Check it before going on
-- `curl --cacert "$LT/fake/ca.pem" --resolve lollito.lollo.localhost:443:127.0.0.1 https://lollito.lollo.localhost/` returns 200, and the same for `https://lollito-lollo.lollo.localhost/vault/`. Run it inside the VM when `127.0.0.1:443` isn't forwarded to where you are.
+- `curl --cacert "$LT/fake/ca.pem" --resolve lollito.lollo.localhost:443:127.0.0.1 https://lollito.lollo.localhost/` returns 200, and the same for `https://lollito-lollo.lollo.localhost/vault/` with the headers a browser sends for a typed address (`-H 'Sec-Fetch-Site: none' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document'`): without them the lollo pages answer 403 and log `reason=fetch`. Run it inside the VM when `127.0.0.1:443` isn't forwarded to where you are.
 - `docker logs lollo-lollito-bff-1` says `Signed in lollito@example.com via Cloudflare Access`. If it doesn't, the BFF can't fetch the keys: check `PIPELOCK_DIRECT`, the CA in `NODE_EXTRA_CA_CERTS`, and that `lollito-access` is on `lollo-lollito_default`.
-- With Mini Apps, `https://lollito-apps.lollo.localhost/` returns 200 (its start page) and `/healthz` there 404 (never routed); `docker logs lollo-lollito-lollo-mini-apps-1` has no sign-in error.
+- With Mini Apps, `https://lollito-apps.lollo.localhost/` returns 200 with those headers (its start page) and `/healthz` there 404 (never routed); `docker logs lollo-lollito-lollo-mini-apps-1` has no sign-in error.
 - `"$LT/ctl" check lollito` says `ok`, and `"$LT/ctl" audit lollito` has nothing to report.
 
 ## Drive the UI
@@ -282,16 +282,16 @@ Pick what the change touches; the CLI and one agent turn always. Each line is wh
 
 **Mini Apps**
 - `skills lollito` installs `mini-apps`, and `mcp lollito` adds the `mini-apps` server.
-- **Create.** Ask the agent for a small shopping list the household shares, with a chart of items per shop. It calls `app_create` and gives `https://lollito-apps.lollo.localhost/a/<id>/`. The bar above the app names it and says an agent made it.
+- **Create.** Ask the agent for a small shopping list the household shares, with a chart of items per shop. It loads the `mini-apps` skill, calls `app_create` (through the `mcp-servers` skill's script, a Bash step in the transcript) and gives `https://lollito-apps.lollo.localhost/a/<id>/`. The service logs nothing for a call that works, so open the link: the bar above the app names it and says an agent made it.
 - **Use.** Add items and tick one, then open the app in a fresh context: they are still there.
 - **Share.** Manage → Sharing: `lollito-guest@example.com`, view. As the guest:
   - the start page lists the app, and it opens;
-  - a change to the shared list is refused, and the app says so;
-  - Manage says "you have no access to this app", and so does a made-up app id.
+  - a change to the shared list is refused (a 403 in the console); whether the app shows it is up to its code, and an `alert()` is blocked by the sandbox;
+  - Manage says "Only the app's owner can do this.", and so does a made-up app id.
 - **Draft.** Ask the agent for a change, such as a total at the bottom. The owner's bar says "draft, not published"; the guest still sees the published version. Publish on Manage, and the guest gets the new one.
 - **Migration.** Ask for a version that renames a field the items use. Manage's Publish section warns that publishing changes the app's data for everyone and lists the step in plain words; after Publish, every item has its data under the new name.
 - **Restore.** Manage → Versions → restore version 1. The page says it also puts back the data from that date, and that today's data is kept as a copy; after it, version 1's data is back, and restoring the newest version brings today's back.
-- **Profile off.** `profiles lollito <the list without lollo-mini-apps>`: the last `PUT …/configurations` line in `calls.log` gives the apps host only a 404, `status lollito` has no `lollo-mini-apps`, and `docker volume ls` still has `lollo-lollito_mini-apps-data`. Turn it on again with `profiles`. The edge stand-in is static, so check this in `calls.log`, not the browser.
+- **Profile off.** `profiles lollito <the list without lollo-mini-apps>`: the last `PUT …/configurations` line in `calls.log` gives the apps host only a 404, `status lollito` has no `lollo-mini-apps`, and `docker volume ls` still has `lollo-lollito_mini-apps-data`. Turn it on again with `profiles`, then run `mcp lollito`: with the profile off lolloctl took the server out, and it adds it back only when asked, as for every sidecar's server. The app and its data are back. The edge stand-in is static, so check the routes in `calls.log`, not the browser.
 
 **When the change touches them**
 - Notifications need the test CA trusted by the browser, for the service worker.
@@ -308,6 +308,7 @@ Pick what the change touches; the CLI and one agent turn always. Each line is wh
 - `.localhost` names reaching the wrong place: Chromium ran outside the edge's network namespace.
 - Mini Apps refuses every sign-in: "invalid sign-in token" when the apps host's block sends a JWT that is not for `aud3`, "sign in through the stack's address" when it sends none.
 - `check` says "Mini Apps has no host yet": the profile was added to `config.env` after `add`. Run `"$LT/ctl" profiles lollito <list>`, which makes the host, then `up`.
+- An app that misbehaves (a list that doesn't refresh, a tick that wipes a record): a smaller model writes buggy apps and may say it fixed what it didn't. Read the version it saved before blaming Mini Apps: `docker exec lollo-lollito-lollo-mini-apps-1 python3 -c "import sqlite3,sys; c=sqlite3.connect('file:/data/mini-apps.db?mode=ro',uri=True); sys.stdout.write(c.execute('select html from versions where app=? order by n desc limit 1',('<id>',)).fetchone()[0])"` (`<id>` from the app's address), and the page's console errors.
 - Agent-written files with backslash-u escapes turned into raw characters by the agent's own tools: grep what you wrote for invisible characters before running or committing it.
 
 ## Clean up
