@@ -13,15 +13,18 @@ This page is for you if someone runs Lollo Rozzo and has given you a stack: your
   | Gmail triggers, `/gmail-triggers/` | Rules such as "when an email arrives in label X, ask agent Y to do Z". | [Using Gmail triggers](gmail-triggers.md#using-it) |
   | News Radar, `/news-radar/` | What your agents keep an eye on for you (films, concerts, news on a topic) and when they report; ask an agent to set one up. | [Using News Radar](news-radar.md#using-it) |
   | Code editor, `/code-server/` | VS Code in the browser on your agents' workspaces, with a terminal that has the agents' tools. | [Using the code editor](code-server.md#using-it) |
+  | Outlook, `/outlook/` | Your Outlook mail, calendar and tasks for your agents, as far as you allow: you connect your Outlook once and choose what agents may read, write and send, and to whom. | [Using Outlook](outlook.md#using-it) |
   | Browser, `/browser/` | The browser your agents use to sign in, fill in forms and get orders ready: watch it live, take over a tab when a CAPTCHA or a payment needs you, answer their hand-offs, and choose which sites stay signed in and where agents may finish a checkout. | [Using the browser](browser.md#using-it) |
   | Notifications, `/notifications/` | With the vault, the browser, Gmail triggers or News Radar on: turns on notifications for every lollo page on the device in use, and lists your devices. | [Notifications](notifications.md) |
+
+  With Mini Apps on, your apps have an address of their own, `https://<name>-apps.<domain>/`: small apps your agents write for you when you ask (a shopping list, a budget with charts), which you use without the agent and can share with anyone who has a Google account. The lollo's home page links to it. [Using Mini Apps](mini-apps.md#using-it)
 
   Two more features have no page: your agents may have Office and PDF tools ([document tools](doc-tools.md#using-it)), and everything they send out may go through a proxy that records where it went and refuses a few kinds of places, but still lets any public site through ([egress proxy](egress-firewall.md)). Ask your admin which are on.
 
 The admin tells you your exact addresses (`<name>` and `<domain>` above).
 
 ## Signing in
-Open your Lettuce address and sign in with the Google account the admin allowed. The lollo uses the same sign-in. You are signed in to each address separately, so the lollo may ask once more.
+Open your Lettuce address and sign in with the Google account the admin allowed. The lollo uses the same sign-in. You are signed in to each address separately, so the lollo, and Mini Apps, may ask once more.
 
 If Cloudflare says you may not sign in, or Lettuce says forbidden or unknown user, your email is not on the stack's list yet: ask the admin.
 

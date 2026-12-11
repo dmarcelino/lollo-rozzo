@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+{% if owner %}
+<h1>Your apps</h1>
+<p class="muted intro">Apps your agent made for you. Ask it in a conversation for a new one, or for a change. You share them, publish their drafts and answer access requests on <a href="{{ owner_home }}">their pages</a>.</p>
+{% if apps %}
+<ul class="apps">
+  {% for a in apps %}
+  <li class="app-row">
+    <a class="app-main" href="/a/{{ a.id }}/">
+      <span class="app-name">{{ a.name }}</span>
+      {% if a.description %}<span class="muted small">{{ a.description }}</span>{% endif %}
+    </a>
+    {% if a.current != a.published %}<span class="app-tags"><span class="pill warn">draft to publish</span></span>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="empty">No apps yet. Ask your agent for one, for example a shopping list your household can tick off.</p>
+{% endif %}
+{% else %}
+<h1>Shared with you</h1>
+{% if shared %}
+<ul class="apps">
+  {% for a, role in shared %}
+  <li class="app-row">
+    <a class="app-main" href="/a/{{ a.id }}/">
+      <span class="app-name">{{ a.name }}</span>
+      {% if a.description %}<span class="muted small">{{ a.description }}</span>{% endif %}
+    </a>
+    <span class="app-tags"><span class="pill">{{ "can edit" if role == "editor" else "can view" }}</span></span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<p class="empty">Nothing has been shared with {{ email }}. If someone meant to share an app with you, open its address and ask for access there, or ask them to check the address they used.</p>
+{% endif %}
+{% endif %}
+{% endblock %}
