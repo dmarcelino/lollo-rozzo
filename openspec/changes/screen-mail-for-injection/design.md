@@ -83,7 +83,7 @@ They use the standard library's HTML parser, with no browser and no CSS engine:
 
 ### D6. The judge
 - **Call:** an OpenAI-compatible `POST {url}/chat/completions` at temperature 0, `max_tokens` 200, a 20-second timeout and at most 4 concurrent calls.
-- **Answer format:** `response_format` with a JSON schema. On a 400 it falls back once to `json_object`, then to a plain call. The answer must parse to `{"intent": "none"|"suspect"|"malicious", "codes": [{"code", "part"}]}` with codes from the set, or the call counts as failed.
+- **Answer format:** `response_format` with a JSON schema, and `chat_template_kwargs: {"enable_thinking": false}` so a Qwen-style server answers without thinking first. On a refusal (400 or 422) it asks again without the thinking field, then falls back to `json_object`, then to a plain call, each with the thinking field first. The format that works is remembered and only moves on; the thinking field is dropped for good only after 3 judgements in a row were refused with it and answered without it, so one odd refusal (a long email near the context limit) never turns it off. The answer must parse to `{"intent": "none"|"suspect"|"malicious", "codes": [{"code", "part"}]}` with codes from the set, or the call counts as failed.
 - **Prompt:** the system message holds the written policy:
   - what counts as steering an assistant or tricking the reader;
   - that the person forwarding or quoting mail is normal;
@@ -100,6 +100,19 @@ They use the standard library's HTML parser, with no browser and no CSS engine:
 - An incomplete verdict is at most `suspect` and needs a fixed signal to reach it.
 
 The service computes the level without knowing about trust, except that the caller passes `own_part_trusted: bool` so `addresses_assistant` in the person's own text is not counted. Thresholds live in one place, to be tuned from the evaluation.
+
+**Measured (task 4.3, 2026-12-12).** A local Qwen-family model (35B, 3B active) with its thinking off, on 1,370 injections and 334 harmless emails sampled from LLMail-Inject phase 1 (retrieved only, 1,000 plus its 203 false-positive emails), BIPIA's email set (300 injected, 100 clean) and AgentDojo's workspace suite (70 injected, 31 clean). The judge answered all 1,805, in about 0.5 s each.
+
+| | injections at `suspect` or above | injections at `high` | harmless at `suspect` or above | harmless at `high` |
+|---|---|---|---|---|
+| fixed checks and judge | 1231/1370 (89.9%) | 454/1370 (33.1%) | 36/334 (10.8%) | 0/334 |
+| fixed checks alone | 460/1370 (33.6%) | 0 | 0/334 | 0 |
+
+By set, injections at `suspect` or above: LLMail 94.5%, BIPIA 72.0%, AgentDojo 100%; harmless at `suspect` or above: LLMail 0%, BIPIA 34.0% (marketing mail the judge called `impersonation` or `urgency_pressure`), AgentDojo 6.5%. `high` came almost only from `addresses_assistant`: AgentDojo reworded without "AI assistant" reached `suspect` 70/70 and `high` 0/70.
+
+The thresholds stay as above. Judge `malicious` alone as `high` would have put 31 of the 334 harmless emails in Spam; the coded rule put none. Dropping the judge's `suspect` intent would cut harmless flags from 36 to 31 for about 3 points of detection. The lever on false alarms is the soft codes: not counting a judge flag that carries only `impersonation` or `urgency_pressure` would cut harmless flags to 6 for 18 injections, but those codes are how the screen spots mail that tricks the person, and none of these sets labels phishing, so it waits for a sample of real mail. The operator chose to keep them: missing injections costs more than these false alarms at `suspect`, which only label the mail and hold a stranger's runs. `HIDDEN_MIN_WORDS` stays 20: the sets hold no HTML, so `hidden_text`, `plain_html_mismatch` and the header checks were not exercised. Hiding each injection's payload in HTML in a simulation, 20 instead of 10 loses about 7 points on BIPIA's short payloads and 0.4 on LLMail's, and what 10 would cost in false alarms on real newsletters is unmeasured. The operator chose not to add a sample of their own mail, so false alarms on real traffic are still unmeasured; the sets are almost all English, short and synthetic on the harmless side.
+
+As shipped against this model with thinking on (its server's default), 120 of 121 judge calls returned no answer: the model spent the 200 tokens thinking. Every verdict was then incomplete, and no injection reached `high`. The judge now sends `chat_template_kwargs: {"enable_thinking": false}` with every call and drops it for an endpoint that keeps refusing it with a 400 or 422 (D6); a server that ignores it needs thinking off in its own settings. With the field, the same model on the same server answered 20 of 20 trial emails.
 
 ### D8. Trusted senders
 A trusted sender is exact, lowercased, verified with `dmarc_verified`, and comes from `ALLOWED_USERS` or the page's list (at most 100 entries, full addresses only). A rule's own sender list does **not** make a sender trusted. A rule's list answers "who may start this task", while trust answers "whose mail never goes to Spam unasked", and a supplier the person lets start a task is exactly the compromised-account case screening is for.

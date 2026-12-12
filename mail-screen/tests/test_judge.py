@@ -9,7 +9,7 @@ from lollo_common.mailscreen import JUDGE_ORDER, Finding, Intent, Part
 
 from lollo_mail_screen.config import JUDGE_CONCURRENCY
 from lollo_mail_screen.extract import analyse
-from lollo_mail_screen.judge import POLICY, RESPONSE_FORMATS, Unusable, parse_answer, user_message
+from lollo_mail_screen.judge import POLICY, RESPONSE_FORMATS, THINK_DROP_AFTER, Unusable, parse_answer, user_message
 
 from .conftest import API_KEY, MODEL, MODEL_URL, NONE, FakeModel, make_judge, request
 
@@ -42,7 +42,10 @@ def test_the_request_is_the_policy_and_quoted_parts_with_no_tools():
     model = FakeModel()
     judge_once(model)
     (call,) = model.calls
-    assert set(call) == {"model", "messages", "temperature", "max_tokens", "stream", "response_format"}
+    assert set(call) == {
+        "model", "messages", "temperature", "max_tokens", "stream", "response_format", "chat_template_kwargs"
+    }  # fmt: skip
+    assert call["chat_template_kwargs"] == {"enable_thinking": False}
     assert call["model"] == MODEL and call["temperature"] == 0 and call["max_tokens"] == 200
     assert call["stream"] is False and "tools" not in call and "tool_choice" not in call
     assert call["response_format"]["type"] == "json_schema"
@@ -112,7 +115,7 @@ def test_a_code_for_a_part_the_email_lacks_is_dropped():
     assert parse_answer(answer, {Part.OWN}) == (Intent.SUSPECT, ())
 
 
-@pytest.mark.parametrize("status", [500, 401, 404, 429, 503])
+@pytest.mark.parametrize("status", [500, 401, 403, 404, 429, 503])
 def test_an_http_error_fails(status):
     model = FakeModel(statuses=[status])
     judged, _ = judge_once(model)
@@ -120,25 +123,76 @@ def test_an_http_error_fails(status):
 
 
 def test_a_400_falls_back_to_json_object_then_to_a_plain_call():
-    model = FakeModel(statuses=[400, 400])
+    model = FakeModel(statuses=[400] * 5)
     judged, judge = judge_once(model)
     assert judged == (Intent.NONE, ())
-    assert [c.get("response_format") for c in model.calls] == list(RESPONSE_FORMATS)
-    assert "response_format" not in model.calls[2]
+    assert len(model.calls) == 6
+    # Each response format with thinking off first, then without the field.
+    assert [c.get("response_format") for c in model.calls] == [f for f in RESPONSE_FORMATS for _ in (0, 1)]
+    assert ["chat_template_kwargs" in c for c in model.calls] == [True, False] * 3
+    assert "response_format" not in model.calls[5]
 
-    async def again():
+    # The format that worked is remembered; one judgement never drops the field.
+    assert judge_again(judge) == (Intent.NONE, ())
+    assert "response_format" not in model.calls[6] and "chat_template_kwargs" in model.calls[6]
+
+
+def judge_again(judge):
+    async def run():
         req = request(text="Hello")
         return await judge.judge("gmail-triggers", req, analyse("", req.text, ""), False)
 
-    # The form that worked is remembered.
-    assert anyio.run(again) == (Intent.NONE, ())
-    assert "response_format" not in model.calls[3]
+    return anyio.run(run)
 
 
-def test_three_400s_fail():
-    model = FakeModel(statuses=[400, 400, 400])
+def refuses_field(status):
+    return lambda body: status if "chat_template_kwargs" in body else None
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_an_endpoint_that_refuses_the_thinking_field_keeps_the_schema(status):
+    model = FakeModel(refuse=refuses_field(status))
+    judged, judge = judge_once(model)
+    assert judged == (Intent.NONE, ())
+    assert [c["response_format"]["type"] for c in model.calls] == ["json_schema", "json_schema"]
+    assert "chat_template_kwargs" in model.calls[0] and "chat_template_kwargs" not in model.calls[1]
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_the_field_is_left_out_once_refused_several_times_in_a_row(status):
+    model = FakeModel(refuse=refuses_field(status))
+    _, judge = judge_once(model)
+    for _ in range(THINK_DROP_AFTER - 1):
+        # Until then each judgement asks with the field first.
+        assert "chat_template_kwargs" in model.calls[-2]
+        assert judge_again(judge) == (Intent.NONE, ())
+    calls = len(model.calls)
+    assert judge_again(judge) == (Intent.NONE, ())
+    assert len(model.calls) == calls + 1 and "chat_template_kwargs" not in model.calls[-1]
+
+
+def test_one_odd_refusal_never_turns_the_field_off():
+    # Refused with the field once (a long email, say), then accepted again.
+    refusals = iter([400])
+    model = FakeModel(refuse=lambda body: next(refusals, None) if "chat_template_kwargs" in body else None)
+    judged, judge = judge_once(model)
+    assert judged == (Intent.NONE, ()) and "chat_template_kwargs" not in model.calls[1]
+    for _ in range(THINK_DROP_AFTER + 1):
+        assert judge_again(judge) == (Intent.NONE, ())
+        assert "chat_template_kwargs" in model.calls[-1]
+
+
+def test_a_thinking_model_that_spends_its_tokens_gives_no_verdict():
+    # What a server that ignores the field and thinks past max_tokens answers.
+    judged, judge = judge_once(FakeModel(""))
+    assert judged is None and judge.last_answer is None
+
+
+@pytest.mark.parametrize("status", [400, 422])
+def test_six_refusals_fail(status):
+    model = FakeModel(statuses=[status] * 6)
     judged, _ = judge_once(model)
-    assert judged is None and len(model.calls) == 3
+    assert judged is None and len(model.calls) == 6
 
 
 def test_a_slow_model_times_out():

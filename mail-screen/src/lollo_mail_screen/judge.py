@@ -5,8 +5,15 @@ data, no tools, and an answer held to an intent and codes from JUDGE_CODES.
 - POST {MAIL_SCREEN_URL}/chat/completions at temperature 0, max_tokens 200,
   at most JUDGE_CONCURRENCY calls at once, the whole judgement (waiting for a
   slot and any fallback included) within JUDGE_TIMEOUT_SECONDS.
-- response_format: a JSON schema; on a 400 once more with {"type": "json_object"},
-  then without one. The first form the endpoint takes is remembered.
+- Thinking off: `chat_template_kwargs: {"enable_thinking": false}`, which
+  Qwen-style servers read; a model that thinks spends the 200 tokens and gives
+  no answer. A call the endpoint refuses (400 or 422) with the field is made
+  again without it. The field is left out for good only after THINK_DROP_AFTER
+  judgements in a row were refused with it and answered without it, so one
+  odd refusal never turns it off.
+- response_format: a JSON schema; on a refusal once more with {"type": "json_object"},
+  then without one, each with the field first (while it is sent). The first
+  format the endpoint takes is remembered, and the choice only ever moves on.
 - The answer is parsed strictly (parse_answer): exactly {"intent", "codes"},
   codes from JUDGE_CODES with known parts. Anything else is a failed call. A
   code for a part the email does not have is dropped.
@@ -79,6 +86,14 @@ RESPONSE_FORMATS: tuple[dict[str, Any] | None, ...] = (
     {"type": "json_object"},
     None,
 )
+
+# Asks a server that thinks by default to answer at once.
+NO_THINKING: dict[str, Any] = {"enable_thinking": False}
+# The statuses an endpoint refuses a request's shape with.
+REFUSED = frozenset({400, 422})
+# Judgements in a row refused with the thinking field and answered without it
+# before the field is left out.
+THINK_DROP_AFTER = 3
 
 _THINK = re.compile(r"\A\s*<think>.*?</think>", re.DOTALL)
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
@@ -193,6 +208,17 @@ class DailyCap:
         return True
 
 
+def _answer(resp: httpx.Response, present: frozenset[Part]) -> Judged:
+    try:
+        content = resp.json()["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError) as e:
+        raise _Failed("unusable") from e
+    try:
+        return parse_answer(content, present)
+    except Unusable as e:
+        raise _Failed("unusable") from e
+
+
 class Judge:
     """The model client. `client` is the service's httpx.AsyncClient (no proxy
     from the environment, no redirects); tests give one on a MockTransport."""
@@ -212,13 +238,17 @@ class Judge:
         self.timeout = timeout
         self.last_answer: int | None = None
         self._format = 0  # the first RESPONSE_FORMATS entry to try
+        self._no_think = True  # send the thinking field
+        self._think_refusals = 0  # judgements in a row that needed it gone
         self._slots: anyio.Semaphore | None = None
 
     @property
     def configured(self) -> bool:
         return self.settings.model_configured
 
-    def _payload(self, system: str, user: str, response_format: dict[str, Any] | None) -> dict[str, Any]:
+    def _payload(
+        self, system: str, user: str, response_format: dict[str, Any] | None, no_think: bool = True
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self.settings.model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -228,6 +258,8 @@ class Judge:
         }
         if response_format is not None:
             payload["response_format"] = response_format
+        if no_think:
+            payload["chat_template_kwargs"] = dict(NO_THINKING)
         return payload
 
     async def _call(self, user: str, present: frozenset[Part]) -> Judged:
@@ -235,25 +267,31 @@ class Judge:
         if self.settings.api_key:
             headers["authorization"] = f"Bearer {self.settings.api_key}"
         url = f"{self.settings.url}/chat/completions"
+        status = 0
         for i in range(self._format, len(RESPONSE_FORMATS)):
-            body = self._payload(POLICY, user, RESPONSE_FORMATS[i])
-            resp = await self.client.post(url, json=body, headers=headers)
-            if resp.status_code == 400 and i + 1 < len(RESPONSE_FORMATS):
-                continue
-            if resp.status_code != 200:
-                raise _Failed(f"http_{resp.status_code}")
-            try:
-                data = resp.json()
-                content = data["choices"][0]["message"]["content"]
-            except (ValueError, KeyError, IndexError, TypeError) as e:
-                raise _Failed("unusable") from e
-            try:
-                judged = parse_answer(content, present)
-            except Unusable as e:
-                raise _Failed("unusable") from e
-            self._format = i
-            return judged
-        raise _Failed("http_400")
+            refused_with_field = False
+            for no_think in (True, False) if self._no_think else (False,):
+                body = self._payload(POLICY, user, RESPONSE_FORMATS[i], no_think)
+                resp = await self.client.post(url, json=body, headers=headers)
+                status = resp.status_code
+                if status in REFUSED:
+                    refused_with_field = refused_with_field or no_think
+                    continue
+                if status != 200:
+                    raise _Failed(f"http_{status}")
+                judged = _answer(resp, present)
+                self._format = max(self._format, i)
+                self._note_thinking(no_think, refused_with_field)
+                return judged
+        raise _Failed(f"http_{status}")
+
+    def _note_thinking(self, no_think: bool, refused_with_field: bool) -> None:
+        if no_think:
+            self._think_refusals = 0
+        elif refused_with_field and self._no_think:
+            self._think_refusals += 1
+            if self._think_refusals >= THINK_DROP_AFTER:
+                self._no_think = False
 
     async def judge(self, source: str, req: ScreenRequest, analysis: Analysis, mismatch: bool) -> Judged | None:
         """The judge's intent and findings, or None (logged with a reason word)."""

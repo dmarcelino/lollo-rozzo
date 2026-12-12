@@ -62,7 +62,8 @@ class FakeModel:
     """An OpenAI-compatible /chat/completions. `answer` is the JSON object (or the
     raw string, or a function of the request body returning either) it answers
     with; `statuses` are HTTP statuses to answer first, one per call; `delay`
-    makes each call wait; `exc` makes each call raise."""
+    makes each call wait; `exc` makes each call raise; `refuse`, a function of
+    the request body, gives a status to refuse it with, or None."""
 
     def __init__(
         self,
@@ -70,11 +71,13 @@ class FakeModel:
         statuses: list[int] | None = None,
         delay: float = 0.0,
         exc: Exception | None = None,
+        refuse: Any = None,
     ):
         self.answer = answer
         self.statuses = list(statuses or [])
         self.delay = delay
         self.exc = exc
+        self.refuse = refuse
         self.calls: list[dict[str, Any]] = []
         self.requests: list[httpx.Request] = []
         self.running = 0
@@ -91,6 +94,8 @@ class FakeModel:
                 await anyio.sleep(self.delay)
             if self.exc is not None:
                 raise self.exc
+            if self.refuse is not None and (status := self.refuse(body)) is not None:
+                return httpx.Response(status, json={"error": {"message": "refused"}})
             if self.statuses:
                 status = self.statuses.pop(0)
                 if status != 200:

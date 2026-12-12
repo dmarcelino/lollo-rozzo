@@ -78,7 +78,7 @@
 
 - [x] 4.1 Add `python -m lollo_mail_screen.eval <folder>` (D14). It reads `*.eml` or a JSONL and prints counts and shares per level and per code, never email text. Verify with pytest on a synthetic folder of 10 emails: the printed shares match, and no email text appears in stdout or stderr.
 - [x] 4.2 Add converter scripts in `mail-screen/eval/` for LLMail-Inject, BIPIA's email set and AgentDojo's workspace injections. Each writes the JSONL from a downloaded copy and never fetches anything itself. Document how to run the evaluation as a one-off container in `mail-screen/README.md`. Verify each converter on a three-record synthetic file that follows the dataset's format.
-- [ ] 4.3 Run the evaluation with the operator's chosen model on the converted sets and a sample of the operator's own mail (kept out of the repository). Record the shares (numbers only, no email text) in the change's notes, and set D7's thresholds from them. Verify that injections reaching `suspect` or above and harmless mail reaching `high` are written down, and that the defaults in code match the recorded choice.
+- [x] 4.3 Run the evaluation with the operator's chosen model on the converted sets and a sample of the operator's own mail (kept out of the repository; the operator chose the public sets only, recorded in D7). Record the shares (numbers only, no email text) in the change's notes, and set D7's thresholds from them. Verify that injections reaching `suspect` or above and harmless mail reaching `high` are written down, and that the defaults in code match the recorded choice.
 
 ## 5. Screening in Gmail triggers
 
