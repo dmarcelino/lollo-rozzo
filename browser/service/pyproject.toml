@@ -17,7 +17,7 @@ dependencies = [
   "cryptography==50.0.2",
   # uvicorn's WebSocket support, for the live view.
   "websockets==17.4",
-  "playwright==1.65.2",
+  "playwright==1.65.3",
   # The Public Suffix List snapshot bundled with the release; never fetched.
   "tldextract==5.4.0",
   # Hosts in punycode, as Chromium writes them (UTS 46); tldextract needs it too.
