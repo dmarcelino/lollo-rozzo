@@ -57,19 +57,15 @@ Warnings SHALL appear only in the tool's result. The service SHALL NOT store the
 ## MODIFIED Requirements
 
 ### Requirement: The skill teaches the format and the limits
-A skill installed by `lolloctl skills` SHALL teach the one-file format, the SDK, the two scopes, the migration steps, reading both data shapes when no step fits, and that the person publishes, shares, restores and deletes on the page. It SHALL also teach:
-- telling people apart by `whoami().email`, never by a name they type;
-- that `alert`, `confirm` and `prompt` do nothing (`confirm` returns `false`);
-- that there is no live sync;
-- that editors can change or delete everyone's `shared` data, which the agent tells the person before they share with editors;
-- checking the app's scripts before every save with a checker shipped in the skill's folder, which parses each as the browser will;
-- fixing the save's warnings.
-
-It SHALL ship a worked example app in its folder. Its text SHALL stay generic.
+A skill installed by `lolloctl skills` SHALL teach the one-file format, the SDK, the two scopes, the migration steps, reading both data shapes when no step fits, that the person publishes, shares, restores and deletes on the page, and what fails in the sandbox and how to catch it before a save. It SHALL ship a worked example app and a checker for an app's scripts in its folder. Its text SHALL stay generic.
 
 #### Scenario: Agent builds an app
 - **WHEN** a person asks their agent for a shopping list app
 - **THEN** the agent follows the skill: one HTML file, data through the SDK in `shared`, and the URL given to the person
+
+#### Scenario: Agent reads the skill before an app
+- **WHEN** an agent loads the skill
+- **THEN** it learns to tell people apart by `whoami().email`, never by a name they type; that `alert`, `confirm` and `prompt` do nothing (`confirm` returns `false`); that there is no live sync; that editors can change or delete everyone's `shared` data, which it tells the person before they share with editors; to check the app's scripts before every save with the skill's checker, which parses each as the browser will; and to fix the save's warnings
 
 #### Scenario: Agent builds a poll for friends
 - **WHEN** a person asks their agent for an app where each friend marks their own answers
@@ -77,4 +73,4 @@ It SHALL ship a worked example app in its folder. Its text SHALL stay generic.
 
 #### Scenario: Example installed
 - **WHEN** an operator runs `lolloctl skills alfred`
-- **THEN** the stack's `mini-apps` skill folder holds `SKILL.md` and `examples/rsvp.html`
+- **THEN** the stack's `mini-apps` skill folder holds `SKILL.md`, `check-app.mjs` and `examples/rsvp.html`
