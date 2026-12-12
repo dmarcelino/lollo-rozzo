@@ -40,7 +40,7 @@ def clock() -> Clock:
     return Clock()
 
 
-def make_settings(profiles: str = "lollo-vault,lollo-gmail-triggers,lollo-code-server") -> Settings:
+def make_settings(profiles: str = "lollo-vault,lollo-gmail-triggers,lollo-code-server", apps_origin: str = "") -> Settings:
     return Settings(
         team_domain="team1",
         audience="aud1",
@@ -50,6 +50,7 @@ def make_settings(profiles: str = "lollo-vault,lollo-gmail-triggers,lollo-code-s
         lettuce_origin=LETTUCE,
         lollo_profiles=tuple(p for p in profiles.split(",") if p),
         executor_token=TOKEN,
+        apps_origin=apps_origin,
     )
 
 
@@ -82,8 +83,8 @@ class Landing:
     """The app for one LOLLO_PROFILES, with its agent list and a browser
     (`page`, signed in, as a person opening the page) and the executor (`api`)."""
 
-    def __init__(self, profiles: str, signing_key: Any, clock: Clock):
-        self.settings = make_settings(profiles)
+    def __init__(self, profiles: str, signing_key: Any, clock: Clock, apps_origin: str = ""):
+        self.settings = make_settings(profiles, apps_origin)
         public = signing_key.public_key()
         self.authenticator = Authenticator(self.settings, key_resolver=lambda token: public)
         self.agents = AgentList(clock=clock)
@@ -108,8 +109,8 @@ class Landing:
 
 @pytest.fixture
 def landing_for(signing_key, clock):
-    def make(profiles: str = "lollo-vault,lollo-gmail-triggers,lollo-code-server") -> Landing:
-        return Landing(profiles, signing_key, clock)
+    def make(profiles: str = "lollo-vault,lollo-gmail-triggers,lollo-code-server", apps_origin: str = "") -> Landing:
+        return Landing(profiles, signing_key, clock, apps_origin)
 
     return make
 

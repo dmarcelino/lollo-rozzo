@@ -1,0 +1,52 @@
+# Merged by lolloctl on top of upstream/docker/compose.yml for every stack.
+# Mini Apps (mini-apps/, docs/mini-apps.md): small web apps agents write for the
+# person, run as untrusted code in a sandbox, with their data kept here and
+# shared by email. Opt-in behind the `lollo-mini-apps` profile; without it this
+# file adds nothing.
+#
+# The service has a host of its own, https://<name>-apps.<domain>, behind its own
+# Access application (CF_APPS_AUD), which lets in anyone who signs in with
+# Google; the service decides per app who may view, edit or own it. It never
+# runs on Lettuce's host or the lollo host, and every other lollo service
+# refuses its audience. The tunnel forwards `/`, `/a/` and `/static/` there
+# (cf_tunnel_configure); agents reach its MCP server at
+# http://lollo-mini-apps:8000/mcp over the `agents` network (that host only, no
+# Origin), which the tunnel never routes.
+#
+# It makes no connection of its own, so it has the default network (cloudflared)
+# and `agents` (compose/networks.yml) and nothing else. Its data lives on a
+# named volume no other service mounts; it runs as a non-root user, read-only,
+# with no capabilities. `lolloctl check` refuses a stack where it loses any of
+# that (check_mini_apps).
+services:
+  lollo-mini-apps:
+    profiles: ["lollo-mini-apps"]
+    build:
+      context: ${LOLLO_HOME:?LOLLO_HOME is not set}/mini-apps
+      additional_contexts:
+        lollo-common: ${LOLLO_HOME:?LOLLO_HOME is not set}/lollo-common
+    image: ${LOLLO_IMAGE_MINI_APPS:-lollo-mini-apps:local}
+    environment:
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      # The apps host's own Access application and origin, never the lollo's or Lettuce's.
+      CF_ACCESS_AUD: ${CF_APPS_AUD:-}
+      CF_ACCESS_ISSUER: ${CF_ACCESS_ISSUER:-}
+      # The owners: the stack's people. Anyone else gets only what an owner shared.
+      ALLOWED_USERS: ${ALLOWED_USERS:-}
+      PUBLIC_ORIGIN: ${APPS_ORIGIN:-}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - mini-apps-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    pids_limit: 64
+    restart: unless-stopped
+
+volumes:
+  # Deleted by `lolloctl remove` (compose down -v). `lolloctl backup` copies
+  # it from a one-off container that mounts it read-only.
+  mini-apps-data:

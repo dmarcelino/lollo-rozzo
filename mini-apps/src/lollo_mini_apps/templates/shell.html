@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ view.app.name }}{% endblock %}
+{% block head %}<script src="/static/shell.js" defer></script>{% endblock %}
+{% block body_class %}framed{% endblock %}
+{% block topbar %}
+<header class="appbar">
+  <a class="appbar-home" href="/" title="Mini Apps"><img src="/static/icon-192.png" width="22" height="22" alt="Mini Apps"></a>
+  <span class="appbar-name">{{ view.app.name }}</span>
+  <span class="appbar-note">made by an agent &middot; version {{ view.version }}</span>
+  {% if view.role == "owner" and view.draft %}<span class="pill warn">draft, not published</span>{% endif %}
+  {% if view.preview %}<span class="pill bad">test copy of the data: changes here are not kept</span>{% endif %}
+  {% if view.role == "owner" %}<a class="appbar-link" href="/a/{{ view.app.id }}/manage">Manage</a>{% endif %}
+</header>
+{% endblock %}
+{% block main %}
+<main id="shell" class="frame-host" data-api="{{ api }}" data-csrf="{{ csrf }}">
+  <p id="stopped" class="banner bad" role="alert" hidden></p>
+  {# No src: shell.js loads the document into a copy of this frame once it
+     listens for its loads, so a load it missed can't hide a second one. #}
+  <iframe id="app" title="{{ view.app.name }}" data-src="/a/{{ view.app.id }}/doc"
+          sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe>
+</main>
+{% endblock %}

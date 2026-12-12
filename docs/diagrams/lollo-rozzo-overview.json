@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "f9102cf420716fbe184a5c4056390d6b6fd63a87"
+      "revision": "405d9d1a29ad15cf07c7c5ee3b5ccb756b7dc34e"
     }
   },
   "components": [
@@ -52,8 +52,8 @@
       "sources": [
         {
           "path": "lib/cloudflare.sh",
-          "line": 72,
-          "end_line": 84,
+          "line": 93,
+          "end_line": 106,
           "label": "Access application body"
         }
       ]
@@ -74,9 +74,31 @@
       "sources": [
         {
           "path": "lib/cloudflare.sh",
-          "line": 72,
-          "end_line": 84,
+          "line": 93,
+          "end_line": 106,
           "label": "same policy, own AUD"
+        }
+      ]
+    },
+    {
+      "id": "access_apps",
+      "type": "security",
+      "label": "Access: apps",
+      "sublabel": "<name>-apps.<domain>",
+      "pos": [
+        190,
+        600
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sources": [
+        {
+          "path": "lib/cloudflare.sh",
+          "line": 72,
+          "end_line": 81,
+          "label": "open policy, own AUD"
         }
       ]
     },
@@ -91,19 +113,19 @@
       ],
       "size": [
         120,
-        902
+        1262
       ],
       "sources": [
         {
           "path": "lib/cloudflare.sh",
-          "line": 114,
-          "end_line": 129,
+          "line": 136,
+          "end_line": 151,
           "label": "lollo host routes"
         },
         {
           "path": "lib/cloudflare.sh",
-          "line": 164,
-          "end_line": 188,
+          "line": 192,
+          "end_line": 224,
           "label": "tunnel ingress"
         },
         {
@@ -135,8 +157,8 @@
         },
         {
           "path": "compose/pipelock-proxy.yml",
-          "line": 92,
-          "end_line": 94,
+          "line": 93,
+          "end_line": 95,
           "label": "proxied by pipelock"
         }
       ]
@@ -191,8 +213,8 @@
         },
         {
           "path": "lolloctl",
-          "line": 401,
-          "end_line": 411,
+          "line": 481,
+          "end_line": 491,
           "label": "sync_executor"
         },
         {
@@ -224,8 +246,8 @@
         },
         {
           "path": "compose/pipelock-proxy.yml",
-          "line": 89,
-          "end_line": 91,
+          "line": 90,
+          "end_line": 92,
           "label": "proxied by pipelock"
         }
       ]
@@ -329,8 +351,8 @@
         },
         {
           "path": "lolloctl",
-          "line": 532,
-          "end_line": 539,
+          "line": 618,
+          "end_line": 625,
           "label": "image lolloctl builds"
         }
       ]
@@ -352,7 +374,7 @@
         {
           "path": "compose/landing.yml",
           "line": 1,
-          "end_line": 48
+          "end_line": 51
         }
       ]
     },
@@ -587,15 +609,36 @@
       "sources": [
         {
           "path": "docs/architecture.md",
-          "line": 54,
+          "line": 56,
           "label": "the stack's data",
-          "end_line": 76
+          "end_line": 79
         },
         {
           "path": "compose/code-server.yml",
           "line": 134,
           "end_line": 137,
           "label": "shell mounts"
+        }
+      ]
+    },
+    {
+      "id": "mini-apps",
+      "type": "security",
+      "label": "lollo-mini-apps",
+      "sublabel": "/a/<id>/, mini-apps-data",
+      "pos": [
+        560,
+        1340
+      ],
+      "size": [
+        170,
+        62
+      ],
+      "sources": [
+        {
+          "path": "compose/mini-apps.yml",
+          "line": 1,
+          "end_line": 52
         }
       ]
     }
@@ -606,7 +649,8 @@
       "label": "Cloudflare",
       "wraps": [
         "access_lettuce",
-        "access_lollo"
+        "access_lollo",
+        "access_apps"
       ],
       "pad": 16
     },
@@ -659,6 +703,14 @@
         "browser-pipelock"
       ],
       "pad": 14
+    },
+    {
+      "kind": "region",
+      "label": "apps host",
+      "wraps": [
+        "mini-apps"
+      ],
+      "pad": 14
     }
   ],
   "connections": [
@@ -675,6 +727,12 @@
       "variant": "emphasis"
     },
     {
+      "from": "browser",
+      "to": "access_apps",
+      "label": "HTTPS",
+      "variant": "emphasis"
+    },
+    {
       "from": "access_lettuce",
       "to": "cloudflared",
       "label": "JWT",
@@ -682,6 +740,12 @@
     },
     {
       "from": "access_lollo",
+      "to": "cloudflared",
+      "label": "JWT",
+      "variant": "security"
+    },
+    {
+      "from": "access_apps",
       "to": "cloudflared",
       "label": "JWT",
       "variant": "security"
@@ -719,6 +783,11 @@
     {
       "from": "cloudflared",
       "to": "gate"
+    },
+    {
+      "from": "cloudflared",
+      "to": "mini-apps",
+      "label": "apps host"
     },
     {
       "from": "bff",
@@ -836,9 +905,9 @@
       "dot": "cyan",
       "title": "One of these per person",
       "items": [
-        "Each stack is its own Compose project, lollo-<name>, with its own tunnel, two Access applications and state directory.",
+        "Each stack is its own Compose project, lollo-<name>, with its own tunnel, two Access applications (three with Mini Apps) and state directory.",
         "Only Gotenberg and the doc-tools volume are shared by every stack on the host, over one internal network per stack.",
-        "Lettuce's host reaches only the BFF (app-server:8080); every lollo page is on the lollo host, and anything else there gets a 404."
+        "Lettuce's host reaches only the BFF (app-server:8080); every lollo page is on the lollo host, Mini Apps on its own apps host, and anything else there gets a 404."
       ]
     },
     {
@@ -846,9 +915,10 @@
       "title": "Trust boundaries",
       "items": [
         "Agents are root in the app-server and share its network namespace with the BFF; every container there drops NET_RAW.",
-        "Lollo services accept only the lollo's Access application (CF_LOLLO_AUD), never Lettuce's JWT.",
+        "Lollo services accept only the lollo's Access application (CF_LOLLO_AUD), never Lettuce's JWT or the apps host's.",
         "lollo-notifications alone holds the lollo's push key; the vault and the browser each send through it with a token only they and it hold, never the app-server.",
         "The code editor runs nothing agents wrote; its terminals are SSH sessions into the shell, which is no stronger than an agent.",
+        "lollo-mini-apps runs agent-written apps in sandboxed frames on its own host, whose Access lets in any Google account; it decides per app who sees what. Agents reach its /mcp over agents (not drawn), for code only, never data or sharing.",
         "With lollo-pipelock, the app-server's namespace is on internal networks only and lollo-pipelock is its one way out, SSH included; the browser's engine leaves only through its own pipelock, which reaches no private host.",
         "lollo-news-radar fetches public websites through lollo-pipelock, public addresses only (not drawn).",
         "Chromium's sandbox stays on in the browser's engine, which holds no data and obeys only lollo-browser."
@@ -858,7 +928,7 @@
       "dot": "amber",
       "title": "Volumes not drawn",
       "items": [
-        "vault-data: only lollo-vault. pipelock-data: only lollo-pipelock. browser-pipelock-data: only lollo-browser-pipelock. news-radar-data: only lollo-news-radar. notifications-data: only lollo-notifications. browser-data: only lollo-browser, never backed up.",
+        "vault-data: only lollo-vault. pipelock-data: only lollo-pipelock. browser-pipelock-data: only lollo-browser-pipelock. news-radar-data: only lollo-news-radar. mini-apps-data: only lollo-mini-apps. notifications-data: only lollo-notifications. browser-data: only lollo-browser, never backed up.",
         "google-creds: the BFF, google-mcp, and lollo-gmail-triggers read-only.",
         "code-server-sock, code-server-data, code-exec-keys: only the code editor's services.",
         "state/lollo/gmail-triggers: only lollo-gmail-triggers, outside every app-server mount."

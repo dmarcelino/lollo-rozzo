@@ -6,7 +6,7 @@ Cloudflare's three parts get local stand-ins:
 
 | Cloudflare | Stand-in |
 |---|---|
-| The API that `lolloctl add` calls | `tests/stubs/curl` and `tests/stubs/dig`, with their canned ids (`acc1`, `zone1`, team `team`, audiences `aud1` and `aud2`) |
+| The API that `lolloctl add` calls | `tests/stubs/curl` and `tests/stubs/dig`, with their canned ids (`acc1`, `zone1`, team `team`, audiences `aud1`, `aud2` and, for Mini Apps' apps host, `aud3`) |
 | Access's signing keys (`https://team.cloudflareaccess.com/cdn-cgi/access/certs`) | a small HTTPS server with a test CA's certificate and a test signing key, on the stack's network under that name |
 | The edge and tunnel, which add the signed-in person's JWT | Caddy on `127.0.0.1:443`, with the tunnel's routes, adding a JWT signed with the test key |
 
@@ -42,7 +42,7 @@ echo fake-token >"$D/.secrets/cloudflare-api-token"; chmod 600 "$D/.secrets/clou
 ```
 Edit `$D/config.env` (plain `KEY=value` lines):
 - `DOMAIN=lollo.localhost`
-- `PROFILES=` the profiles under test, such as `cloudflared,lollo-vault,lollo-pipelock,lollo-news-radar,lollo-browser`
+- `PROFILES=` the profiles under test, such as `cloudflared,lollo-vault,lollo-pipelock,lollo-news-radar,lollo-browser,lollo-mini-apps`
 - `PIPELOCK_HOST=yes` when the model runs on the host (agents then reach `host.docker.internal` through pipelock)
 - `PIPELOCK_DIRECT=team.cloudflareaccess.com`: the BFF fetches Access's keys through pipelock, which refuses private addresses, and the stand-in has one.
 - `PUSH_CONTACT_EMAIL=lollito@example.com`: `add` refuses an empty one.
@@ -130,6 +130,7 @@ services:
   lollo-news-radar: {<<: *ca, environment: {SSL_CERT_FILE: /localtest-ca/bundle.pem}}
   lollo-browser: {<<: *ca, environment: {SSL_CERT_FILE: /localtest-ca/bundle.pem}}
   lollo-notifications: {<<: *ca, environment: {SSL_CERT_FILE: /localtest-ca/bundle.pem}}
+  lollo-mini-apps: {<<: *ca, environment: {SSL_CERT_FILE: /localtest-ca/bundle.pem}}
   landing: {<<: *ca, environment: {SSL_CERT_FILE: /localtest-ca/bundle.pem}}
 volumes:
   lollito-ca: {external: true}
@@ -147,17 +148,19 @@ Keep only the services of the profiles under test: an overlay entry for a servic
 "$LT/ctl" init </dev/null
 "$LT/ctl" add lollito lollito@example.com
 ```
-`init` fills `config.env`'s Cloudflare ids from the stubs (`acc1`, `zone1`, team `team`), which `add` needs, and looks up whether Lettuce publishes its images for the engine's platform (only `linux/amd64` today; elsewhere `add` builds them too). `add` makes the canned Cloudflare objects, writes `stacks/lollito/stack.env` (hosts `lollito.lollo.localhost` and `lollito-lollo.lollo.localhost`) and starts the stack; from a clone it builds the sidecar images first, which takes a while. If it stops on a check, fix the cause and run `"$LT/ctl" up lollito`. `cloudflared` restarting over and over on its fake token is expected. Then start the Access stand-in on the stack's network under Access's name:
+`init` fills `config.env`'s Cloudflare ids from the stubs (`acc1`, `zone1`, team `team`), which `add` needs, and looks up whether Lettuce publishes its images for the engine's platform (only `linux/amd64` today; elsewhere `add` builds them too). `add` makes the canned Cloudflare objects, writes `stacks/lollito/stack.env` (hosts `lollito.lollo.localhost` and `lollito-lollo.lollo.localhost`, and with `lollo-mini-apps` the apps host `lollito-apps.lollo.localhost`, `APPS_HOSTNAME`, whose Access objects are `pol3`, `app3` and `rec3` in `calls.log`) and starts the stack; from a clone it builds the sidecar images first, which takes a while. If it stops on a check, fix the cause and run `"$LT/ctl" up lollito`. `cloudflared` restarting over and over on its fake token is expected. Then start the Access stand-in on the stack's network under Access's name:
 ```bash
 docker run -d --name lollito-access --network lollo-lollito_default --network-alias team.cloudflareaccess.com \
   -v "$LT/fake:/f:ro" lollito-tools python3 -I /f/access.py
 ```
 
 ### 6. The edge
-Mint one JWT per Access application (`aud1` for Lettuce, `aud2` for the lollo pages):
+Mint one JWT per Access application (`aud1` for Lettuce, `aud2` for the lollo pages), and with Mini Apps two for its apps host (`aud3`): one for the owner and one for a person to share an app with, whom its open policy lets in:
 ```bash
 JWT1=$(docker run --rm -v "$LT/fake:/f:ro" lollito-tools python3 -I /f/mint.py aud1 lollito@example.com)
 JWT2=$(docker run --rm -v "$LT/fake:/f:ro" lollito-tools python3 -I /f/mint.py aud2 lollito@example.com)
+JWT3=$(docker run --rm -v "$LT/fake:/f:ro" lollito-tools python3 -I /f/mint.py aud3 lollito@example.com)
+JWT3G=$(docker run --rm -v "$LT/fake:/f:ro" lollito-tools python3 -I /f/mint.py aud3 lollito-guest@example.com)
 ```
 Write `$LT/fake/Caddyfile` (mode 600: it holds the tokens) from the tunnel's routes in `calls.log`; with the vault, News Radar, the browser and notifications it is:
 ```
@@ -186,7 +189,27 @@ https://lollito-lollo.lollo.localhost {
 		respond 404
 	}
 }
+https://lollito-apps.lollo.localhost {
+	tls /f/tls.pem /f/tls.key
+	route {
+		@guest {
+			path_regexp ^/((a|static)/.*)?$
+			header_regexp Cookie lollito-as=guest
+		}
+		reverse_proxy @guest http://lollo-mini-apps:8000 {
+			header_up Cf-Access-Jwt-Assertion "<JWT3G>"
+		}
+		@apps path_regexp ^/((a|static)/.*)?$
+		reverse_proxy @apps http://lollo-mini-apps:8000 {
+			header_up Cf-Access-Jwt-Assertion "<JWT3>"
+		}
+		respond 404
+	}
+}
 ```
+The apps host's block is there only with Mini Apps. Two ways it differs from Access:
+- **Who is signed in.** Access knows the person by its own cookie; the stand-in by a `lollito-as` cookie the test sets (`guest` is `lollito-guest@example.com`, anything else the owner).
+- **Every request is signed in**, the sandboxed app frame's own included. Real Access's cookie is SameSite=Lax, so an app's own requests carry none. The sandbox's checks (no cookie, no `fetch`, no reaching the page around it) stay with the browser check in [mini-apps/README.md](../mini-apps/README.md#browser-check), which models that cookie.
 ```bash
 docker create --name lollito-edge --network lollo-lollito_default -p 127.0.0.1:443:443 \
   -v "$LT/fake:/f:ro" caddy:2-alpine caddy run --config /f/Caddyfile --adapter caddyfile
@@ -194,8 +217,9 @@ docker network connect lollo-lollito_lettuce-ingress lollito-edge && docker star
 ```
 
 ### 7. Check it before going on
-- `curl --cacert "$LT/fake/ca.pem" --resolve lollito.lollo.localhost:443:127.0.0.1 https://lollito.lollo.localhost/` returns 200, and the same for `https://lollito-lollo.lollo.localhost/vault/`. Run it inside the VM when `127.0.0.1:443` isn't forwarded to where you are.
+- `curl --cacert "$LT/fake/ca.pem" --resolve lollito.lollo.localhost:443:127.0.0.1 https://lollito.lollo.localhost/` returns 200, and the same for `https://lollito-lollo.lollo.localhost/vault/` with the headers a browser sends for a typed address (`-H 'Sec-Fetch-Site: none' -H 'Sec-Fetch-Mode: navigate' -H 'Sec-Fetch-Dest: document'`): without them the lollo pages answer 403 and log `reason=fetch`. Run it inside the VM when `127.0.0.1:443` isn't forwarded to where you are.
 - `docker logs lollo-lollito-bff-1` says `Signed in lollito@example.com via Cloudflare Access`. If it doesn't, the BFF can't fetch the keys: check `PIPELOCK_DIRECT`, the CA in `NODE_EXTRA_CA_CERTS`, and that `lollito-access` is on `lollo-lollito_default`.
+- With Mini Apps, `https://lollito-apps.lollo.localhost/` returns 200 with those headers (its start page) and `/healthz` there 404 (never routed); `docker logs lollo-lollito-lollo-mini-apps-1` has no sign-in error.
 - `"$LT/ctl" check lollito` says `ok`, and `"$LT/ctl" audit lollito` has nothing to report.
 
 ## Drive the UI
@@ -219,6 +243,7 @@ Things that are not obvious:
 - **The provider applies once an agent exists.** The model list in the New agent dialog stays empty until then: create the agent with the preset default, then choose the model with the composer's model button (`button.model-btn`).
 - **Take selectors from the templates** (`#site` on the browser's Sites page, `input[name=f_username]` in the vault's form) rather than guessing; a missed selector costs a 30-second timeout.
 - **The vault opens on Requests**: click Secrets before "Add a secret".
+- **A Mini App runs in an iframe**: reach its contents with `page.frame_locator("iframe")`. To be the person it is shared with, add the cookie before opening a page, in a fresh context: `context.add_cookies([{"name": "lollito-as", "value": "guest", "url": "https://lollito-apps.lollo.localhost"}])`. The Manage page's fields are in `mini-apps/src/lollo_mini_apps/templates/manage.html` (`#email`, `#role`).
 
 ## The model
 In Settings → Providers & models → Add provider, choose OpenAI-compatible endpoint:
@@ -255,6 +280,19 @@ Pick what the change touches; the CLI and one agent turn always. Each line is wh
 - Ask the agent to propose a daily monitor for a real feed; `example.com` has nothing to monitor and the agent rightly declines. The tool returns `awaiting_confirmation` and names the unconfirmed sites.
 - The News Radar page lists it under "Waiting for you", with every web address it reads and "new site". Confirm moves it to the agent's monitors.
 
+**Mini Apps**
+- `skills lollito` installs `mini-apps`, and `mcp lollito` adds the `mini-apps` server.
+- **Create.** Ask the agent for a small shopping list the household shares, with a chart of items per shop. It loads the `mini-apps` skill, calls `app_create` (through the `mcp-servers` skill's script, a Bash step in the transcript) and gives `https://lollito-apps.lollo.localhost/a/<id>/`. The service logs nothing for a call that works, so open the link: the bar above the app names it and says an agent made it.
+- **Use.** Add items and tick one, then open the app in a fresh context: they are still there.
+- **Share.** Manage → Sharing: `lollito-guest@example.com`, view. As the guest:
+  - the start page lists the app, and it opens;
+  - a change to the shared list is refused (a 403 in the console); whether the app shows it is up to its code, and an `alert()` is blocked by the sandbox;
+  - Manage says "Only the app's owner can do this.", and so does a made-up app id.
+- **Draft.** Ask the agent for a change, such as a total at the bottom. The owner's bar says "draft, not published"; the guest still sees the published version. Publish on Manage, and the guest gets the new one.
+- **Migration.** Ask for a version that renames a field the items use. Manage's Publish section warns that publishing changes the app's data for everyone and lists the step in plain words; after Publish, every item has its data under the new name.
+- **Restore.** Manage → Versions → restore version 1. The page says it also puts back the data from that date, and that today's data is kept as a copy; after it, version 1's data is back, and restoring the newest version brings today's back.
+- **Profile off.** `profiles lollito <the list without lollo-mini-apps>`: the last `PUT …/configurations` line in `calls.log` gives the apps host only a 404, `status lollito` has no `lollo-mini-apps`, and `docker volume ls` still has `lollo-lollito_mini-apps-data`. Turn it on again with `profiles`, then run `mcp lollito`: with the profile off lolloctl took the server out, and it adds it back only when asked, as for every sidecar's server. The app and its data are back. The edge stand-in is static, so check the routes in `calls.log`, not the browser.
+
 **When the change touches them**
 - Notifications need the test CA trusted by the browser, for the service worker.
 - The code editor, Gmail triggers (needs a Google account) and doc-tools each have their own end-to-end script or guide ([CONTRIBUTING.md](../CONTRIBUTING.md#building-and-testing)).
@@ -268,12 +306,15 @@ Pick what the change touches; the CLI and one agent turn always. Each line is wh
 - `realpath: illegal option -- m` and the like: `lolloctl` ran on macOS; run it through `$LT/ctl`.
 - `tests/run.sh` as root fails the toolbox test that expects a file owned by someone else: run it as a normal user in the Linux container.
 - `.localhost` names reaching the wrong place: Chromium ran outside the edge's network namespace.
+- Mini Apps refuses every sign-in: "invalid sign-in token" when the apps host's block sends a JWT that is not for `aud3`, "sign in through the stack's address" when it sends none.
+- `check` says "Mini Apps has no host yet": the profile was added to `config.env` after `add`. Run `"$LT/ctl" profiles lollito <list>`, which makes the host, then `up`.
+- An app that misbehaves (a list that doesn't refresh, a tick that wipes a record): a smaller model writes buggy apps and may say it fixed what it didn't. Read the version it saved before blaming Mini Apps: `docker exec lollo-lollito-lollo-mini-apps-1 python3 -c "import sqlite3,sys; c=sqlite3.connect('file:/data/mini-apps.db?mode=ro',uri=True); sys.stdout.write(c.execute('select html from versions where app=? order by n desc limit 1',('<id>',)).fetchone()[0])"` (`<id>` from the app's address), and the page's console errors.
 - Agent-written files with backslash-u escapes turned into raw characters by the agent's own tools: grep what you wrote for invisible characters before running or committing it.
 
 ## Clean up
 ```bash
 docker rm -f lollito-edge lollito-access
-docker compose -p lollo-lollito down -v   # the stack and its volumes (vault, monitors, browser data)
+docker compose -p lollo-lollito down -v   # the stack and its volumes (vault, monitors, browser data, Mini Apps)
 docker volume rm lollito-ca
 rm -rf "$LT"   # the copy, the test keys, the tokens and any copied API key
 ```

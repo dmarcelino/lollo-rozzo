@@ -138,6 +138,20 @@
         executionMode: 'update',
       },
     },
+    // Mini Apps inlines htm's Preact build and Chart.js into apps, each checked
+    // against the registry's SHA-512 at build; both move together, by hand.
+    {
+      matchDepNames: ['htm', 'chart.js'],
+      matchFileNames: ['mini-apps/Dockerfile'],
+      groupName: 'Mini Apps libraries',
+      automerge: false,
+      prBodyNotes: ['These run inside every Mini App. Before merging, read the changelog, run `tests/run-sidecar.sh mini-apps` and open an app that uses each library: mini-apps/README.md, "Build and test".'],
+      postUpgradeTasks: {
+        commands: ['scripts/renovate-post-upgrade.sh mini-apps-libs'],
+        fileFilters: ['mini-apps/Dockerfile'],
+        executionMode: 'update',
+      },
+    },
     // doc-tools installs from its hash-locked list, compiled for its Python with
     // its uv, both named in the list's header.
     {
@@ -206,6 +220,22 @@
       depNameTemplate: 'ilia-sokolov/OfficeAgent.NET',
       datasourceTemplate: 'github-releases',
       extractVersionTemplate: '^v(?<version>.+)$',
+    },
+    {
+      customType: 'regex',
+      description: 'Mini Apps: htm (its Preact build), inlined into apps',
+      managerFilePatterns: ['/^mini-apps/Dockerfile$/'],
+      matchStrings: ['ARG HTM_VERSION=(?<currentValue>\\S+)'],
+      depNameTemplate: 'htm',
+      datasourceTemplate: 'npm',
+    },
+    {
+      customType: 'regex',
+      description: 'Mini Apps: Chart.js, inlined into apps',
+      managerFilePatterns: ['/^mini-apps/Dockerfile$/'],
+      matchStrings: ['ARG CHARTJS_VERSION=(?<currentValue>\\S+)'],
+      depNameTemplate: 'chart.js',
+      datasourceTemplate: 'npm',
     },
     {
       customType: 'regex',

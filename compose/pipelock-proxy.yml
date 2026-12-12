@@ -63,8 +63,8 @@ x-proxy: &proxy
   HTTP_PROXY: http://lollo-pipelock:8888
   https_proxy: http://lollo-pipelock:8888
   http_proxy: http://lollo-pipelock:8888
-  NO_PROXY: localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-browser,landing,searxng,ddg-mcp,google-mcp,gotenberg
-  no_proxy: localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-browser,landing,searxng,ddg-mcp,google-mcp,gotenberg
+  NO_PROXY: localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-browser,lollo-mini-apps,landing,searxng,ddg-mcp,google-mcp,gotenberg
+  no_proxy: localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-browser,lollo-mini-apps,landing,searxng,ddg-mcp,google-mcp,gotenberg
 
 x-ssh: &ssh
   - source: lollo-egress-ssh

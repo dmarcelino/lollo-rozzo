@@ -7,7 +7,7 @@ Bounds what any caller on the stack network, signed in or not, can make a lollo 
 ## Requirements
 
 ### Requirement: Request bodies have a size cap
-Every lollo service (landing, the vault, Gmail triggers, News Radar, the code editor's gate, the browser and notifications) SHALL refuse with 413 an HTTP request whose body exceeds its route's cap, before the handler reads it. The default cap is 1 MiB, and MCP endpoints and internal APIs are included.
+Every lollo service (landing, the vault, Gmail triggers, News Radar, the code editor's gate, the browser, notifications and Mini Apps) SHALL refuse with 413 an HTTP request whose body exceeds its route's cap, before the handler reads it. The default cap is 1 MiB, and MCP endpoints and internal APIs are included.
 
 #### Scenario: Oversized declared body to the vault's redeem
 - **WHEN** a caller posts to the vault's `/redeem` with `Content-Length` of 2 MiB

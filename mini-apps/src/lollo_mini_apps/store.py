@@ -1,0 +1,440 @@
+"""SQLite in /data (the named volume mini-apps-data, mounted by this service
+alone): apps, their versions, grants, records, snapshots and preview copies.
+
+Records live in a `space`: `live`, what everyone uses, or `preview`, the
+owner's migrated copy while a draft with migration steps waits to be
+published (mini-apps/versions). Revisions come from one counter per app, so a
+record's revision never repeats, across restores included."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+import zlib
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any
+
+from .steps import Row
+
+LIVE = "live"
+PREVIEW = "preview"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS apps (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL,
+  created REAL NOT NULL,
+  current INTEGER NOT NULL,
+  published INTEGER NOT NULL,
+  position INTEGER NOT NULL,
+  rev INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS versions (
+  app TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  html TEXT NOT NULL,
+  libraries TEXT NOT NULL,
+  steps TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  agent TEXT NOT NULL,
+  note TEXT NOT NULL,
+  created REAL NOT NULL,
+  restored_from INTEGER,
+  PRIMARY KEY (app, n)
+);
+CREATE TABLE IF NOT EXISTS grants (
+  app TEXT NOT NULL,
+  email TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('viewer', 'editor')),
+  created REAL NOT NULL,
+  PRIMARY KEY (app, email)
+);
+CREATE TABLE IF NOT EXISTS records (
+  app TEXT NOT NULL,
+  space TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  person TEXT NOT NULL,
+  collection TEXT NOT NULL,
+  id TEXT NOT NULL,
+  rev INTEGER NOT NULL,
+  value TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  PRIMARY KEY (app, space, scope, person, collection, id)
+);
+CREATE TABLE IF NOT EXISTS snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  app TEXT NOT NULL,
+  created REAL NOT NULL,
+  position INTEGER NOT NULL,
+  reason TEXT NOT NULL,
+  people INTEGER NOT NULL,
+  data BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS snapshots_app ON snapshots (app, id);
+CREATE TABLE IF NOT EXISTS previews (
+  app TEXT PRIMARY KEY,
+  version INTEGER NOT NULL
+);
+"""
+
+
+@dataclass(frozen=True)
+class App:
+    id: str
+    name: str
+    description: str
+    created: float
+    current: int
+    published: int
+    position: int
+
+
+@dataclass(frozen=True)
+class Version:
+    app: str
+    n: int
+    libraries: list[str]
+    steps: list[dict[str, Any]]
+    position: int
+    agent: str
+    note: str
+    created: float
+    restored_from: int | None
+    html: str = ""
+
+
+@dataclass(frozen=True)
+class Record:
+    id: str
+    rev: int
+    value: Any
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    id: int
+    app: str
+    created: float
+    position: int
+    reason: str
+    people: int
+
+
+class Store:
+    def __init__(self, path: str, clock: Callable[[], float] = time.time):
+        self.now = clock
+        self._db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA journal_mode=WAL" if path != ":memory:" else "PRAGMA journal_mode=MEMORY")
+        self._db.execute("PRAGMA foreign_keys=ON")
+        self._db.executescript(SCHEMA)
+        self._lock = threading.RLock()
+        self._depth = 0
+
+    @contextmanager
+    def tx(self) -> Iterator[None]:
+        """One transaction, all or nothing; nested calls join the outer one."""
+        with self._lock:
+            outer = self._depth == 0
+            if outer:
+                self._db.execute("BEGIN IMMEDIATE")
+            self._depth += 1
+            try:
+                yield
+            except BaseException:
+                self._depth -= 1
+                if outer:
+                    self._db.execute("ROLLBACK")
+                raise
+            self._depth -= 1
+            if outer:
+                self._db.execute("COMMIT")
+
+    def _q(self, sql: str, args: tuple[Any, ...] = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._db.execute(sql, args).fetchall()
+
+    def _x(self, sql: str, args: tuple[Any, ...] = ()) -> int:
+        with self._lock:
+            return self._db.execute(sql, args).rowcount
+
+    # -- apps --------------------------------------------------------------------
+    def add_app(self, app_id: str, name: str, description: str) -> None:
+        self._x(
+            "INSERT INTO apps (id, name, description, created, current, published, position) VALUES (?, ?, ?, ?, 0, 0, 0)",
+            (app_id, name, description, self.now()),
+        )
+
+    def app(self, app_id: str) -> App | None:
+        rows = self._q("SELECT * FROM apps WHERE id = ?", (app_id,))
+        return _app(rows[0]) if rows else None
+
+    def apps(self) -> list[App]:
+        return [_app(r) for r in self._q("SELECT * FROM apps ORDER BY created DESC, id")]
+
+    def count_apps(self) -> int:
+        return self._q("SELECT count(*) AS n FROM apps")[0]["n"]
+
+    def set_app(self, app_id: str, **fields: Any) -> None:
+        allowed = {"name", "description", "current", "published", "position"}
+        assert set(fields) <= allowed
+        sets = ", ".join(f"{k} = ?" for k in fields)
+        self._x(f"UPDATE apps SET {sets} WHERE id = ?", (*fields.values(), app_id))
+
+    def delete_app(self, app_id: str) -> None:
+        with self.tx():
+            for table, key in (
+                ("records", "app"),
+                ("snapshots", "app"),
+                ("previews", "app"),
+                ("grants", "app"),
+                ("versions", "app"),
+                ("apps", "id"),
+            ):
+                self._x(f"DELETE FROM {table} WHERE {key} = ?", (app_id,))
+
+    def next_rev(self, app_id: str) -> int:
+        with self.tx():
+            self._x("UPDATE apps SET rev = rev + 1 WHERE id = ?", (app_id,))
+            return self._q("SELECT rev FROM apps WHERE id = ?", (app_id,))[0]["rev"]
+
+    # -- versions ------------------------------------------------------------------
+    def add_version(
+        self,
+        app_id: str,
+        html: str,
+        libraries: list[str],
+        steps: list[dict[str, Any]],
+        position: int,
+        agent: str,
+        note: str,
+        restored_from: int | None = None,
+    ) -> int:
+        with self.tx():
+            n = self._q("SELECT coalesce(max(n), 0) + 1 AS n FROM versions WHERE app = ?", (app_id,))[0]["n"]
+            self._x(
+                "INSERT INTO versions (app, n, html, libraries, steps, position, agent, note, created, restored_from) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    app_id,
+                    n,
+                    html,
+                    json.dumps(libraries),
+                    json.dumps(steps),
+                    position,
+                    agent,
+                    note,
+                    self.now(),
+                    restored_from,
+                ),
+            )
+            return n
+
+    def version(self, app_id: str, n: int, html: bool = False) -> Version | None:
+        rows = self._q("SELECT * FROM versions WHERE app = ? AND n = ?", (app_id, n))
+        return _version(rows[0], html) if rows else None
+
+    def versions(self, app_id: str) -> list[Version]:
+        return [_version(r, False) for r in self._q("SELECT * FROM versions WHERE app = ? ORDER BY n DESC", (app_id,))]
+
+    def next_position(self, app_id: str) -> int:
+        """A data position no version of the app has had yet. Positions name a
+        shape of the data, so one is never reused: after a restore, a new
+        migration must not share a number with the one the restore undid."""
+        return self._q("SELECT coalesce(max(position), 0) + 1 AS n FROM versions WHERE app = ?", (app_id,))[0]["n"]
+
+    def versions_between(self, app_id: str, after: int, upto: int) -> list[Version]:
+        """Versions after `after` up to and including `upto`, oldest first."""
+        rows = self._q("SELECT * FROM versions WHERE app = ? AND n > ? AND n <= ? ORDER BY n", (app_id, after, upto))
+        return [_version(r, False) for r in rows]
+
+    # -- grants --------------------------------------------------------------------
+    def grants(self, app_id: str) -> list[tuple[str, str]]:
+        return [(r["email"], r["role"]) for r in self._q("SELECT * FROM grants WHERE app = ? ORDER BY email", (app_id,))]
+
+    def grant_role(self, app_id: str, email: str) -> str | None:
+        rows = self._q("SELECT role FROM grants WHERE app = ? AND email = ?", (app_id, email))
+        return rows[0]["role"] if rows else None
+
+    def set_grant(self, app_id: str, email: str, role: str) -> None:
+        self._x(
+            "INSERT INTO grants (app, email, role, created) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT (app, email) DO UPDATE SET role = excluded.role",
+            (app_id, email, role, self.now()),
+        )
+
+    def remove_grant(self, app_id: str, email: str) -> bool:
+        return self._x("DELETE FROM grants WHERE app = ? AND email = ?", (app_id, email)) > 0
+
+    def apps_shared_with(self, email: str) -> list[tuple[App, str]]:
+        rows = self._q(
+            "SELECT apps.*, grants.role AS role FROM apps JOIN grants ON grants.app = apps.id "
+            "WHERE grants.email = ? ORDER BY apps.name, apps.id",
+            (email,),
+        )
+        return [(_app(r), r["role"]) for r in rows]
+
+    # -- records -------------------------------------------------------------------
+    def records(self, app_id: str, space: str, scope: str, person: str, collection: str) -> list[Record]:
+        rows = self._q(
+            "SELECT id, rev, value FROM records WHERE app = ? AND space = ? AND scope = ? AND person = ? "
+            "AND collection = ? ORDER BY id",
+            (app_id, space, scope, person, collection),
+        )
+        return [Record(r["id"], r["rev"], json.loads(r["value"])) for r in rows]
+
+    def record(self, app_id: str, space: str, scope: str, person: str, collection: str, rid: str) -> Record | None:
+        rows = self._q(
+            "SELECT id, rev, value FROM records WHERE app = ? AND space = ? AND scope = ? AND person = ? "
+            "AND collection = ? AND id = ?",
+            (app_id, space, scope, person, collection, rid),
+        )
+        return Record(rows[0]["id"], rows[0]["rev"], json.loads(rows[0]["value"])) if rows else None
+
+    def write_record(
+        self, app_id: str, space: str, scope: str, person: str, collection: str, rid: str, text: str, rev: int
+    ) -> None:
+        self._x(
+            "INSERT INTO records (app, space, scope, person, collection, id, rev, value, size) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (app, space, scope, person, collection, id) "
+            "DO UPDATE SET rev = excluded.rev, value = excluded.value, size = excluded.size",
+            (app_id, space, scope, person, collection, rid, rev, text, len(text.encode())),
+        )
+
+    def delete_record(self, app_id: str, space: str, scope: str, person: str, collection: str, rid: str) -> None:
+        self._x(
+            "DELETE FROM records WHERE app = ? AND space = ? AND scope = ? AND person = ? AND collection = ? AND id = ?",
+            (app_id, space, scope, person, collection, rid),
+        )
+
+    def data_size(self, app_id: str, space: str) -> int:
+        return self._q("SELECT coalesce(sum(size), 0) AS n FROM records WHERE app = ? AND space = ?", (app_id, space))[
+            0
+        ]["n"]
+
+    def record_size(self, app_id: str, space: str, scope: str, person: str, collection: str, rid: str) -> int:
+        rows = self._q(
+            "SELECT size FROM records WHERE app = ? AND space = ? AND scope = ? AND person = ? AND collection = ? "
+            "AND id = ?",
+            (app_id, space, scope, person, collection, rid),
+        )
+        return rows[0]["size"] if rows else 0
+
+    def rows(self, app_id: str, space: str, people: frozenset[str] | None = None) -> list[Row]:
+        """Every record of the space; with `people`, shared ones and only those
+        people's own."""
+        rows = self._q(
+            "SELECT scope, person, collection, id, value FROM records WHERE app = ? AND space = ? "
+            "ORDER BY scope, person, collection, id",
+            (app_id, space),
+        )
+        out = [Row(r["scope"], r["person"], r["collection"], r["id"], json.loads(r["value"])) for r in rows]
+        if people is not None:
+            out = [r for r in out if r.scope == "shared" or r.person in people]
+        return out
+
+    def replace_space(self, app_id: str, space: str, rows: list[Row], keep_revs: dict[tuple[str, ...], int] | None = None) -> None:
+        """The space becomes exactly `rows`. A row keeps its revision when it is
+        unchanged and `keep_revs` knows it; every other row gets a new one."""
+        with self.tx():
+            self._x("DELETE FROM records WHERE app = ? AND space = ?", (app_id, space))
+            for r in rows:
+                key = (r.scope, r.person, r.collection, r.id)
+                rev = (keep_revs or {}).get(key) if not r.changed else None
+                if rev is None:
+                    rev = self.next_rev(app_id)
+                self.write_record(
+                    app_id, space, r.scope, r.person, r.collection, r.id, json.dumps(r.value, ensure_ascii=False), rev
+                )
+
+    def revs(self, app_id: str, space: str) -> dict[tuple[str, ...], int]:
+        rows = self._q("SELECT scope, person, collection, id, rev FROM records WHERE app = ? AND space = ?", (app_id, space))
+        return {(r["scope"], r["person"], r["collection"], r["id"]): r["rev"] for r in rows}
+
+    def people_with_data(self, app_id: str) -> int:
+        """How many people have personal data in the app's live records."""
+        return self._q(
+            "SELECT count(DISTINCT person) AS n FROM records WHERE app = ? AND space = ? AND scope = 'mine'",
+            (app_id, LIVE),
+        )[0]["n"]
+
+    # -- snapshots -----------------------------------------------------------------
+    def add_snapshot(self, app_id: str, position: int, reason: str, keep: int) -> int:
+        """Keeps the app's live records as they are now; the oldest snapshots
+        beyond `keep` go."""
+        with self.tx():
+            rows = self.rows(app_id, LIVE)
+            data = zlib.compress(
+                json.dumps([[r.scope, r.person, r.collection, r.id, r.value] for r in rows], ensure_ascii=False).encode()
+            )
+            people = len({r.person for r in rows if r.scope == "mine"})
+            with self._lock:
+                cur = self._db.execute(
+                    "INSERT INTO snapshots (app, created, position, reason, people, data) VALUES (?, ?, ?, ?, ?, ?)",
+                    (app_id, self.now(), position, reason, people, data),
+                )
+                sid = int(cur.lastrowid or 0)
+            self._x(
+                "DELETE FROM snapshots WHERE app = ? AND id NOT IN "
+                "(SELECT id FROM snapshots WHERE app = ? ORDER BY id DESC LIMIT ?)",
+                (app_id, app_id, keep),
+            )
+            return sid
+
+    def snapshots(self, app_id: str) -> list[Snapshot]:
+        rows = self._q(
+            "SELECT id, app, created, position, reason, people FROM snapshots WHERE app = ? ORDER BY id DESC", (app_id,)
+        )
+        return [Snapshot(r["id"], r["app"], r["created"], r["position"], r["reason"], r["people"]) for r in rows]
+
+    def latest_snapshot_at(self, app_id: str, position: int) -> Snapshot | None:
+        for s in self.snapshots(app_id):
+            if s.position == position:
+                return s
+        return None
+
+    def snapshot_rows(self, sid: int) -> list[Row]:
+        rows = self._q("SELECT data FROM snapshots WHERE id = ?", (sid,))
+        if not rows:
+            return []
+        return [Row(s, p, c, i, v, changed=True) for s, p, c, i, v in json.loads(zlib.decompress(rows[0]["data"]))]
+
+    # -- previews ------------------------------------------------------------------
+    def preview(self, app_id: str) -> int | None:
+        rows = self._q("SELECT version FROM previews WHERE app = ?", (app_id,))
+        return rows[0]["version"] if rows else None
+
+    def set_preview(self, app_id: str, version: int) -> None:
+        self._x(
+            "INSERT INTO previews (app, version) VALUES (?, ?) ON CONFLICT (app) DO UPDATE SET version = excluded.version",
+            (app_id, version),
+        )
+
+    def drop_preview(self, app_id: str) -> None:
+        with self.tx():
+            self._x("DELETE FROM previews WHERE app = ?", (app_id,))
+            self._x("DELETE FROM records WHERE app = ? AND space = ?", (app_id, PREVIEW))
+
+
+def _app(r: sqlite3.Row) -> App:
+    return App(r["id"], r["name"], r["description"], r["created"], r["current"], r["published"], r["position"])
+
+
+def _version(r: sqlite3.Row, html: bool) -> Version:
+    return Version(
+        app=r["app"],
+        n=r["n"],
+        libraries=json.loads(r["libraries"]),
+        steps=json.loads(r["steps"]),
+        position=r["position"],
+        agent=r["agent"],
+        note=r["note"],
+        created=r["created"],
+        restored_from=r["restored_from"],
+        html=r["html"] if html else "",
+    )
