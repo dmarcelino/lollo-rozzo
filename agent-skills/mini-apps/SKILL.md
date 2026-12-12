@@ -37,7 +37,7 @@ its `manage_url`, its page on the person's own lollo pages: give them the one th
 ## The file
 
 One whole HTML document, at most 384 KiB, with every script and style **inline**. The app runs
-in a sandbox **with no network**: no `fetch`, no CDN, no external images or fonts, no
+in a sandbox that **can't call other sites or load files**: no `fetch`, no CDN, no external images or fonts, no
 `<iframe>`, no popups, no `localStorage` or cookies, no downloads. Images are `data:` URLs or
 drawn (SVG, canvas). Write for phones first: it opens on a phone as often as on a computer.
 
