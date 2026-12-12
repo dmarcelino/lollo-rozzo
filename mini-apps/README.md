@@ -14,11 +14,12 @@ The Mini Apps sidecar: small web apps agents write for the person (a shopping li
 | `src/lollo_mini_apps/store.py` | SQLite on `/data`: apps (newest and published version, the data's position), versions, grants, records (in the `live` or `preview` space), snapshots, previews, access requests and the last notice per app; revisions from one counter per app |
 | `src/lollo_mini_apps/steps.py` | Migration steps: the closed set, their validation, their plain-words description, and applying them to every record |
 | `src/lollo_mini_apps/service.py` | The rules: roles, the agents' operations, data calls, publishing, previews, restore, sharing, access requests, delete, export |
+| `src/lollo_mini_apps/lint.py` | The save warnings: a text check of a version's HTML for code that cannot work in the sandbox (dialogs, network calls, outside addresses, frames, the browser's storage, no title, a library used but not named, an unknown scope), one fixed sentence per kind |
 | `src/lollo_mini_apps/document.py` | The app document: the version's HTML with the SDK and its libraries inlined after `<head>`, and its policy (`document_csp`, `PERMISSIONS`) |
 | `src/lollo_mini_apps/app.py` | Two Starlette apps. `create_app`, the apps listener: the list of apps, the shell, the frame-only document route, the shell's JSON API, the no-access page and its request form, `/static/`, `/mcp`, `/healthz`. `create_owner_app`, the owner listener: under `/mini-apps/`, the owners' list, each app's page and its forms, the access requests, and the same stylesheets |
 | `src/lollo_mini_apps/mcp_tools.py` | The MCP tools |
 | `src/lollo_mini_apps/static/shell.js` | The shell's bridge between the app's frame and the service |
-| `src/lollo_mini_apps/static/sdk.js` | The `lollo` SDK, inlined into every app document |
+| `src/lollo_mini_apps/static/sdk.js` | The `lollo` SDK, inlined into every app document; it also replaces `alert`, `confirm` and `prompt` and shows them, and uncaught errors, in a banner inside the app's frame |
 | `src/lollo_mini_apps/static/app.css`, `templates/` | The pages (Jinja) and their stylesheet |
 | `src/lollo_mini_apps/logs.py`, `icons.py` | Logging to stdout (never app code, record values or emails), the icon drawn at first use |
 | `tests/` | pytest (the rules, the web layer, the tools) and `node --test` (the shell and the SDK, with fake windows) |
@@ -83,7 +84,7 @@ Anyone with an email address can sign in to the apps host, so the owners' forms 
 The document is served with `sandbox allow-scripts allow-forms` and never `allow-same-origin`, `allow-popups`, `allow-top-navigation*`, `allow-modals` or `allow-downloads`; the shell's iframe carries the same sandbox. The document is served only to a frame request from the shell (`Sec-Fetch-Dest: iframe`, same origin); a direct visit is sent to the shell. Never relax the sandbox or serve the document another way: same-origin rights would give agent-written code the person's session on this host.
 
 ### The shell is the app's only channel
-`shell.js` answers messages only from its own frame's window (the origin says `"null"` and proves nothing), only for `whoami`, `list`, `get`, `put` and `delete`, with only their arguments, and makes the call itself. The JSON API admits only same-origin fetches (`check_fetch` `FETCH`), the apps origin and the form token in `x-lollo-csrf`, which only the shell's page carries. A new SDK call is a new entry in `CALLS`, `run_call` and the skill, and a review of what it lets an app read.
+`shell.js` answers messages only from its own frame's window (the origin says `"null"` and proves nothing), only for `whoami`, `list`, `get`, `put` and `delete`, with only their arguments, and makes the call itself. The JSON API admits only same-origin fetches (`check_fetch` `FETCH`), the apps origin and the form token in `x-lollo-csrf`, which only the shell's page carries. A new SDK call is a new entry in `CALLS`, `run_call` and the skill, and a review of what it lets an app read. The SDK's error banner is drawn inside the app's frame and adds no call: the shell shows nothing an app sends about its errors, since text the shell shows reads as ours, and an app's could imitate a sign-in prompt.
 
 ### Libraries are inlined, pinned and checked
 A sandboxed document's own requests are cross-site, so they carry no Access cookie: an app cannot load a file from this host, and its policy allows no host at all. The service inlines the SDK and the libraries a version names. They are downloaded at build only, pinned by version and by the npm registry's SHA-512, and moved by Renovate with `scripts/renovate-post-upgrade.sh mini-apps-libs`. A library must run without `eval` (the policy has no `'unsafe-eval'`), and `Libraries` refuses to start with one that holds `</script` or `<!--`.
@@ -92,7 +93,7 @@ A sandboxed document's own requests are cross-site, so they carry no Access cook
 The policy blocks connections, form targets, workers and other frames, but no browser policy stops two channels: WebRTC, and the app navigating its own frame to another address with data in it. The shell closes a frame that loads a second time and stops answering it; that limits, not prevents. For the count to hold, the page's frame has no `src`: `shell.js` loads the document into a copy of it only once it listens for its loads. The guide names both. What an app can leak is its own data and what the person types into it.
 
 ### Agents write code, never touch data or control
-The MCP tools create apps, save versions and read code and version lists. No tool returns records, counts, collection names, grants, snapshots or access requests, and none publishes, restores, shares, deletes or answers a request: data shared people write would otherwise reach the model, and control would let an injected agent widen access. Results give the agent the app's URL, its page's URL on the lollo host (`manage_url`) and whether the version is live or a draft. An agent's name is shown as its claim.
+The MCP tools create apps, save versions and read code and version lists. No tool returns records, counts, collection names, grants, snapshots or access requests, and none publishes, restores, shares, deletes or answers a request: data shared people write would otherwise reach the model, and control would let an injected agent widen access. Results give the agent the app's URL, its page's URL on the lollo host (`manage_url`) and whether the version is live or a draft. An agent's name is shown as its claim. Results also carry `warnings` (`lint.py`), sentences about code that cannot work in the sandbox: they never refuse a save, since a text check has false positives, and they are never stored, shown on a page or logged, since they describe agent-written code.
 
 ### Shared apps change only when the owner publishes
 A save goes live at once only while the app has no grants. Once it is shared, a save is a draft only the owner sees; `publish` publishes only the newest version, so a version saved after the page was shown is never published unseen. A draft with migration steps runs on a preview copy (shared data and the owners' own), thrown away on publish or the next save. A draft without steps runs on the live data with the owner's rights (`service.view` gives it the `LIVE` space): the draft holds back the code, not its writes. That is no escalation, since a published version is as untrusted, but docs never say a draft leaves the data alone.
@@ -122,7 +123,7 @@ Run them before changing this directory; a change to `lollo-common/` runs the su
 ### Browser check
 The isolation holds only in a real browser, which no CI job runs. Repeat this check after a change to the document's policy (`document.py`), the shell (`shell.js`, `shell.html`), the SDK or the libraries, and update the notes below. Run both listeners in the service's `test` image, on two hosts (cookies ignore the port, so `localhost` and `127.0.0.1`), each behind a stub Access edge: a small ASGI wrapper that turns a `CF_Authorization` cookie into the `Cf-Access-Jwt-Assertion` header, as Cloudflare does, and tokens signed with a key made for the run. Then open it in Chrome, through its DevTools protocol, with a probe app (Preact and Chart.js) that tries each way out, and a second app that navigates its own frame.
 
-Last run: 2026-12-11, Chrome 158, headless, on localhost origins (the apps and owner listeners on two hosts).
+Last run: 2026-12-12, Chrome 158, headless, on localhost origins (the apps and owner listeners on two hosts), with a probe app and the `mini-apps` skill's example (`examples/rsvp.html`).
 
 | Check | Result |
 |---|---|
@@ -133,14 +134,18 @@ Last run: 2026-12-11, Chrome 158, headless, on localhost origins (the apps and o
 | `fetch` to another site and to its own host | refused (`TypeError`, `connect-src 'none'`) |
 | The SDK | `whoami`, `add`, `list`, `put`, a stale `put` refused as `conflict` with the current record, and a `mine` write all work through the shell |
 | Libraries | Chart.js 4.6.3 draws a chart; Preact with htm renders |
+| `alert`, `confirm`, `prompt` | none blocks; `confirm` returns `false`, `prompt` `null`; each shows in the banner |
+| An uncaught error, an unhandled rejection, a viewer's unhandled `put` on `shared` | each shows in the banner at the bottom of the app's frame (`Error: TypeError: ...`, `Error: denied: ...`), latest 3 lines; the shell's page shows none of the app's text |
+| The skill's example | an owner answers; a second tab's stale save is refused as `conflict` and shows the saved answer; coming back to the tab reloads; a save from a tab whose form was in use while a newer answer arrived is refused as `conflict`, and the newer answer stays; a viewer sees the answers, no form, and the note; no banner |
 | A direct visit to `/a/<id>/doc` | sent back to the shell, which frames it |
 | An app that navigates its own frame | the shell removes the frame and says it left its page |
-| A signed-in stranger | the same page (403) for a real app and for one that does not exist |
-| Request access | the same "Request sent" page for both; one notice, for the real app only, and the log names the outcome but not the address |
+| A signed-in stranger | the same page for a real app and for one that does not exist (its 403 status last measured on 2026-12-11) |
+| Request access | the same "Request sent" page for both; only the real app's request reaches the owner's requests page (one notice, for the real app only, and a log line naming the outcome but not the address: last seen on 2026-12-11) |
 | The shell's **Manage** link | leaves the apps host for the owner listener's `/mini-apps/a/<id>`, which opens with the lollo's token and refuses an apps-host one (`invalid sign-in token`) |
 | Approve on `/mini-apps/requests` | the stranger then gets the app, without a Manage link |
 
 ## Upstream seams
 These are the Lettuce behaviours Mini Apps depends on (all of them are listed in [CONTRIBUTING.md](../CONTRIBUTING.md#upstream-seams)):
 - The shared MCP list accepting an `http` entry of `name`, `transport` and `url`, as for News Radar; the 120 s Lettuce's MCP bridge gives a tool call (every tool answers at once).
+- `node` on the app-server's `PATH` (letta-code runs on Node): it runs the skill's check before a save, `check-app.mjs`, which parses each of the app's scripts as the browser will ([agent-skills/README.md](../agent-skills/README.md#upstream-seams)).
 - Nothing else: the service opens no connection to the app-server and starts no turn. Showing an app inside Lettuce's chat would need Lettuce to render MCP Apps (`ui://` resources), which it does not; that would be an upstream change.

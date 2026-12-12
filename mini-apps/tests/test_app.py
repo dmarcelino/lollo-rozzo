@@ -15,7 +15,7 @@ from conftest import EDITOR, ORIGIN, OWNER, OWNER_ORIGIN, PAGE_HTML, STRANGER, V
 from lollo_common.auth import Authenticator, AuthError
 from starlette.testclient import TestClient
 
-from lollo_mini_apps import config
+from lollo_mini_apps import config, lint
 from lollo_mini_apps.app import create_app, create_owner_app
 from lollo_mini_apps.document import Libraries, build
 from lollo_mini_apps.service import Service
@@ -411,6 +411,21 @@ def test_tools_create_save_and_read(client, lollo):
     assert "grants" not in json.dumps(got) and VIEWER not in json.dumps(got)
     assert tool(client, "app_list")["apps"][0]["draft_waiting"] is True
     assert [v["version"] for v in tool(client, "app_versions", app_id=a)["versions"]] == [2, 1]
+
+
+def test_tools_return_warnings_that_are_never_kept(client, lollo, caplog):
+    # mini-apps/agent-tools: warnings are told, never kept.
+    bad = PAGE_HTML.replace("<p>hi</p>", "<script>confirm('Apagar tudo?'); fetch('/x')</script>")
+    with caplog.at_level("DEBUG"):
+        out = tool(client, "app_create", name="Poll", html=bad)
+        assert out["warnings"] == [lint.SAY_DIALOGS, lint.SAY_NETWORK]
+        saved = tool(client, "app_save_version", app_id=out["app_id"], html=bad)
+        assert saved["warnings"] == out["warnings"] and "2 warnings" in saved["message"]
+        assert tool(client, "app_save_version", app_id=out["app_id"], html=PAGE_HTML)["warnings"] == []
+    for text in ("sandbox", "no network", "Apagar", "confirm(", "fetch("):
+        assert text not in caplog.text
+    page = lollo[OWNER].page(f"/mini-apps/a/{out['app_id']}").text
+    assert "sandbox" not in page and "no network" not in page
 
 
 def test_refused_saves_say_why(client):
