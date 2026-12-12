@@ -15,6 +15,7 @@ from .app import create_app
 from .config import ConfigError, Settings
 from .google import Google
 from .poller import Poller
+from .screening import ScreenClient
 from .store import Store
 
 
@@ -32,13 +33,18 @@ def main() -> None:
     store = Store(settings.db_path)
     client = httpx.AsyncClient(timeout=httpx.Timeout(20.0), follow_redirects=False)
     google = Google(settings.policy_dir, settings.creds_dir, client)
-    poller = Poller(store, google, settings.poll_seconds, notifier)
+    # Without SCREEN_TOKEN (a stack not yet `up` since the upgrade) screening is
+    # unavailable and the page says so; the sidecar runs as before.
+    screen = ScreenClient(settings.screen_url, settings.screen_token)
+    poller = Poller(store, google, settings.poll_seconds, notifier, screen, settings.allowed_users)
     app = create_app(
         store,
         google,
         Authenticator(settings),
         settings.executor_token,
         poller=poller,
+        screen=screen,
+        allowed_users=settings.allowed_users,
     )
     uvicorn.run(
         app,

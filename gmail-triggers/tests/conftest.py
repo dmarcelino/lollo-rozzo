@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import sqlite3
@@ -15,10 +16,12 @@ import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from lollo_common.auth import Authenticator
+from lollo_common.mailscreen import CHECK_PATH, STATUS_PATH, Level, Verdict, response_json
 
 from gmail_triggers.config import Settings
 from gmail_triggers.google import Google, credential_file_name
 from gmail_triggers.poller import Poller
+from gmail_triggers.screening import ScreenClient
 from gmail_triggers.store import Agent, Store
 
 EMAIL = "alfred@gmail.com"
@@ -32,6 +35,12 @@ SCRIPT_FETCH = {"sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-
 # pages or logs.
 BODY = "TEST_BODY_DO_NOT_FORWARD_51734"
 READONLY = "https://www.googleapis.com/auth/gmail.readonly"
+# Settings -> Google's "organize" level adds these.
+MODIFY = "https://www.googleapis.com/auth/gmail.modify"
+LABELS = "https://www.googleapis.com/auth/gmail.labels"
+# The mail screen's token for Gmail triggers (SCREEN_TOKEN).
+SCREEN_TOKEN = "cd" * 32
+SCREEN_URL = "http://lollo-mail-screen:8000"
 AGENT = "agent-11111111-2222-3333-4444-555555555555"
 OTHER_AGENT = "agent-66666666-7777-8888-9999-000000000000"
 # Gmail's own verdict for a sender at example.com.
@@ -139,10 +148,15 @@ class FakeGoogle:
         self.labels = [
             {"id": "INBOX", "name": "INBOX", "type": "system"},
             {"id": "SENT", "name": "SENT", "type": "system"},
+            {"id": "SPAM", "name": "SPAM", "type": "system"},
             {"id": "CATEGORY_UPDATES", "name": "CATEGORY_UPDATES", "type": "system"},
             {"id": "Label_1", "name": "Bills", "type": "user"},
             {"id": "Label_2", "name": "Travel", "type": "user"},
         ]
+        # What format=full returns as each message's payload (without headers).
+        self.bodies: dict[str, dict[str, Any]] = {}
+        # Answer messages.modify with this status (None: apply it).
+        self.modify_status: int | None = None
         self._n = 0
 
     def add(
@@ -151,14 +165,21 @@ class FakeGoogle:
         subject: str = "Invoice 42",
         labels: tuple[str, ...] = ("INBOX", "UNREAD"),
         auth: str | None = PASS_EXAMPLE,
+        body: dict[str, Any] | None = None,
+        reply_to: str | None = None,
     ) -> str:
+        """A new message. `body`: its MIME payload for format=full (default: a
+        multipart/alternative holding BODY as text and HTML)."""
         self._n += 1
         mid = f"18c{self._n:013x}"
         self.history_id += 7
         headers = [{"name": "From", "value": sender}, {"name": "Subject", "value": subject}]
         if auth is not None:
             headers.insert(0, {"name": "Authentication-Results", "value": auth})
+        if reply_to is not None:
+            headers.append({"name": "Reply-To", "value": reply_to})
         headers.append({"name": "X-Body-Preview", "value": BODY})
+        self.bodies[mid] = body if body is not None else alternative(BODY, f"<p>{BODY}</p>")
         self.messages[mid] = {
             "id": mid,
             "threadId": mid,
@@ -178,6 +199,44 @@ class FakeGoogle:
     @property
     def gmail_calls(self) -> list[httpx.Request]:
         return [r for r in self.requests if r.url.host == "gmail.googleapis.com"]
+
+    @property
+    def writes(self) -> list[httpx.Request]:
+        return [r for r in self.gmail_calls if r.method != "GET"]
+
+    def formats(self) -> list[str]:
+        """The format of every message read, in order."""
+        return [r.url.params.get("format", "") for r in self.gmail_calls if "/messages/" in r.url.path]
+
+    def label_id(self, name: str) -> str | None:
+        return next((lb["id"] for lb in self.labels if lb["name"] == name), None)
+
+    def labels_of(self, mid: str) -> set[str]:
+        """A message's labels by name (system labels by id)."""
+        names = {lb["id"]: lb["name"] for lb in self.labels}
+        return {names.get(lid, lid) for lid in self.messages[mid]["labelIds"]}
+
+    def _post(self, path: str, body: dict[str, Any]) -> httpx.Response:
+        if path == "/labels":
+            if any(lb["name"] == body["name"] for lb in self.labels):
+                return httpx.Response(409, json={"error": {"code": 409}})
+            lid = f"Label_{100 + len(self.labels)}"
+            self.labels.append({"id": lid, "name": body["name"], "type": "user"})
+            return httpx.Response(200, json={"id": lid, "name": body["name"]})
+        if path.startswith("/messages/") and path.endswith("/modify"):
+            if self.modify_status:
+                return httpx.Response(self.modify_status, json={"error": {"code": self.modify_status}})
+            mid = path.split("/")[2]
+            msg = self.messages.get(mid)
+            if msg is None:
+                return httpx.Response(404, json={"error": {"code": 404}})
+            known = {lb["id"] for lb in self.labels} | {"UNREAD", "TRASH", "DRAFT"}
+            if not set(body["addLabelIds"]) | set(body["removeLabelIds"]) <= known:
+                return httpx.Response(400, json={"error": {"code": 400, "message": "Invalid label"}})
+            kept = [lb for lb in msg["labelIds"] if lb not in body["removeLabelIds"]]
+            msg["labelIds"] = kept + [lb for lb in body["addLabelIds"] if lb not in kept]
+            return httpx.Response(200, json={"id": mid, "labelIds": msg["labelIds"]})
+        return httpx.Response(404, json={"error": {"code": 404}})
 
     @property
     def token_calls(self) -> list[httpx.Request]:
@@ -202,6 +261,8 @@ class FakeGoogle:
             return httpx.Response(self.gmail_status, json={"error": {"code": self.gmail_status}})
         path = request.url.path.removeprefix("/gmail/v1/users/me")
         params = request.url.params
+        if request.method == "POST":
+            return self._post(path, json.loads(request.content))
         if path == "/profile":
             return httpx.Response(200, json={"emailAddress": EMAIL, "historyId": str(self.history_id)})
         if path == "/labels":
@@ -224,10 +285,23 @@ class FakeGoogle:
             mid = path.rsplit("/", 1)[1]
             if self.on_message:
                 self.on_message(mid)
-            assert params["format"] == "metadata"
+            assert params["format"] in ("metadata", "full", "minimal")
             msg = self.messages.get(mid)
             if msg is None:
                 return httpx.Response(404, json={"error": {"code": 404}})
+            if params["format"] == "minimal":
+                return httpx.Response(200, json={"id": mid, "labelIds": msg["labelIds"]})
+            if params["format"] == "full":
+                # Like Gmail: the top part's headers are the message's, its Content-Type among them.
+                body = self.bodies[mid]
+                payload = {**body, "headers": msg["payload"]["headers"] + body.get("headers", [])}
+                return httpx.Response(
+                    200,
+                    headers={"content-type": "application/json"},
+                    content=json.dumps(
+                        {"id": mid, "threadId": mid, "labelIds": msg["labelIds"], "snippet": BODY, "payload": payload}
+                    ).encode(),
+                )
             # Like Gmail with format=metadata: the snippet comes back unless
             # `fields` leaves it out; this fake ignores `fields` on purpose.
             wanted = {h.lower() for h in params.get_list("metadataHeaders")}
@@ -249,6 +323,75 @@ class FakeGoogle:
         return httpx.Response(404, json={"error": {"code": 404}})
 
 
+def b64(text: str | bytes) -> str:
+    """Gmail's body.data: base64url without padding."""
+    raw = text.encode() if isinstance(text, str) else text
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def part(mime: str, text: str | bytes = "", charset: str | None = None, filename: str = "", **extra: Any) -> dict:
+    headers = [{"name": "Content-Type", "value": mime + (f'; charset="{charset}"' if charset else "")}]
+    body: dict[str, Any] = {"size": len(text)}
+    if text:
+        body["data"] = b64(text)
+    return {"mimeType": mime, "filename": filename, "headers": headers, "body": body, **extra}
+
+
+def multipart(mime: str, *parts: dict) -> dict:
+    return {"mimeType": mime, "filename": "", "headers": [], "body": {"size": 0}, "parts": list(parts)}
+
+
+def alternative(text: str, html: str) -> dict:
+    return multipart("multipart/alternative", part("text/plain", text, "UTF-8"), part("text/html", html, "UTF-8"))
+
+
+# -- A fake mail screen behind httpx.MockTransport ----------------------------
+
+
+def verdict(level: str = "clean", *codes: str, complete: bool = True) -> Verdict:
+    """A verdict with `codes` as code@part (part defaults to own)."""
+    from lollo_common.mailscreen import Finding
+
+    findings = []
+    for c in codes:
+        code, _, where = c.partition("@")
+        findings.append(Finding(code, where or "own"))
+    return Verdict(Level(level), tuple(findings), complete, "test-model")
+
+
+class FakeScreen:
+    """lollo-mail-screen as Gmail triggers sees it. Answers `verdicts[message
+    id]`, else `default`; None answers 503. `down`: the network fails."""
+
+    def __init__(self) -> None:
+        self.checks: list[dict[str, Any]] = []
+        self.status_calls = 0
+        self.verdicts: dict[str, Verdict | None] = {}
+        self.default: Verdict | None = verdict("clean")
+        self.model_configured = True
+        self.down = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "lollo-mail-screen"
+        if request.headers.get("authorization") != f"Bearer {SCREEN_TOKEN}":
+            return httpx.Response(401, json={"error": "unauthorized"})
+        if self.down:
+            raise httpx.ConnectError("down")
+        if request.url.path == STATUS_PATH:
+            self.status_calls += 1
+            return httpx.Response(200, json={"model_configured": self.model_configured, "last_answer": None})
+        assert request.url.path == CHECK_PATH and request.method == "POST"
+        body = json.loads(request.content)
+        self.checks.append(body)
+        found = self.verdicts.get(body["caller_ref"], self.default)
+        if found is None:
+            return httpx.Response(503, json={"error": "down"})
+        return httpx.Response(200, json=response_json(body["caller_ref"], found))
+
+    def client(self) -> ScreenClient:
+        return ScreenClient(SCREEN_URL, SCREEN_TOKEN, httpx.AsyncClient(transport=httpx.MockTransport(self.handler)))
+
+
 # -- The sidecar, wired together ----------------------------------------------
 
 
@@ -264,6 +407,7 @@ class Env:
     fake: FakeGoogle
     clock: Clock
     client: httpx.AsyncClient
+    screen: FakeScreen
 
     def write_agents(self, agents: list[tuple[str, str]] | None = None) -> None:
         agents = agents if agents is not None else [(AGENT, "lucius"), (OTHER_AGENT, "hal")]
@@ -331,8 +475,11 @@ def make_env(settings: Settings, clock: Clock, fake: FakeGoogle | None = None) -
     client = httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))
     store = Store(settings.db_path, clock=clock)
     google = Google(settings.policy_dir, settings.creds_dir, client, clock=clock)
-    poller = Poller(store, google, settings.poll_seconds, FakeNotifier())
-    return Env(settings, store, google, poller, fake, clock, client)
+    screen = FakeScreen()
+    poller = Poller(
+        store, google, settings.poll_seconds, FakeNotifier(), screen.client(), allowed_users=settings.allowed_users
+    )
+    return Env(settings, store, google, poller, fake, clock, client, screen)
 
 
 @pytest.fixture

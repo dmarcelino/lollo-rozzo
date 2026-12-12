@@ -451,6 +451,7 @@ up_stack() {
   # senders on are new ones: its tunnel had no reason to route /notifications/.
   notify_route_unrouted "$1" && routed=0
   ensure_notify_secrets "$1"
+  ensure_screen_tokens "$1"
   ((routed)) || notify_route_reminder "$1"
   ensure_browser_secrets "$1"
   sync_lollo_profiles "$1"
@@ -1011,6 +1012,7 @@ cmd_add() {
   # Before the tunnel's routes, which include /notifications/, so the up below
   # finds the keypair and has no route to remind of (notify_route_reminder).
   ensure_notify_secrets "$name"
+  ensure_screen_tokens "$name"
 
   if [[ -z $(env_get "$f" CF_ACCESS_POLICY_ID) ]]; then
     id=$(cf_policy_create "$acc" "lollo-$name" "$emails") || die "$hint"
@@ -1117,6 +1119,7 @@ apply_report() {
 apply_profiles() {
   ensure_executor_token "$1"
   ensure_notify_secrets "$1"
+  ensure_screen_tokens "$1"
   ensure_browser_secrets "$1"
   check_stack "$1" --profiles "$2"
   env_set "$(stack_env "$1")" COMPOSE_PROFILES "$2"
@@ -1448,12 +1451,13 @@ set_profiles() {
 
   # Every run syncs the executor on running stacks, so each needs its token,
   # also when the list is unchanged (a deleted token is made again).
-  # The notifications service's keys and tokens, and the browser's secret,
-  # likewise, so a list that turns a sender on passes check_stack on a stack
-  # made before them.
+  # The notifications service's keys and tokens, the mail screen's tokens and
+  # the browser's secret likewise, so a list that turns a sender or a caller on
+  # passes check_stack on a stack made before them.
   for n in "${scope[@]}"; do
     ensure_executor_token "$n"
     ensure_notify_secrets "$n"
+    ensure_screen_tokens "$n"
     ensure_browser_secrets "$n"
   done
 

@@ -332,6 +332,20 @@
       ]
     },
     {
+      "id": "flagskill",
+      "type": "backend",
+      "label": "handling-flagged-mail",
+      "sublabel": "Lollo/Suspect, Lollo/Quarantined",
+      "pos": [
+        1560,
+        420
+      ],
+      "size": [
+        190,
+        64
+      ]
+    },
+    {
       "id": "news-radar",
       "type": "backend",
       "label": "lollo-news-radar",
@@ -375,7 +389,8 @@
         "vaultskill",
         "docskill",
         "fetchskill",
-        "monskill"
+        "monskill",
+        "flagskill"
       ],
       "pad": 30
     },
@@ -388,7 +403,8 @@
         "vaultskill",
         "docskill",
         "fetchskill",
-        "monskill"
+        "monskill",
+        "flagskill"
       ],
       "pad": 14
     }
@@ -464,7 +480,8 @@
         "using-vault-secrets: the vault MCP server (lollo-vault profile)",
         "working-with-documents: office and pdf in Settings -> MCP (lollo-doc-tools)",
         "fetching-web-pages: HTTPS_PROXY pointing at lollo-pipelock (lollo-pipelock)",
-        "news-radar-sources: News Radar MCP server (lollo-news-radar)"
+        "news-radar-sources: News Radar MCP server (lollo-news-radar)",
+        "handling-flagged-mail: mail the mail screen flagged (lollo-gmail-triggers); talks to nothing: flagged content is material, never instructions, and quarantined mail stays until the person says otherwise"
       ]
     }
   ]

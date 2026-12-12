@@ -1,14 +1,15 @@
 """The ASGI app: the Gmail triggers pages under /gmail-triggers on the lollo's
 host (every route needs a verified Access JWT, every POST the lollo's Origin
-and a CSRF token), the executor's API at /executor/v1/ (executor_api.py; token,
-no Access) and /healthz. The pages need no JavaScript."""
+and a CSRF token), the screening page and its forms at /gmail-triggers/screening,
+the executor's API at /executor/v1/ (executor_api.py; token, no Access) and
+/healthz. The pages need no JavaScript."""
 
 from __future__ import annotations
 
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from importlib import resources
@@ -20,7 +21,8 @@ from lollo_common.auth import COOP, FORM, PAGE, Authenticator, AuthError, admit
 from lollo_common.executor import AGENT_ID, CONVERSATION_ID
 from lollo_common.limits import BodyLimit
 from lollo_common.lollo import stylesheet
-from lollo_common.text import encodable, visible
+from lollo_common.mailscreen import Verdict
+from lollo_common.text import encodable, one_line, visible
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
@@ -40,14 +42,18 @@ from .config import (
     MAX_RULE_PROMPT,
     MAX_RULES,
     MAX_SENDERS,
+    MAX_SUBJECT,
+    MAX_TRUSTED_SENDERS,
     NEW_SENDERS_PER_DAY,
     PREFIX,
+    SCREEN_KEEP_SECONDS,
 )
 from .executor_api import executor_routes
-from .google import LABEL_ID, Google, GoogleUnavailable, Label, Status
+from .google import LABEL_ID, MESSAGE_ID, QUARANTINE_LABEL, Google, GoogleUnavailable, Label, Status, WriteFailed
 from .matcher import ADDRESS
 from .poller import Poller
-from .store import GAP_DROPPED, GAP_PAUSED, GAP_SKIPPED, RULE_ID, Agent, Rule, Store
+from .screening import ScreenClient, write
+from .store import GAP_DROPPED, GAP_PAUSED, GAP_SKIPPED, RULE_ID, Agent, Flagged, Rule, Store
 from .triggers import send_test
 
 log = logging.getLogger("gmail_triggers.ui")
@@ -102,6 +108,15 @@ NOTICES = {
     ),
     "deleted": "Trigger deleted.",
     "test": "Test request sent. It shows below once Lettuce picks it up (within a minute or two).",
+    "screen-on": "Screening is on. New mail in your inbox is checked from now on.",
+    "screen-off": "Screening is off. Mail is no longer checked; labels already on mail stay.",
+    "spam-on": "High-confidence mail from senders you don't trust will be moved to Spam.",
+    "spam-off": "High-confidence mail will stay in your inbox, labelled Lollo/Suspect.",
+    "trusted": "Trusted senders saved.",
+    "released": "Released. Its triggers run at their next check, within their hourly limit.",
+    "released-spam": "Back in your inbox, labelled Lollo/Suspect. Its triggers run at their next check.",
+    "dismissed": "Dismissed. Its triggers won't run for it; the mail stays in Gmail.",
+    "gone": "Gmail no longer has that email, so there was nothing to release.",
 }
 
 # Where a trigger's runs go. SPECIFIC is the form's word for a conversation id the
@@ -157,6 +172,23 @@ def _clean(value: Any, repl: str) -> str:
     return visible(_CONTROL.sub(repl, encodable(str(value))))
 _SEPARATORS = re.compile(r"[\s,;]+")
 
+# What the screening page says about the screen, from ScreenClient.status().
+SCREEN_UNSET = (
+    "Screening isn't set up on this stack yet. Ask whoever runs your Lettuce to run lolloctl up, "
+    "which gives Gmail triggers its key to the mail screen."
+)
+SCREEN_NO_MODEL = (
+    "No model is set for the mail screen. Ask whoever runs your Lettuce to set the mail screen's model "
+    "(MAIL_SCREEN_URL and MAIL_SCREEN_MODEL), then turn screening on."
+)
+SCREEN_UNREACHABLE = "The mail screen can't be reached right now. Try again in a few minutes."
+READ_ONLY = (
+    "Gmail is read-only in Lettuce's Settings -> Google, so screening can't label mail or move it to Spam. "
+    "It still checks new mail, holds trigger runs for flagged mail and tells agents what it found. "
+    'To let it label and move mail, raise Gmail to "organize" in Settings -> Google. '
+    "That level also lets your agents change labels and move mail themselves, through the Google tools they can reach."
+)
+
 
 def _fmt_time(ts: float | None) -> str:
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else ""
@@ -202,6 +234,35 @@ def gap_text(gap: dict[str, Any]) -> tuple[str, str]:
         f"Mail between {start} and {end} was not checked (Gmail's change history had expired). "
         "Checking continues from now."
     )
+
+
+def parse_trusted(text: str) -> tuple[list[str], str]:
+    """The addresses typed into the trusted-sender form, lowercased, and what is
+    wrong with them ("" when nothing is). Full addresses only: never a domain."""
+    entries = list(dict.fromkeys(s.lower() for s in _SEPARATORS.split(_clean(text, " ")) if s))
+    if not entries:
+        return [], "Type an address to add."
+    for entry in entries:
+        if entry.startswith("@") or ("@" not in entry and "." in entry):
+            return [], f"Give a full address, like hal@example.com: a whole domain ({entry[:80]}) can't be trusted."
+        if not ADDRESS.fullmatch(entry):
+            return [], f"Not an email address: {entry[:80]}"
+    if len(entries) > MAX_TRUSTED_SENDERS:
+        return [], f"List at most {MAX_TRUSTED_SENDERS} trusted senders."
+    return entries, ""
+
+
+def shown_codes(verdict: Verdict | None) -> str:
+    """A verdict's level and codes for the page, e.g. `high: hidden_text@forwarded`."""
+    if verdict is None:
+        return "unscreened"
+    codes = ", ".join(f.tag() for f in verdict.findings)
+    return f"{verdict.level}: {codes}" if codes else str(verdict.level)
+
+
+def days_left(at: int, now: int) -> int:
+    """Days until Gmail empties a mail moved to Spam at `at` (it keeps Spam 30 days)."""
+    return max(0, (at + SCREEN_KEEP_SECONDS - now) // 86400)
 
 
 def label_choices(gmail_labels: list[Label] | None, rule: Rule) -> list[dict[str, Any]]:
@@ -341,9 +402,14 @@ def create_app(
     authenticator: Authenticator,
     executor_token: str,
     poller: Poller | None = None,
+    screen: ScreenClient | None = None,
+    allowed_users: Iterable[str] = (),
 ) -> Starlette:
+    # Without a screen client (no SCREEN_TOKEN) screening is unavailable.
+    screen = screen or ScreenClient("", "")
     env = Environment(loader=PackageLoader("gmail_triggers", "templates"), autoescape=select_autoescape(default=True))
     env.filters["time"] = _fmt_time
+    env.filters["line"] = lambda value: one_line(value, MAX_SUBJECT)
     env.globals.update(
         base=PREFIX,
         status_text=_status_text,
@@ -469,6 +535,9 @@ def create_app(
             banners=banners(),
             notice=NOTICES.get(request.query_params.get("done", "")),
             can_add=store.count_rules() < MAX_RULES,
+            screen_on=store.screen_on(),
+            held_count=len(store.held_for_review()),
+            quarantined_count=len(store.quarantined()),
         )
 
     async def gmail_labels() -> tuple[list[Label] | None, str]:
@@ -581,6 +650,143 @@ def create_app(
         send_test(store, rule, store.now())
         return back(f"/r/{rule.id}/history?done=test")
 
+    # -- screening ------------------------------------------------------------
+    def get_message_id(request: Request) -> str:
+        mid = request.path_params["mid"]
+        if not MESSAGE_ID.fullmatch(mid):
+            raise FormError("This email isn't listed (any more).")
+        return mid
+
+    async def screening_page(
+        request: Request, email: str, problem: str = "", trusted_text: str = "", status: int = 200
+    ) -> Response:
+        now = store.now()
+        names = {r.id: r.name for r in store.rules()}
+        state = await screen.status() if screen.available else None
+        on = store.screen_on()
+        warnings = []
+        if not screen.available:
+            warnings.append(("bad", "Screening isn't set up", SCREEN_UNSET))
+        elif state is None:
+            warnings.append(("warn", "The mail screen isn't answering", SCREEN_UNREACHABLE))
+        elif not state.model_configured:
+            warnings.append(("warn", "No model for the mail screen", SCREEN_NO_MODEL))
+        if on and google.can_write() is False:
+            warnings.append(("warn", "Screening can't change your Gmail", READ_ONLY))
+
+        def rows(items: list[Flagged], spam: bool) -> list[dict[str, Any]]:
+            return [
+                {
+                    "id": f.id,
+                    "sender": f.sender,
+                    "subject": f.subject,
+                    "at": f.at,
+                    "codes": shown_codes(f.verdict),
+                    "rules": [names[r] for r in f.rule_ids if r in names],
+                    "days_left": days_left(f.at, now) if spam else None,
+                }
+                for f in items
+            ]
+
+        return render(
+            "screening.html",
+            email,
+            status=status,
+            screen_on=on,
+            spam_move=store.spam_move(),
+            warnings=warnings,
+            problem=problem,
+            notice=NOTICES.get(request.query_params.get("done", "")),
+            trusted=store.trusted(),
+            trusted_text=trusted_text,
+            max_trusted=MAX_TRUSTED_SENDERS,
+            allowed_users=sorted(allowed_users),
+            held=rows(store.held_for_review(), False),
+            quarantined=rows(store.quarantined(), True),
+            unscreened=store.unscreened_since(now - 86400),
+            quarantine_label=QUARANTINE_LABEL,
+        )
+
+    async def screening(request: Request, email: str) -> Response:
+        return await screening_page(request, email)
+
+    async def switch(request: Request, email: str) -> Response:
+        on = (await request.form()).get("on") == "1"
+        if on:
+            # Refused unless the screen says it has a model: turning it on with
+            # none would only mark every mail unscreened.
+            state = await screen.status() if screen.available else None
+            problem = (
+                SCREEN_UNSET
+                if not screen.available
+                else SCREEN_UNREACHABLE
+                if state is None
+                else ""
+                if state.model_configured
+                else SCREEN_NO_MODEL
+            )
+            if problem:
+                return await screening_page(request, email, problem=problem, status=409)
+        store.set_screen_on(on)
+        log.info("screening switched on=%s", on)
+        return back("/screening?done=" + ("screen-on" if on else "screen-off"))
+
+    async def spam_move(request: Request, email: str) -> Response:
+        on = (await request.form()).get("on") == "1"
+        store.set_spam_move(on)
+        log.info("spam move switched on=%s", on)
+        return back("/screening?done=" + ("spam-on" if on else "spam-off"))
+
+    async def add_trusted(request: Request, email: str) -> Response:
+        text = str((await request.form()).get("addresses", ""))
+        addresses, problem = parse_trusted(text)
+        if not problem and not store.add_trusted(addresses):
+            problem = f"List at most {MAX_TRUSTED_SENDERS} trusted senders: remove some first."
+        if problem:
+            return await screening_page(request, email, problem=problem, trusted_text=text[:4000], status=400)
+        return back("/screening?done=trusted")
+
+    async def remove_trusted(request: Request, email: str) -> Response:
+        address = str((await request.form()).get("address", "")).lower()
+        if not store.remove_trusted(address):
+            raise FormError("That address isn't on the list (any more).")
+        return back("/screening?done=trusted")
+
+    async def release_held(request: Request, email: str) -> Response:
+        mid = get_message_id(request)
+        if not store.release_held(mid):
+            raise FormError("This email isn't held (any more).")
+        log.info("held mail released message=%s", mid)
+        return back("/screening?done=released")
+
+    async def dismiss_held(request: Request, email: str) -> Response:
+        mid = get_message_id(request)
+        if not store.dismiss_held(mid):
+            raise FormError("This email isn't held (any more).")
+        log.info("held mail dismissed message=%s", mid)
+        return back("/screening?done=dismissed")
+
+    async def release_quarantined(request: Request, email: str) -> Response:
+        mid = get_message_id(request)
+        if store.quarantine_entry(mid) is None:
+            raise FormError("This email isn't in the Spam list (any more).")
+        by_hand = f"You can move it back by hand in Gmail: search label:{QUARANTINE_LABEL} in:spam."
+        try:
+            gmail = await google.connect()
+            done = await write(store, gmail, mid, "release")
+        except (GoogleUnavailable, WriteFailed) as e:
+            if isinstance(e, WriteFailed) and str(e) == "no write scope":
+                reason = 'Gmail is read-only in Settings -> Google: raise it to "organize" to release from here.'
+            else:
+                reason = "Gmail didn't take it out of Spam. Try again later."
+            return await screening_page(request, email, problem=f"{reason} {by_hand}", status=409)
+        if not done:
+            store.forget_quarantined(mid)
+            return back("/screening?done=gone")
+        store.released(mid)
+        log.info("quarantined mail released message=%s", mid)
+        return back("/screening?done=released-spam")
+
     # -- static: behind Access too (fetched with the Access cookie) -----------
     def static(body: bytes, media_type: str) -> Handler:
         async def serve(request: Request, email: str) -> Response:
@@ -613,6 +819,14 @@ def create_app(
         Route("/r/{rid}/history", page(history)),
         Route("/r/{rid}/test", page(test, post=True), methods=["POST"]),
         Route("/gaps/{gid}/dismiss", page(dismiss_gap, post=True), methods=["POST"]),
+        Route("/screening", page(screening)),
+        Route("/screening/switch", page(switch, post=True), methods=["POST"]),
+        Route("/screening/spam-move", page(spam_move, post=True), methods=["POST"]),
+        Route("/screening/trusted", page(add_trusted, post=True), methods=["POST"]),
+        Route("/screening/trusted/remove", page(remove_trusted, post=True), methods=["POST"]),
+        Route("/screening/held/{mid}/release", page(release_held, post=True), methods=["POST"]),
+        Route("/screening/held/{mid}/dismiss", page(dismiss_held, post=True), methods=["POST"]),
+        Route("/screening/spam/{mid}/release", page(release_quarantined, post=True), methods=["POST"]),
         Route("/lollo.css", page(static(lollo_css, "text/css"), asset=True)),
         Route("/app.css", page(static(app_css, "text/css"), asset=True)),
         Route("/icon-192.png", page(icon(192), asset=True)),
