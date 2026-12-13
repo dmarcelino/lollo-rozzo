@@ -31,9 +31,11 @@ Every person's own data is private to them, owners included: nobody else sees it
 
 Things to know:
 - **Apps are self-contained.** An app cannot fetch from other sites, embed videos or maps, or send email. It can draw charts and do sums, and everything else that needs only its own data.
+- **When something goes wrong, the app says so.** If an app hits an error, or tries to show a pop-up message, which apps can't, a dark red banner at the bottom of the app shows what happened. It is part of the app, not of our page. Copy its text to the agent when you ask for a fix; the **×** closes it.
 - **There is no live update.** When someone else changes the shared data, you see it the next time you come back to the tab or reload.
 - **Limits.** 50 apps per stack, 20 MiB of data per app, 50 people per app, 10 data copies kept per app.
 - The agent never sees an app's data. To change data, use the app, or ask the agent for a version that does what you need.
+- **The agent is told about mistakes it can spot.** When a version uses something the sandbox blocks (pop-up messages, network calls, outside files, the browser's own storage), Mini Apps warns the agent when it saves, so it can fix the version before you try it. The warnings don't stop the save and aren't kept anywhere.
 
 ## Running it
 ```bash

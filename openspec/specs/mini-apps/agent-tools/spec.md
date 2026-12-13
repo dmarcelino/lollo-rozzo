@@ -46,8 +46,72 @@ When a tool call names the agent, the service SHALL record it with the version, 
 - **THEN** each version shows when it was saved and the name the agent gave, marked as its claim
 
 ### Requirement: The skill teaches the format and the limits
-A skill installed by `lolloctl skills` SHALL teach the one-file format, the SDK, the two scopes, the migration steps, reading both data shapes when no step fits, and that the person publishes, shares, restores and deletes on the page. Its text SHALL stay generic.
+A skill installed by `lolloctl skills` SHALL teach the one-file format, the SDK, the two scopes, the migration steps, reading both data shapes when no step fits, that the person publishes, shares, restores and deletes on the page, and what fails in the sandbox and how to catch it before a save. It SHALL ship a worked example app and a checker for an app's scripts in its folder. Its text SHALL stay generic.
 
 #### Scenario: Agent builds an app
 - **WHEN** a person asks their agent for a shopping list app
 - **THEN** the agent follows the skill: one HTML file, data through the SDK in `shared`, and the URL given to the person
+
+#### Scenario: Agent reads the skill before an app
+- **WHEN** an agent loads the skill
+- **THEN** it learns to tell people apart by `whoami().email`, never by a name they type; that `alert`, `confirm` and `prompt` do nothing (`confirm` returns `false`); that there is no live sync; that editors can change or delete everyone's `shared` data, which it tells the person before they share with editors; to check the app's scripts before every save with the skill's checker, which parses each as the browser will; and to fix the save's warnings
+
+#### Scenario: Agent builds a poll for friends
+- **WHEN** a person asks their agent for an app where each friend marks their own answers
+- **THEN** the skill points the agent to the worked example, which finds each person's record by the email `whoami` gives, and tells the agent to explain that friends need edit access to answer, and that edit access lets them change everyone's answers
+
+#### Scenario: Example installed
+- **WHEN** an operator runs `lolloctl skills alfred`
+- **THEN** the stack's `mini-apps` skill folder holds `SKILL.md`, `check-app.mjs` and `examples/rsvp.html`
+
+### Requirement: Saves report code that cannot work in the sandbox
+`app_create` and `app_save_version` SHALL return `warnings`, a list of short sentences, one for each kind of problem found in the HTML. Each says what was found and what to do instead. An empty list SHALL mean none was found. A warning SHALL NOT refuse the save.
+
+#### Scenario: Version uses confirm
+- **WHEN** an agent saves HTML that calls `confirm(` and `alert(`
+- **THEN** the version is saved, and `warnings` holds a sentence saying the sandbox ignores `alert`, `confirm` and `prompt`, `confirm` returns `false`, and messages belong in the page
+
+#### Scenario: Clean file
+- **WHEN** an agent saves the skill's worked example unchanged
+- **THEN** `warnings` is an empty list
+
+### Requirement: The warnings checked
+Warnings SHALL cover:
+- `alert`, `confirm` or `prompt` called;
+- `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource` or `sendBeacon` used;
+- an outside address in a `src` or `href`, a CSS `url()` or an `@import`;
+- an `<iframe>`;
+- `localStorage`, `sessionStorage` or `document.cookie` used;
+- no `<title>`;
+- `htmPreact` without the `preact` library, or `Chart` without `chart`;
+- a `lollo.store(...)` scope other than `shared` or `mine`.
+
+#### Scenario: Preact without its library
+- **WHEN** an agent saves HTML that uses `htmPreact` with `libraries` empty
+- **THEN** `warnings` says to add `"preact"` to `libraries`
+
+#### Scenario: Unknown scope
+- **WHEN** an agent saves HTML that calls `lollo.store("everyone")`
+- **THEN** `warnings` names the scope and says the scopes are `shared` and `mine`
+
+#### Scenario: Script from a CDN
+- **WHEN** an agent saves HTML with `<script src="https://cdn.example.com/lib.js">`
+- **THEN** `warnings` says outside files never load and code must be inline or one of the libraries
+
+#### Scenario: No title
+- **WHEN** an agent saves HTML without a `<title>` element
+- **THEN** `warnings` says to add one
+
+### Requirement: Warnings read code, not text
+The checks on code SHALL read only the page's JavaScript (its JavaScript `<script>` elements and `on*` attributes), never its text, and SHALL NOT count the app's own function or method of the same name as a call.
+
+#### Scenario: Prose and the app's own dialog
+- **WHEN** an agent saves HTML whose text says "tap to confirm (you can change it later)" and whose script defines a method `confirm(q) { ... }` in an object and calls it
+- **THEN** `warnings` is an empty list
+
+### Requirement: Warnings are told, never kept
+Warnings SHALL appear only in the tool's result. The service SHALL NOT store them with the version, show them on any page or write them, or the code they quote, to its logs.
+
+#### Scenario: Owner opens the versions
+- **WHEN** the owner opens the versions of an app saved with warnings
+- **THEN** the page shows no warnings

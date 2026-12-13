@@ -3,13 +3,14 @@
 # outlook/, browser/, notifications/, mini-apps/) or the document tools (doc-tools/). They run in a container built from the image's
 # `test` stage, so the host needs only Docker.
 # agent-skills/ is mounted for the vault's helper tests (vault-run, vault-fill,
-# vault-wait) and the browser's (browser-screenshot). For landing,
+# vault-wait) and the browser's (browser-screenshot), and agent-skills/mini-apps/
+# for Mini Apps' check that the skill's example gives no save warnings. For landing,
 # the lollo executor's tests (landing/executor/) also run in a Node image,
 # unless pytest arguments narrow the run. Node 22's --test takes files or globs, not a
 # directory; the quoted glob is expanded by node inside the container. For
 # notifications, its service worker's tests (notifications/tests/*.test.mjs) also
 # run in that Node image, unless pytest arguments narrow the run, and so do
-# Mini Apps' shell and SDK tests (mini-apps/tests/*.test.mjs). For
+# Mini Apps' shell, SDK and check-app.mjs tests (mini-apps/tests/*.test.mjs, with the skill's folder). For
 # code-server (the gate), the editor image's own tests also run, unless pytest
 # arguments narrow the run; its first build downloads code-server. For
 # doc-tools, the `office` stage is built too, unless pytest arguments narrow the
@@ -41,6 +42,9 @@ mounts=()
 if [[ $dir == vault || $dir == browser ]]; then
   mounts+=(-v "$ROOT/agent-skills:/agent-skills:ro")
 fi
+if [[ $dir == mini-apps ]]; then
+  mounts+=(-v "$ROOT/agent-skills/mini-apps:/agent-skills/mini-apps:ro")
+fi
 docker run --rm --network none "${mounts[@]}" "$image" python -m pytest -q -p no:cacheprovider "$@"
 
 if [[ $dir == landing && $# -eq 0 ]]; then
@@ -55,6 +59,7 @@ fi
 
 if [[ $dir == mini-apps && $# -eq 0 ]]; then
   docker run --rm --network none -v "$ROOT/mini-apps:/mini-apps:ro" \
+    -v "$ROOT/agent-skills/mini-apps:/agent-skills/mini-apps:ro" \
     "$NODE_IMAGE" node --test '/mini-apps/tests/*.test.mjs'
 fi
 

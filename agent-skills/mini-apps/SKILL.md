@@ -37,8 +37,8 @@ its `manage_url`, its page on the person's own lollo pages: give them the one th
 ## The file
 
 One whole HTML document, at most 384 KiB, with every script and style **inline**. The app runs
-in a sandbox **with no network**: no `fetch`, no CDN, no external images or fonts, no
-`<iframe>`, no popups, no `alert`/`confirm`/`prompt`, no downloads. Images are `data:` URLs or
+in a sandbox that **can't call other sites or load files**: no `fetch`, no CDN, no external images or fonts, no
+`<iframe>`, no popups, no `localStorage` or cookies, no downloads. Images are `data:` URLs or
 drawn (SVG, canvas). Write for phones first: it opens on a phone as often as on a computer.
 
 - **`window.lollo`**, the SDK, is always there, before your scripts run.
@@ -48,6 +48,28 @@ drawn (SVG, canvas). Write for phones first: it opens on a phone as often as on 
   Nothing else can be loaded. Plain DOM is fine for small apps.
 - Put a `<title>` in `<head>`. Your code runs after the SDK; wait for `DOMContentLoaded` or put
   scripts at the end of `<body>`.
+- **`alert`, `confirm` and `prompt` do nothing** (`confirm` returns `false`): show messages and
+  questions in the page, such as a status line, or a second button to confirm. An error your code
+  does not catch shows in a red banner at the bottom of the app, which the person may paste to you.
+- **Start from the example** when several people each give their own answer (an RSVP, a poll,
+  availability, a sign-up sheet): read `examples/rsvp.html` in this skill's folder
+  (`/root/.letta/skills/mini-apps/examples/rsvp.html`) and copy its patterns.
+
+## Before you save
+
+Check the scripts first: a syntax error in a script means none of that script runs.
+
+```sh
+node /root/.letta/skills/mini-apps/check-app.mjs app.html
+```
+
+It parses each script the way the browser will (a top-level `await` in a plain `<script>` is an
+error: put the code in an `async function`, or use `<script type="module">`) and names the line
+in the HTML of each error. It runs nothing. Fix every error it names, then check again.
+
+Then read the **whole** result, never through `| head` or `| tail`: a refused save says why.
+Its **`warnings`** list what cannot work in the sandbox: fix them and save again before you give
+the person the URL.
 
 ## Data: the `lollo` SDK
 
@@ -65,6 +87,9 @@ await mine.put("settings", "prefs", {theme: "dark"}, one ? one.rev : null);
 lollo.onRefresh(reload);                                    // the person came back to the tab
 ```
 
+- **Tell people apart by `me.email`** (from `whoami`, checked when they signed in), never by a
+  name they type. For one record per person, make its id from their email, as the example does.
+  A record in `shared` that holds an email shows it to everyone with access.
 - A **collection** is a name like `items`; an **id** is letters, digits, `_` and `-`, up to 64.
   A value is any JSON (an object is best: migrations work on its top-level fields).
 - **`put` replaces the whole value**, it does not merge: to change one field, spread the old
@@ -73,9 +98,12 @@ lollo.onRefresh(reload);                                    // the person came b
   since, it fails with `err.kind === "conflict"` and `err.current` (the record now, or `null`):
   show the change, merge or ask, then write again with `err.current.rev`. Never retry blindly.
 - **Roles**: viewers read `shared` and write only `mine`; editors and the owner also write
-  `shared`. A refused write fails with `kind === "denied"`: hide editing for viewers
-  (`me.role`). Other kinds: `missing`, `limit` (record 256 KiB, app 20 MiB), `invalid`.
-- There is no live sync: reload on `onRefresh` and after your own writes.
+  `shared`, **every record in it, other people's too**: an editor can change or delete anything
+  there, and hiding a button does not stop them. A refused write fails with `kind === "denied"`:
+  hide editing for viewers (`me.role`). Other kinds: `missing`, `limit` (record 256 KiB, app
+  20 MiB), `invalid`.
+- **There is no live sync**: others' changes show when the person comes back to the tab or
+  reloads. Reload on `onRefresh` and after your own writes, and never promise "real time".
 - Never store secrets: anyone the app is shared with may see `shared`.
 - `me.preview` true means a **test copy** of the data (a draft with migrations): say so in the app
   if it matters.
@@ -110,6 +138,9 @@ person reads it in the history.
 - After creating: the URL, that it is private until they share it on **Manage** (`manage_url`),
   and that people they share with sign in with Google or a code sent to their email. Anyone else
   who opens the URL can ask for access; the person answers on their Mini Apps pages.
+- When other people should write to the app (each answer a poll, tick a shared list), they
+  need **edit** access, and edit access lets them change or delete everyone's `shared` data, not
+  only theirs. Say so before they share it.
 - After a version of a shared app: it is a draft for them; they publish it on **Manage**, which
   lists any data changes first.
 - Restoring an older version, sharing, exporting the data and deleting are on **Manage** too.

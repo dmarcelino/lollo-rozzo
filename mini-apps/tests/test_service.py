@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 from conftest import EDITOR, OWNER, PAGE_HTML, STRANGER, VIEWER, new_app, shared_app
 
-from lollo_mini_apps import config
+from lollo_mini_apps import config, lint
 from lollo_mini_apps.service import Conflict, Denied, Limit, Missing, Problem, Service
 from lollo_mini_apps.store import LIVE, PREVIEW
 
@@ -230,6 +230,31 @@ def test_a_private_app_goes_live_on_save(service):
     assert out["live"] is True and out["version"] == 2
     v = service.view(app_id, OWNER)
     assert v.version == 2 and not v.draft
+
+
+def test_saves_report_code_that_cannot_work_but_keep_it(service):
+    # mini-apps/agent-tools: saves report code that cannot work in the sandbox.
+    created = service.create_app("Poll", PAGE_HTML, ["preact"])
+    assert created["warnings"] == [] and "warning" not in created["message"]
+    bad = PAGE_HTML.replace("<p>hi</p>", "<script>if (!confirm('sure?')) alert('no');</script>")
+    with_warnings = service.create_app("Poll 2", bad)
+    assert with_warnings["warnings"] == [lint.SAY_DIALOGS]
+    assert "1 warning: fix them, check the scripts with the mini-apps skill's check-app.mjs" in with_warnings["message"]
+    app_id = with_warnings["app_id"]
+    assert service.get_app(app_id)["html"] == bad  # saved as given
+    saved = service.save_version(app_id, bad.replace("<title>t</title>", ""))
+    assert saved["version"] == 2 and saved["warnings"] == [lint.SAY_DIALOGS, lint.SAY_TITLE]
+    assert "2 warnings:" in saved["message"]
+    assert service.save_version(app_id, PAGE_HTML)["warnings"] == []
+
+
+def test_a_refused_save_gives_no_warnings(service):
+    app_id = new_app(service)
+    bad = PAGE_HTML.replace("<p>hi</p>", "<script>alert(1)</script>")
+    with pytest.raises(Problem) as refused:
+        service.save_version(app_id, bad, libraries=["jquery"])
+    assert "sandbox" not in str(refused.value)
+    assert [v["version"] for v in service.list_versions(app_id)] == [1]
 
 
 def test_a_shared_app_waits_for_the_owner_to_publish(service):
