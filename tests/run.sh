@@ -10526,6 +10526,65 @@ test_github_settings_fails_when_it_cannot_read() {
   out_has "could not read the rulesets of $GH_REPO"
 }
 
+# ── the lollo pages opt out of Email Address Obfuscation ─────────────────────
+# Cloudflare's Email Address Obfuscation turns every address in a page into
+# "[email protected]" and relies on a script the lollo pages refuse; an address
+# between <!--email_off--> and <!--/email_off--> is left alone. Every page
+# template keeps its whole body in that region (lollo-common/README.md, "Rules").
+
+# lollo_sources -> the lollo services' templates and Python sources, one per
+# line: what lies under a top-level folder's src/ or service/src/. Paths are
+# matched from the repo root, so neither instance data (data/, stacks/), nor a
+# worktree inside the clone, nor a src/ above the clone counts.
+lollo_sources() {
+  local f rel
+  while IFS= read -r f; do
+    rel=${f#"$ROOT"/}
+    if [[ $rel =~ ^[^./][^/]*/(service/)?src/ ]]; then printf '%s\n' "$f"; fi
+  done < <(find "$ROOT" -mindepth 1 \( -path "$ROOT/.*" -o -path "$ROOT/upstream" -o -path "$ROOT/data" -o -path "$ROOT/stacks" \
+    -o -name node_modules \) -prune -o -type f \( -name '*.html' -o -name '*.py' \) -print | sort)
+}
+
+# email_off_problem TEMPLATE -> why the template's body is not all in the
+# region, or nothing when it is (or it has no <body>)
+email_off_problem() {
+  awk '{ s = s $0 "\n" }
+    END {
+      b = index(s, "<body"); if (!b) exit
+      e = index(s, "</body"); n = s; on = gsub(/<!--email_off-->/, "", n); n = s; off = gsub(/<!--\/email_off-->/, "", n)
+      if (on != 1 || off != 1) { printf "has <!--email_off--> %d times and <!--/email_off--> %d times, expected once each", on, off; exit }
+      after = substr(s, b); after = substr(after, index(after, ">") + 1); sub(/^[ \t\r\n]+/, "", after)
+      if (index(after, "<!--email_off-->") != 1) { print "does not open <!--email_off--> right after <body>"; exit }
+      if (!e) { print "has no </body>"; exit }
+      before = substr(s, 1, e - 1); sub(/[ \t\r\n]+$/, "", before)
+      if (substr(before, length(before) - 16) != "<!--/email_off-->") print "does not close <!--/email_off--> right before </body>"
+    }' "$1"
+}
+
+test_pages_opt_out_of_email_obfuscation() {
+  local f why problems=() pages=0
+  while IFS= read -r f; do
+    case $f in
+    */templates/*.html)
+      grep -q '<body' "$f" && pages=$((pages + 1))
+      why=$(email_off_problem "$f")
+      [[ -z $why ]] || problems+=("${f#"$ROOT"/} $why")
+      ! grep -nE '\|[[:space:]]*safe([^[:alnum:]_]|$)' "$f" >/dev/null || problems+=("${f#"$ROOT"/} marks a value | safe")
+      ;;
+    *.py)
+      ! grep -q 'Markup(' "$f" || problems+=("${f#"$ROOT"/} calls Markup(")
+      # each Environment( call, to its closing parenthesis, sets select_autoescape(default=True)
+      why=$(awk 'index($0, "Environment(") { on = 1; call = ""; depth = 0 }
+        on { call = call $0; t = $0; depth += gsub(/\(/, "", t); t = $0; depth -= gsub(/\)/, "", t)
+          if (depth <= 0) { on = 0; if (!index(call, "select_autoescape(default=True)")) print FNR } }' "$f")
+      [[ -z $why ]] || problems+=("${f#"$ROOT"/}:${why//$'\n'/,} builds a Jinja Environment without select_autoescape(default=True)")
+      ;;
+    esac
+  done < <(lollo_sources)
+  ((pages > 0)) || fail "found no lollo page template"
+  ((${#problems[@]} == 0)) || { printf '    %s\n' "${problems[@]}"; fail "lollo pages that Email Address Obfuscation would rewrite"; }
+}
+
 # ── run ──────────────────────────────────────────────────────────────────────
 # Every test has its own $T, so they run side by side. Each prints its block
 # (failure details, then its result) when it ends; the failures are listed

@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="{{ base }}/app.css">
 </head>
 <body>
+  <!--email_off-->
   <header class="topbar">
     <div class="topbar-inner">
       <img class="app-icon" src="{{ base }}/icon-192.png" width="28" height="28" alt="">
@@ -27,5 +28,6 @@
     {% block content %}{% endblock %}
   </main>
   {% if email %}<footer class="footer">Signed in as {{ email }}</footer>{% endif %}
+  <!--/email_off-->
 </body>
 </html>
