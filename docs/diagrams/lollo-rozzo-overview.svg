@@ -679,13 +679,13 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
 @keyframes archify-relay-comet-21 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
   2.169% { opacity: var(--flow-peak, 0.9); }
-  12.717% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  15.609%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  17.043% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  19.935%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-21 { 
-  0%, 3.815% { opacity: 0; }
-  12.717% { opacity: var(--flow-peak, 0.3); }
-  28.986%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  0%, 5.113% { opacity: 0; }
+  17.043% { opacity: var(--flow-peak, 0.3); }
+  33.311%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-22 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
@@ -852,6 +852,28 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
   9.359% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
   25.628%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
+@keyframes archify-relay-comet-37 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  2.169% { opacity: var(--flow-peak, 0.9); }
+  27.115% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  30.007%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-37 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  27.115% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  43.383%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
+@keyframes archify-relay-comet-38 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  1.518% { opacity: var(--flow-peak, 0.9); }
+  7.592% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  10.484%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-38 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  7.592% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  23.861%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
 @keyframes archify-relay-node-0 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   0% { filter: var(--ambient-node-base-filter, none); }
@@ -920,9 +942,9 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
 }
 @keyframes archify-relay-node-11 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  22.117% { filter: var(--ambient-node-base-filter, none); }
-  24.286%, 29.709% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  43.808% { filter: var(--ambient-node-base-filter, none); }
+  26.442% { filter: var(--ambient-node-base-filter, none); }
+  28.611%, 34.034% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  48.134% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-12 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
@@ -968,39 +990,39 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
 }
 @keyframes archify-relay-node-19 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
+  45.914% { filter: var(--ambient-node-base-filter, none); }
+  48.083%, 53.506% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  67.606% { filter: var(--ambient-node-base-filter, none); }
+}
+@keyframes archify-relay-node-20 { 
+  0%, 100% { filter: var(--ambient-node-base-filter, none); }
   43.938% { filter: var(--ambient-node-base-filter, none); }
   46.107%, 51.53% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
   65.629% { filter: var(--ambient-node-base-filter, none); }
 }
-@keyframes archify-relay-node-20 { 
+@keyframes archify-relay-node-21 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   30.225% { filter: var(--ambient-node-base-filter, none); }
   32.394%, 37.817% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
   51.917% { filter: var(--ambient-node-base-filter, none); }
 }
-@keyframes archify-relay-node-21 { 
+@keyframes archify-relay-node-22 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   31.992% { filter: var(--ambient-node-base-filter, none); }
   34.162%, 39.584% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
   53.684% { filter: var(--ambient-node-base-filter, none); }
 }
-@keyframes archify-relay-node-22 { 
+@keyframes archify-relay-node-23 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   39.625% { filter: var(--ambient-node-base-filter, none); }
   41.794%, 47.217% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
   61.317% { filter: var(--ambient-node-base-filter, none); }
 }
-@keyframes archify-relay-node-23 { 
+@keyframes archify-relay-node-24 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   49.025% { filter: var(--ambient-node-base-filter, none); }
   51.194%, 56.617% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
   70.716% { filter: var(--ambient-node-base-filter, none); }
-}
-@keyframes archify-relay-node-24 { 
-  0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  53.337% { filter: var(--ambient-node-base-filter, none); }
-  55.506%, 60.929% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  75.029% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-25 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
@@ -1009,6 +1031,18 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
   75.029% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-26 { 
+  0%, 100% { filter: var(--ambient-node-base-filter, none); }
+  53.337% { filter: var(--ambient-node-base-filter, none); }
+  55.506%, 60.929% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  75.029% { filter: var(--ambient-node-base-filter, none); }
+}
+@keyframes archify-relay-node-27 { 
+  0%, 100% { filter: var(--ambient-node-base-filter, none); }
+  55.314% { filter: var(--ambient-node-base-filter, none); }
+  57.483%, 62.906% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  77.005% { filter: var(--ambient-node-base-filter, none); }
+}
+@keyframes archify-relay-node-28 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   55.314% { filter: var(--ambient-node-base-filter, none); }
   57.483%, 62.906% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
@@ -1542,16 +1576,16 @@ opened. The complete license is preserved in
           <path data-edge-from="appserver" data-edge-to="gmail" data-edge-label="executor" data-edge-key="18" data-composition-points="840,756;730,756" data-composition-crossover="halo" data-composition-independent="true" d="M 840 756 L 730 756" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:19">
-          <path data-graph-role="automatic-crossover-underlay" d="M 840 876 L 730 876" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="appserver" data-edge-to="news-radar" data-edge-label="/mcp, executor" data-edge-key="19" data-composition-points="840,876;730,876" data-composition-crossover="halo" data-composition-independent="true" d="M 840 876 L 730 876" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 840 906 L 730 906" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="appserver" data-edge-to="news-radar" data-edge-label="/mcp, executor" data-edge-key="19" data-composition-points="840,906;730,906" data-composition-crossover="halo" data-composition-independent="true" d="M 840 906 L 730 906" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead-dashed)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:20">
           <path data-graph-role="automatic-crossover-underlay" d="M 840 658.5 L 730 658.5" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
           <path data-edge-from="appserver" data-edge-to="lollo-browser" data-edge-label="/mcp" data-edge-key="20" data-composition-points="840,658.5;730,658.5" data-composition-crossover="halo" data-composition-independent="true" d="M 840 658.5 L 730 658.5" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:21">
-          <path data-graph-role="automatic-crossover-underlay" d="M 856 922 L 856 988 Q 856 996 848 996 L 730 996" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="appserver" data-edge-to="outlook" data-edge-label="/mcp" data-edge-key="21" data-composition-points="856,922;856,996;730,996" data-composition-crossover="halo" data-composition-independent="true" d="M 856 922 L 856 988 Q 856 996 848 996 L 730 996" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 908 922 L 908 1003 Q 908 1011 900 1011 L 730 1011" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="appserver" data-edge-to="outlook" data-edge-label="/mcp" data-edge-key="21" data-composition-points="908,922;908,1011;730,1011" data-composition-crossover="halo" data-composition-independent="true" d="M 908 922 L 908 1003 Q 908 1011 900 1011 L 730 1011" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead-security)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:22">
           <path data-graph-role="automatic-crossover-underlay" d="M 990 591 L 1196 591 Q 1204 591 1204 583 L 1204 299 Q 1204 291 1196 291 L 1180 291" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -1613,6 +1647,14 @@ opened. The complete license is preserved in
           <path data-graph-role="automatic-crossover-underlay" d="M 457 1522 L 457 1530 Q 457 1538 465 1538 L 568 1538 Q 576 1538 576 1530 L 576 1522" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
           <path data-edge-from="cloudflared" data-edge-to="mini-apps" data-edge-label="apps host; /mini-apps/" data-edge-key="36" data-composition-points="457,1522;457,1538;576,1538;576,1522" data-composition-crossover="halo" data-composition-independent="true" d="M 457 1522 L 457 1530 Q 457 1538 465 1538 L 568 1538 Q 576 1538 576 1530 L 576 1522" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
+        <g data-graph-role="automatic-crossover" style="--step:37">
+          <path data-graph-role="automatic-crossover-underlay" d="M 730 778 L 746 778 Q 754 778 754 786 L 754 1023 Q 754 1031 762 1031 L 1050 1031" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="gmail" data-edge-to="mail-screen" data-edge-label="/screen/v1/check, own token" data-edge-key="37" data-composition-points="730,778;754,778;754,1031;1050,1031" data-composition-crossover="halo" data-composition-independent="true" d="M 730 778 L 746 778 Q 754 778 754 786 L 754 1023 Q 754 1031 762 1031 L 1050 1031" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:38">
+          <path data-graph-role="automatic-crossover-underlay" d="M 1115 1062 L 1115 1120" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="mail-screen" data-edge-to="screen-model" data-edge-label="direct, not pipelock" data-edge-key="38" data-composition-points="1115,1062;1115,1120" data-composition-crossover="halo" data-composition-independent="true" d="M 1115 1062 L 1115 1120" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
 
         <!-- Components -->
         <g id="node-browser" data-node-id="browser" data-node-label="Person's browser" tabindex="0" role="button" aria-label="Focus Person's browser, Lettuce + lollo, Architecture component" aria-pressed="false" data-node-kind="external" data-node-sublabel="Lettuce + lollo" data-node-context="Architecture component">
@@ -1665,7 +1707,7 @@ opened. The complete license is preserved in
         <g id="node-searxng" data-node-id="searxng" data-node-label="searxng" tabindex="0" role="button" aria-label="Focus searxng, web search, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="web search" data-node-context="Architecture component">
           <title>searxng · web search · Architecture component</title>
           <rect x="840" y="20" width="150" height="62" rx="8" class="c-mask"/>
-          <rect x="840" y="20" width="150" height="62" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-24;" stroke-width="1.5"/>
+          <rect x="840" y="20" width="150" height="62" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-25;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(846 26) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
@@ -1676,7 +1718,7 @@ opened. The complete license is preserved in
         <g id="node-bff" data-node-id="bff" data-node-label="bff" tabindex="0" role="button" aria-label="Focus bff, web UI on :8080, app-server namespace (internal)" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="web UI on :8080" data-node-context="app-server namespace (internal)">
           <title>bff · web UI on :8080 · app-server namespace (internal)</title>
           <rect x="840" y="140" width="150" height="62" rx="8" class="c-mask"/>
-          <rect x="840" y="140" width="150" height="62" rx="8" class="c-frontend" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-19;" stroke-width="1.5"/>
+          <rect x="840" y="140" width="150" height="62" rx="8" class="c-frontend" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-20;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(846 146) scale(0.6875)">
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
@@ -1702,7 +1744,7 @@ opened. The complete license is preserved in
         <g id="node-ddg" data-node-id="ddg" data-node-label="ddg-mcp" tabindex="0" role="button" aria-label="Focus ddg-mcp, page fetch, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="page fetch" data-node-context="Architecture component">
           <title>ddg-mcp · page fetch · Architecture component</title>
           <rect x="1050" y="140" width="130" height="62" rx="8" class="c-mask"/>
-          <rect x="1050" y="140" width="130" height="62" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-25;" stroke-width="1.5"/>
+          <rect x="1050" y="140" width="130" height="62" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-26;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(1056 146) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
@@ -1842,7 +1884,7 @@ opened. The complete license is preserved in
         <g id="node-engine" data-node-id="engine" data-node-label="lollo-browser-engine" tabindex="0" role="button" aria-label="Focus lollo-browser-engine, Chromium, sandbox on, browser network (internal)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Chromium, sandbox on" data-node-context="browser network (internal)">
           <title>lollo-browser-engine · Chromium, sandbox on · browser network (internal)</title>
           <rect x="1050" y="380" width="130" height="62" rx="8" class="c-mask"/>
-          <rect x="1050" y="380" width="130" height="62" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-18;" stroke-width="1.5"/>
+          <rect x="1050" y="380" width="130" height="62" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-19;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(1056 386) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
@@ -1853,7 +1895,7 @@ opened. The complete license is preserved in
         <g id="node-browser-pipelock" data-node-id="browser-pipelock" data-node-label="browser pipelock" tabindex="0" role="button" aria-label="Focus browser pipelock, the engine's way out, browser network (internal)" aria-pressed="false" data-node-kind="security" data-node-sublabel="the engine's way out" data-node-context="browser network (internal)">
           <title>browser pipelock · the engine's way out · browser network (internal)</title>
           <rect x="1050" y="500" width="130" height="62" rx="8" class="c-mask"/>
-          <rect x="1050" y="500" width="130" height="62" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-26;" stroke-width="1.5"/>
+          <rect x="1050" y="500" width="130" height="62" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-28;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(1056 506) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
@@ -1865,7 +1907,7 @@ opened. The complete license is preserved in
         <g id="node-gate" data-node-id="gate" data-node-label="lollo-code-server" tabindex="0" role="button" aria-label="Focus lollo-code-server, /code-server/ gate, lollo host" aria-pressed="false" data-node-kind="security" data-node-sublabel="/code-server/ gate" data-node-context="lollo host">
           <title>lollo-code-server · /code-server/ gate · lollo host</title>
           <rect x="560" y="1100" width="170" height="62" rx="8" class="c-mask"/>
-          <rect x="560" y="1100" width="170" height="62" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-20;" stroke-width="1.5"/>
+          <rect x="560" y="1100" width="170" height="62" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-21;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(566 1106) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
@@ -1877,7 +1919,7 @@ opened. The complete license is preserved in
         <g id="node-editor" data-node-id="editor" data-node-label="code-server editor" tabindex="0" role="button" aria-label="Focus code-server editor, socket only, no port, code-exec (internal)" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="socket only, no port" data-node-context="code-exec (internal)">
           <title>code-server editor · socket only, no port · code-exec (internal)</title>
           <rect x="560" y="1220" width="170" height="62" rx="8" class="c-mask"/>
-          <rect x="560" y="1220" width="170" height="62" rx="8" class="c-frontend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-22;" stroke-width="1.5"/>
+          <rect x="560" y="1220" width="170" height="62" rx="8" class="c-frontend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-23;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(566 1226) scale(0.6875)">
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
@@ -1891,12 +1933,35 @@ opened. The complete license is preserved in
         <g id="node-shell" data-node-id="shell" data-node-label="code-server shell" tabindex="0" role="button" aria-label="Focus code-server shell, SSH in, code-egress out, code-exec (internal)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="SSH in, code-egress out" data-node-context="code-exec (internal)">
           <title>code-server shell · SSH in, code-egress out · code-exec (internal)</title>
           <rect x="560" y="1340" width="170" height="62" rx="8" class="c-mask"/>
-          <rect x="560" y="1340" width="170" height="62" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-23;" stroke-width="1.5"/>
+          <rect x="560" y="1340" width="170" height="62" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-24;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(566 1346) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" x="645" y="1369" class="t-primary" font-size="11.9" font-weight="600" text-anchor="middle">code-server shell</text>
         <text x="645" y="1385" class="t-muted" font-size="10.5" text-anchor="middle">SSH in, code-egress out</text>
+        </g>
+
+        <g id="node-mail-screen" data-node-id="mail-screen" data-node-label="lollo-mail-screen" tabindex="0" role="button" aria-label="Focus lollo-mail-screen, no page, no volume, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="no page, no volume" data-node-context="Architecture component">
+          <title>lollo-mail-screen · no page, no volume · Architecture component</title>
+          <rect x="1050" y="1000" width="130" height="62" rx="8" class="c-mask"/>
+          <rect x="1050" y="1000" width="130" height="62" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-18;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(1056 1006) scale(0.6875)">
+            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          </g>
+          <text data-node-label="" x="1115" y="1029" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">lollo-mail-screen</text>
+        <text x="1115" y="1045" class="t-muted" font-size="10.5" text-anchor="middle">no page, no volume</text>
+        </g>
+
+        <g id="node-screen-model" data-node-id="screen-model" data-node-label="operator's model" tabindex="0" role="button" aria-label="Focus operator's model, MAIL_SCREEN_URL, Architecture component" aria-pressed="false" data-node-kind="external" data-node-sublabel="MAIL_SCREEN_URL" data-node-context="Architecture component">
+          <title>operator's model · MAIL_SCREEN_URL · Architecture component</title>
+          <rect x="1050" y="1120" width="130" height="62" rx="8" class="c-mask"/>
+          <rect x="1050" y="1120" width="130" height="62" rx="8" class="c-external" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-27;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(1056 1126) scale(0.6875)">
+            <rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
+            <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+          </g>
+          <text data-node-label="" x="1115" y="1149" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">operator's model</text>
+        <text x="1115" y="1165" class="t-muted" font-size="10.5" text-anchor="middle">MAIL_SCREEN_URL</text>
         </g>
 
         <g id="node-state" data-node-id="state" data-node-label="stacks/&lt;name&gt;/state" tabindex="0" role="button" aria-label="Focus stacks/&lt;name&gt;/state, letta-home, workspaces, Architecture component" aria-pressed="false" data-node-kind="database" data-node-sublabel="letta-home, workspaces" data-node-context="Architecture component">
@@ -1926,7 +1991,7 @@ opened. The complete license is preserved in
         <g id="node-mini-apps" data-node-id="mini-apps" data-node-label="lollo-mini-apps" tabindex="0" role="button" aria-label="Focus lollo-mini-apps, /a/&lt;id&gt;/ :8000, /mini-apps/ :8001, apps host" aria-pressed="false" data-node-kind="security" data-node-sublabel="/a/&lt;id&gt;/ :8000, /mini-apps/ :8001" data-node-context="apps host">
           <title>lollo-mini-apps · /a/&lt;id&gt;/ :8000, /mini-apps/ :8001 · apps host</title>
           <rect x="560" y="1460" width="170" height="62" rx="8" class="c-mask"/>
-          <rect x="560" y="1460" width="170" height="62" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-21;" stroke-width="1.5"/>
+          <rect x="560" y="1460" width="170" height="62" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-22;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(566 1466) scale(0.6875)">
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
@@ -1989,16 +2054,16 @@ opened. The complete license is preserved in
           <text x="785" y="746" class="t-edge-dashed" font-size="10" font-weight="500" textLength="44.4" lengthAdjust="spacingAndGlyphs" text-anchor="middle">executor</text>
         </g>
         <g data-edge-from="appserver" data-edge-to="news-radar" data-edge-label="/mcp, executor" data-edge-key="19">
-          <rect x="746.4" y="856" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="785" y="866" class="t-edge-dashed" font-size="10" font-weight="500" textLength="73.2" lengthAdjust="spacingAndGlyphs" text-anchor="middle">/mcp, executor</text>
+          <rect x="654.4" y="924" width="77.2" height="14" rx="3" class="c-mask"/>
+          <text x="693" y="934" class="t-edge-dashed" font-size="10" font-weight="500" textLength="73.2" lengthAdjust="spacingAndGlyphs" text-anchor="middle">/mcp, executor</text>
         </g>
         <g data-edge-from="appserver" data-edge-to="lollo-browser" data-edge-label="/mcp" data-edge-key="20">
           <rect x="770" y="659.5" width="30" height="14" rx="3" class="c-mask"/>
           <text x="785" y="669.5" class="t-edge-security" font-size="10" font-weight="500" text-anchor="middle">/mcp</text>
         </g>
         <g data-edge-from="appserver" data-edge-to="outlook" data-edge-label="/mcp" data-edge-key="21">
-          <rect x="778" y="976" width="30" height="14" rx="3" class="c-mask"/>
-          <text x="793" y="986" class="t-edge-security" font-size="10" font-weight="500" text-anchor="middle">/mcp</text>
+          <rect x="804" y="991" width="30" height="14" rx="3" class="c-mask"/>
+          <text x="819" y="1001" class="t-edge-security" font-size="10" font-weight="500" text-anchor="middle">/mcp</text>
         </g>
         <g data-edge-from="appserver" data-edge-to="pipelock" data-edge-label="only way out" data-edge-key="22">
           <rect x="1122.9172413793142" y="564.6279069767434" width="67.6" height="14" rx="3" class="c-mask"/>
@@ -2059,6 +2124,14 @@ opened. The complete license is preserved in
         <g data-edge-from="cloudflared" data-edge-to="mini-apps" data-edge-label="apps host; /mini-apps/" data-edge-key="36">
           <rect x="458.7" y="1544" width="115.6" height="14" rx="3" class="c-mask"/>
           <text x="516.5" y="1554" class="t-edge-default" font-size="10" font-weight="500" textLength="111.6" lengthAdjust="spacingAndGlyphs" text-anchor="middle">apps host; /mini-apps/</text>
+        </g>
+        <g data-edge-from="gmail" data-edge-to="mail-screen" data-edge-label="/screen/v1/check, own token" data-edge-key="37">
+          <rect x="608.4000000000001" y="834.25" width="139.6" height="14" rx="3" class="c-mask"/>
+          <text x="678.2" y="844.25" class="t-edge-default" font-size="10" font-weight="500" textLength="135.6" lengthAdjust="spacingAndGlyphs" text-anchor="middle">/screen/v1/check, own token</text>
+        </g>
+        <g data-edge-from="mail-screen" data-edge-to="screen-model" data-edge-label="direct, not pipelock" data-edge-key="38">
+          <rect x="1003" y="1084" width="106" height="14" rx="3" class="c-mask"/>
+          <text x="1056" y="1094" class="t-edge-default" font-size="10" font-weight="500" textLength="102" lengthAdjust="spacingAndGlyphs" text-anchor="middle">direct, not pipelock</text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->

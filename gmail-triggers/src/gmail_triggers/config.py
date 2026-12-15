@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from lollo_common.executor import EXECUTOR_TOKEN
+from lollo_common.mailscreen import DEFAULT_BASE_URL, SCREEN_TOKEN
 
 # The pages live under this path on the lollo's host, behind the tunnel route
 # of the same name. The executor's API (lollo_common.executor) is outside it,
@@ -52,6 +54,30 @@ RUNS_KEEP_PER_RULE = 200
 # on the rule's page; each new sender sends the person one notice either way.
 NEW_SENDERS_PER_DAY = 3
 
+# Mail screening (the person's switch on the screening page; lollo-mail-screen).
+# New inbox messages screened per poll, oldest first; the rest wait.
+MAX_SCREEN_PER_POLL = 50
+# Screen calls in one UTC day; past it, new mail is unscreened (and counted).
+# The service has its own, usually lower, daily cap (MAIL_SCREEN_DAILY_CAP).
+SCREEN_DAILY_LIMIT = 1000
+# A message waits at most this long for a verdict; then it is unscreened and its runs go ahead.
+SCREEN_WAIT_SECONDS = 3600
+# Screen calls at once.
+SCREEN_CONCURRENCY = 4
+# One screen call; the service gives its judge 20 seconds.
+SCREEN_TIMEOUT_SECONDS = 30.0
+# The page's status call.
+SCREEN_STATUS_TIMEOUT_SECONDS = 3.0
+# Every screen call failing for this long sends the person one notice.
+SCREEN_FAIL_NOTICE_SECONDS = 3600
+# Verdicts, held mail and quarantine entries are kept this long; Gmail deletes
+# Spam after 30 days.
+SCREEN_KEEP_SECONDS = 30 * 86400
+# Quarantine entries checked per poll for mail Gmail has deleted.
+QUARANTINE_CHECKS_PER_POLL = 10
+# Addresses on the trusted-sender list.
+MAX_TRUSTED_SENDERS = 100
+
 
 class ConfigError(Exception):
     pass
@@ -70,6 +96,11 @@ class Settings:
     creds_dir: str = "/creds"
     policy_dir: str = "/policy"
     poll_seconds: int = DEFAULT_POLL_SECONDS
+    # The mail screen (SCREEN_URL, SCREEN_TOKEN). "" when SCREEN_TOKEN is
+    # missing or malformed: screening is then unavailable, and the page says the
+    # operator must run `lolloctl up`. Never a reason not to start.
+    screen_url: str = DEFAULT_BASE_URL
+    screen_token: str = field(default="", repr=False)
 
     @property
     def db_path(self) -> str:
@@ -99,6 +130,14 @@ class Settings:
         token = env.get("LOLLO_EXECUTOR_TOKEN", "").strip()
         if not EXECUTOR_TOKEN.fullmatch(token):
             raise ConfigError("LOLLO_EXECUTOR_TOKEN must be 64 lowercase hex characters")
+        screen_token = env.get("SCREEN_TOKEN", "").strip()
+        if not SCREEN_TOKEN.fullmatch(screen_token):
+            screen_token = ""
+        screen_url = env.get("SCREEN_URL", "").strip().rstrip("/") or DEFAULT_BASE_URL
+        parts = urlsplit(screen_url)
+        if parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment:
+            # Unusable: screening is unavailable, as without a token.
+            screen_url, screen_token = "", ""
         return cls(
             team_domain=team,
             audience=required("CF_ACCESS_AUD"),
@@ -110,4 +149,6 @@ class Settings:
             creds_dir=env.get("GOOGLE_CREDS_DIR", "").strip() or "/creds",
             policy_dir=env.get("GOOGLE_POLICY_DIR", "").strip() or "/policy",
             poll_seconds=poll,
+            screen_url=screen_url,
+            screen_token=screen_token,
         )

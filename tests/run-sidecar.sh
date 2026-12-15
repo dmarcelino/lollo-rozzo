@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for a sidecar image (landing/, vault/, gmail-triggers/, news-radar/, code-server/,
-# outlook/, browser/, notifications/, mini-apps/) or the document tools (doc-tools/). They run in a container built from the image's
+# outlook/, browser/, notifications/, mini-apps/, mail-screen/) or the document tools (doc-tools/). They run in a container built from the image's
 # `test` stage, so the host needs only Docker.
 # agent-skills/ is mounted for the vault's helper tests (vault-run, vault-fill,
 # vault-wait) and the browser's (browser-screenshot), and agent-skills/mini-apps/
@@ -29,7 +29,7 @@ dir=${1:-}
 context=$ROOT/$dir
 [[ $dir != browser ]] || context=$ROOT/browser/service
 if [[ ! $dir =~ ^[a-z][a-z0-9-]*$ || ! -f $context/Dockerfile ]]; then
-  echo "usage: tests/run-sidecar.sh <dir> [pytest args...]   (dir: landing, vault, gmail-triggers, news-radar, code-server, outlook, doc-tools, browser, notifications, mini-apps)" >&2
+  echo "usage: tests/run-sidecar.sh <dir> [pytest args...]   (dir: landing, vault, gmail-triggers, news-radar, code-server, outlook, doc-tools, browser, notifications, mini-apps, mail-screen)" >&2
   exit 2
 fi
 shift

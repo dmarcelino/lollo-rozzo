@@ -12,6 +12,14 @@ printf 'docker-env PUBLIC_ORIGIN=%s\n' "${PUBLIC_ORIGIN:-}" >>"$STUB_LOG"
 [[ ! -v PIPELOCK_ALLOW_PRIVATE ]] || printf 'docker-env PIPELOCK_ALLOW_PRIVATE=%s\n' "$PIPELOCK_ALLOW_PRIVATE" >>"$STUB_LOG"
 [[ ! -v LOLLO_DENY_HOSTS ]] || printf 'docker-env LOLLO_DENY_HOSTS=%s\n' "$LOLLO_DENY_HOSTS" >>"$STUB_LOG"
 args=" $* "
+# The mail screen's model settings and key, which lolloctl hands Compose in its
+# environment only: to compose-env.log, never calls.log, so a test can tell
+# that the key reached Compose without it being in a command line.
+if [[ $args == *" compose "* ]]; then
+  for v in MAIL_SCREEN_URL MAIL_SCREEN_MODEL MAIL_SCREEN_DAILY_CAP MAIL_SCREEN_API_KEY; do
+    [[ ! -v $v ]] || printf '%s=%s\n' "$v" "${!v}" >>"$STUB_ROOT/compose-env.log"
+  done
+fi
 # What compose_env passes beside stack.env: the code, the shell's base and, in
 # release mode, the published images' names (the vault's stands for them all).
 [[ $args != *" compose "* ]] ||
@@ -367,10 +375,12 @@ case $args in
     printf 'docker-env-file %s\n' "$(grep '^COMPOSE_PROFILES=' "$env_file")" >>"$STUB_LOG"
     # Like Compose, ${KEY} in the config takes KEY's value from the env file
     # (empty when it has none), so one config serves every stack; lolloctl's own
-    # LOLLO_DENY_HOSTS comes from the environment, which Compose prefers.
+    # LOLLO_DENY_HOSTS and the mail screen's settings and key come from the
+    # environment, which Compose prefers.
     [[ -f $STUB_ROOT/compose-config.json ]] || exit 0
     awk 'NR == FNR { i = index($0, "="); if (i > 1) v[substr($0, 1, i - 1)] = substr($0, i + 1); next }
-      FNR == 1 && ("LOLLO_DENY_HOSTS" in ENVIRON) { v["LOLLO_DENY_HOSTS"] = ENVIRON["LOLLO_DENY_HOSTS"] }
+      FNR == 1 { n = split("LOLLO_DENY_HOSTS MAIL_SCREEN_URL MAIL_SCREEN_MODEL MAIL_SCREEN_DAILY_CAP MAIL_SCREEN_API_KEY", own, " ")
+        for (j = 1; j <= n; j++) if (own[j] in ENVIRON) v[own[j]] = ENVIRON[own[j]] }
       { out = ""
         while (match($0, /\$\{[A-Za-z_][A-Za-z0-9_]*\}/)) {
           out = out substr($0, 1, RSTART - 1) v[substr($0, RSTART + 2, RLENGTH - 3)]
@@ -400,6 +410,14 @@ case $args in
     for p in "${ps[@]}"; do
       if [[ $notifications == *",$p,"* ]]; then
         echo lollo-notifications
+        break
+      fi
+    done
+    # lollo-mail-screen: once, with any of the profiles compose/mail-screen.yml gives it.
+    screen=",$(sed -n 's/^ *profiles: *\[\(.*\)\]/\1/p' "$STUB_ROOT/home/compose/mail-screen.yml" | tr -d '" '),"
+    for p in "${ps[@]}"; do
+      if [[ $screen == *",$p,"* ]]; then
+        echo lollo-mail-screen
         break
       fi
     done

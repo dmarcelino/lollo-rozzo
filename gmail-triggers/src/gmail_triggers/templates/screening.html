@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% from "_box.html" import box %}
+{% block title %}Mail screening{% endblock %}
+{% block content %}
+<p class="crumb"><a href="{{ base }}/">Triggers</a></p>
+<h1>Mail screening</h1>
+<p class="muted intro">When screening is on, every new email in your inbox is checked for text meant to steer an agent or trick you, such as hidden text or instructions addressed to an AI. It is detection, not a guarantee: a careful attacker can get past it. The text of each new email goes to the model whoever runs your Lettuce chose for the screen.</p>
+{% if notice %}<div class="banner ok" role="status"><p>{{ notice }}</p></div>{% endif %}
+{% if problem %}<div class="banner bad" role="alert"><strong class="banner-title">Not done</strong><p>{{ problem }}</p></div>{% endif %}
+{% for level, title, text in warnings %}
+<div class="banner {{ level }}" role="status"><strong class="banner-title">{{ title }}</strong><p>{{ text }}</p></div>
+{% endfor %}
+
+<ul class="rules">
+  <li class="rule{% if not screen_on %} off{% endif %}">
+    <form method="post" action="{{ base }}/screening/switch" class="rule-toggle">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="on" value="{{ '0' if screen_on else '1' }}">
+      <button type="submit" aria-pressed="{{ 'true' if screen_on else 'false' }}"
+              aria-label="{{ 'Turn off' if screen_on else 'Turn on' }} screening"
+              title="{{ 'On: click to turn off' if screen_on else 'Off: click to turn on' }}">{{ box(screen_on) }}</button>
+    </form>
+    <div class="rule-main">
+      <span class="rule-name">Screen new mail{% if not screen_on %} <span class="pill">Off</span>{% endif %}</span>
+      <span class="rule-desc">Suspect mail gets the Gmail label Lollo/Suspect, and triggers wait for you before they run for it, unless you trust its sender. Agents a trigger starts are told what the screen found. If the screen fails, mail is never stopped: triggers run, marked unscreened.</span>
+    </div>
+  </li>
+  <li class="rule{% if not spam_move %} off{% endif %}">
+    <form method="post" action="{{ base }}/screening/spam-move" class="rule-toggle">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="on" value="{{ '0' if spam_move else '1' }}">
+      <button type="submit" aria-pressed="{{ 'true' if spam_move else 'false' }}"
+              aria-label="{{ 'Turn off' if spam_move else 'Turn on' }} moving high-confidence mail to Spam"
+              title="{{ 'On: click to turn off' if spam_move else 'Off: click to turn on' }}">{{ box(spam_move) }}</button>
+    </form>
+    <div class="rule-main">
+      <span class="rule-name">Move high-confidence mail to Spam{% if not spam_move %} <span class="pill">Off</span>{% endif %}</span>
+      <span class="rule-desc">Mail the screen is confident about, from a sender you don't trust, gets the label {{ quarantine_label }} and moves to Spam, where agents' searches don't find it, and starts no trigger. It is listed below to release. Gmail deletes Spam after 30 days. Turned off, such mail stays in your inbox labelled Lollo/Suspect and waits for you like suspect mail.</span>
+    </div>
+  </li>
+</ul>
+{% if unscreened %}<p class="muted">{{ unscreened }} email{{ "s" if unscreened != 1 }} in the last day {{ "were" if unscreened != 1 else "was" }} not screened: the screen failed or was too busy, or too much arrived at once. {{ "They" if unscreened != 1 else "It" }} reached triggers marked unscreened.</p>{% endif %}
+
+<h2 id="held">Held for you</h2>
+<p class="muted">Suspect mail from senders you don't trust that matched a trigger. Release runs the trigger, with the screen's findings in the agent's request; dismiss drops the run. The mail itself stays in Gmail either way.</p>
+{% if held %}
+<ul class="runs">
+  {% for m in held %}
+  <li class="run">
+    <div class="run-head"><span class="pill warn">{{ m.codes }}</span><span class="muted">{{ m.at | time }}</span>{% if m.rules %}<span class="muted">{{ m.rules | join(", ") }}</span>{% endif %}</div>
+    <ul class="run-messages"><li><span class="run-from">{{ m.sender | line or "(unknown sender)" }}</span> <span class="run-subject">{{ m.subject | line or "(no subject)" }}</span></li></ul>
+    <div class="run-head">
+      <form method="post" action="{{ base }}/screening/held/{{ m.id }}/release">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit" class="button" aria-label="Release: {{ m.sender | line }}, {{ m.at | time }}">Release</button>
+      </form>
+      <form method="post" action="{{ base }}/screening/held/{{ m.id }}/dismiss">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit" class="button ghost" aria-label="Dismiss: {{ m.sender | line }}, {{ m.at | time }}">Dismiss</button>
+      </form>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="empty"><p class="muted">Nothing is held.</p></div>
+{% endif %}
+
+<h2 id="quarantine">Moved to Spam</h2>
+<p class="muted">Release puts the mail back in your inbox, labelled Lollo/Suspect, and runs the triggers it matched. In Gmail you can find all of it with the search <code>label:{{ quarantine_label }} in:spam</code>.</p>
+{% if quarantined %}
+<ul class="runs">
+  {% for m in quarantined %}
+  <li class="run">
+    <div class="run-head"><span class="pill bad">{{ m.codes }}</span><span class="muted">{{ m.at | time }}</span><span class="muted">{{ m.days_left }} day{{ "s" if m.days_left != 1 }} until Gmail deletes it</span>{% if m.rules %}<span class="muted">{{ m.rules | join(", ") }}</span>{% endif %}</div>
+    <ul class="run-messages"><li><span class="run-from">{{ m.sender | line or "(unknown sender)" }}</span> <span class="run-subject">{{ m.subject | line or "(no subject)" }}</span></li></ul>
+    <form method="post" action="{{ base }}/screening/spam/{{ m.id }}/release">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="button" aria-label="Release from Spam: {{ m.sender | line }}, {{ m.at | time }}">Release</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="empty"><p class="muted">Nothing was moved to Spam.</p></div>
+{% endif %}
+
+<h2 id="trusted">Trusted senders</h2>
+<p class="muted">Mail from a trusted sender is still screened and labelled, but never moved to Spam, and its triggers never wait for you. A sender counts only when its exact address is listed and Gmail verified it. Your own addresses{% if allowed_users %} ({{ allowed_users | join(", ") }}){% endif %} are always trusted. A trigger's "Only from" list doesn't make a sender trusted.</p>
+{% if trusted %}
+<ul class="runs">
+  {% for address in trusted %}
+  <li class="run">
+    <div class="run-head">
+      <span class="run-from">{{ address }}</span>
+      <form method="post" action="{{ base }}/screening/trusted/remove">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="address" value="{{ address }}">
+        <button type="submit" class="button ghost" aria-label="Remove {{ address }}">Remove</button>
+      </form>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+<form method="post" action="{{ base }}/screening/trusted" class="rule-form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label class="field"><span>Add trusted senders</span>
+    <textarea name="addresses" rows="2" class="short" placeholder="hal@example.com" autocomplete="off" spellcheck="false">{{ trusted_text }}</textarea>
+    <span class="hint">Full addresses, one per line; not a whole domain. At most {{ max_trusted }}.</span>
+  </label>
+  <div><button type="submit" class="button ghost">Add</button></div>
+</form>
+{% endblock %}

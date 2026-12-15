@@ -140,13 +140,15 @@ config_edit() {
 triggers_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-gmail-triggers"] = {"read_only":true,"cap_drop":["ALL"],"user":"0","tmpfs":["/tmp"],
-      "environment":('"$LOLLO_ENV"' + {"NOTIFY_TOKEN":"${NOTIFY_TOKEN_GMAIL_TRIGGERS}"}),"volumes":[
+      "environment":('"$LOLLO_ENV"' + {"NOTIFY_TOKEN":"${NOTIFY_TOKEN_GMAIL_TRIGGERS}","SCREEN_TOKEN":"${SCREEN_TOKEN_GMAIL_TRIGGERS}",
+        "SCREEN_URL":"http://lollo-mail-screen:8000"}),"volumes":[
       {"type":"bind","source":"'"$D"'/stacks/alfred/state/lollo/gmail-triggers","target":"/data"},
       {"type":"volume","source":"google-creds","target":"/creds","read_only":true},
       {"type":"volume","source":"google-policy","target":"/policy","read_only":true}]}
     | .services.bff.volumes = [{"type":"volume","source":"google-creds","target":"/app/google/creds"}]
     | .services["google-mcp"] = {"cap_drop":["NET_RAW"],"volumes":[{"type":"volume","source":"google-creds","target":"/creds"}]}'
   notifications_config
+  screen_config
   landing_config
 }
 
@@ -158,6 +160,20 @@ outlook_config() {
       "volumes":[{"type":"volume","source":"outlook-data","target":"/data","volume":{}}]}'
   landing_config
 }
+
+
+# screen_config -> the rendered config also holds the mail screen
+# compose/mail-screen.yml renders (on with any caller: Gmail triggers), as a
+# real render gives it (Compose writes extra_hosts as name=address)
+screen_config() {
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  config_edit '.services["lollo-mail-screen"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"networks":{"default":null},
+    "security_opt":["no-new-privileges:true"],"mem_limit":"268435456","pids_limit":64,"extra_hosts":["host.docker.internal=host-gateway"],
+    "environment":{"SCREEN_TOKEN_GMAIL_TRIGGERS":"${SCREEN_TOKEN_GMAIL_TRIGGERS}","MAIL_SCREEN_URL":"${MAIL_SCREEN_URL}",
+      "MAIL_SCREEN_MODEL":"${MAIL_SCREEN_MODEL}","MAIL_SCREEN_DAILY_CAP":"${MAIL_SCREEN_DAILY_CAP}",
+      "MAIL_SCREEN_API_KEY":"${MAIL_SCREEN_API_KEY}","TZ":"UTC"}}'
+}
+SC='.services["lollo-mail-screen"]'
 
 # news_radar_config -> the rendered config also holds the News Radar service
 # compose/news-radar.yml renders, the notifications service and the landing service
@@ -3452,7 +3468,7 @@ test_compose_ignores_the_callers_environment() {
   PUBLIC_ORIGIN=https://evil.example ctl up alfred
   ok_rc
   log_lacks "PUBLIC_ORIGIN=https://evil.example"
-  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
   log_lacks "pipelock-proxy.yml"
 }
 
@@ -3461,7 +3477,7 @@ test_compose_adds_the_proxy_overlay_only_with_pipelock() {
   with_pipelock
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
 }
 
 # The proxy overlay replaces the app-server's networks (agents and
@@ -3712,6 +3728,368 @@ test_up_all_starts_every_stack() {
   ok_rc
   log_has "-p lollo-alfred"
   log_has "-p lollo-hal"
+}
+
+# ── mail screen ─────────────────────────────────────────────────────────────
+# screen_refused JQ EXPECTED -> with Gmail triggers on and the rendered config
+# edited by the jq filter JQ, `check` fails and says EXPECTED (on a fresh
+# fixture, so a test may call it more than once)
+screen_refused() {
+  teardown
+  setup
+  added
+  with_triggers
+  config_edit "$1"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: $2"
+}
+
+# screen_key VALUE -> the mail screen's key file holds VALUE, mode 600
+screen_key() {
+  printf '%s\n' "$1" >"$D/.secrets/mail-screen-api-key"
+  chmod 600 "$D/.secrets/mail-screen-api-key"
+}
+
+# log_env_argv -> lolloctl's env, a wrapper in $T/bin, logs its arguments to
+# $T/env-argv.log, then runs the real one: `env NAME=value` would put a value
+# in a command line the docker stub never sees
+log_env_argv() {
+  local real
+  real=$(command -v env)
+  cat >"$T/bin/env" <<EOT
+#!/bin/sh
+printf '%s\n' "\$*" >>"$T/env-argv.log"
+exec "$real" "\$@"
+EOT
+  chmod +x "$T/bin/env"
+}
+
+# Compose starts the service with a caller's profile, and with no other: the
+# stub lists its services from compose/mail-screen.yml's profiles.
+test_compose_renders_the_mail_screen_with_gmail_triggers_only() {
+  added
+  local list
+  for list in cloudflared,google,lollo-gmail-triggers cloudflared,google,lollo-gmail-triggers,lollo-vault,lollo-news-radar; do
+    with_profiles "$list"
+    ctl compose alfred config --services
+    ok_rc
+    eq "$(grep -cx lollo-mail-screen "$OUT")" 1
+  done
+  for list in cloudflared cloudflared,google cloudflared,lollo-vault,lollo-news-radar,lollo-pipelock,lollo-browser; do
+    with_profiles "$list"
+    ctl compose alfred config --services
+    ok_rc
+    ! grep -qx lollo-mail-screen "$OUT" || fail "lollo-mail-screen rendered with $list"
+  done
+}
+
+test_the_mail_screen_overlay_has_exactly_the_callers_profiles() {
+  local callers yml
+  callers=$(. "$ROOT/lib/common.sh" && for e in "${SCREEN_SOURCES[@]}"; do echo "${e#* }"; done | sort | paste -sd,)
+  yml=$(sed -n 's/^ *profiles: *\[\(.*\)\]/\1/p' "$ROOT/compose/mail-screen.yml" | tr -d '" ' | tr , '\n' | sort | paste -sd,)
+  [[ -n $callers ]] || fail "no SCREEN_SOURCES"
+  eq "$yml" "$callers"
+  eq "$(grep -c '^ *profiles:' "$ROOT/compose/mail-screen.yml")" 1
+}
+
+# The overlay as written: hardened, nothing kept, the default network only, the
+# image's own user, no page, and the model reachable on the Docker host.
+test_the_mail_screen_overlay_is_hardened_and_keeps_nothing() {
+  local y=$ROOT/compose/mail-screen.yml l
+  for l in '    read_only: true' '    cap_drop: [ALL]' '    security_opt: ["no-new-privileges:true"]' '    mem_limit: 256m' \
+    '    pids_limit: 64' '      - default' '      - "host.docker.internal:host-gateway"' '      - /tmp'; do
+    grep -qxF -- "$l" "$y" || fail "compose/mail-screen.yml lacks: $l"
+  done
+  ! grep -qE '^ *(volumes|user|ports|expose|network_mode|privileged|cap_add|devices|labels):' "$y" || fail "compose/mail-screen.yml gives it more"
+  eq "$(sed -n '/^ *networks:/,/^ *[a-z_]*:/p' "$y" | grep -c '^ *- ')" 1
+  ! grep -qE 'COMPOSE_PROFILES|LOLLO_PROFILES|CF_ACCESS|PUBLIC_ORIGIN|NOTIFY_TOKEN|LOLLO_EXECUTOR_TOKEN' "$y" || fail "compose/mail-screen.yml passes more"
+  # shellcheck disable=SC2016 # the overlay's own text
+  grep -qF 'image: ${LOLLO_IMAGE_MAIL_SCREEN:-lollo-mail-screen:local}' "$y" || fail "no image variable"
+  ! grep -qF 'lollo-mail-screen' "$ROOT/lib/cloudflare.sh" "$ROOT/compose/landing.yml" || fail "the lollo host routes or lists the mail screen"
+}
+
+# What each overlay hands over: each caller's token only to it and the
+# service, the key only to the service, and Gmail triggers the service's URL.
+test_the_overlays_hand_each_screen_secret_only_to_its_holders() {
+  eq "$(grep -l 'SCREEN_TOKEN_GMAIL_TRIGGERS' "$ROOT"/compose/*.yml | xargs -n1 basename | paste -sd' ')" "gmail-triggers.yml mail-screen.yml"
+  eq "$(grep -l 'MAIL_SCREEN_' "$ROOT"/compose/*.yml | xargs -n1 basename | paste -sd' ')" "mail-screen.yml"
+  # shellcheck disable=SC2016 # the overlays' own text
+  grep -qxF '      SCREEN_TOKEN: ${SCREEN_TOKEN_GMAIL_TRIGGERS:-}' "$ROOT/compose/gmail-triggers.yml" || fail "Gmail triggers lacks its token"
+  grep -qxF '      SCREEN_URL: http://lollo-mail-screen:8000' "$ROOT/compose/gmail-triggers.yml" || fail "Gmail triggers lacks the URL"
+  local k
+  for k in SCREEN_TOKEN_GMAIL_TRIGGERS MAIL_SCREEN_URL MAIL_SCREEN_MODEL MAIL_SCREEN_API_KEY; do
+    grep -qxF "      $k: \${$k:-}" "$ROOT/compose/mail-screen.yml" || fail "the service lacks $k"
+  done
+  # shellcheck disable=SC2016 # the overlay's own text
+  grep -qxF '      MAIL_SCREEN_DAILY_CAP: ${MAIL_SCREEN_DAILY_CAP:-500}' "$ROOT/compose/mail-screen.yml" || fail "the service lacks its cap"
+}
+
+test_check_accepts_the_mail_screen_as_rendered() {
+  added
+  with_triggers
+  ctl check alfred
+  ok_rc
+  printf 'MAIL_SCREEN_URL=http://host.docker.internal:8000/v1\nMAIL_SCREEN_MODEL=local/judge-1\n' >>"$D/config.env"
+  echo 'MAIL_SCREEN_DAILY_CAP=40' >>"$D/stacks/alfred/stack.env"
+  screen_key sk-test-0123456789
+  ctl check alfred
+  ok_rc
+}
+
+# Made once per stack by add and up, whatever the profiles, never rotated; a
+# stack from before the screen gets its token on its first up.
+test_up_makes_the_screen_token_once() {
+  ctl add alfred alfred@example.com
+  ok_rc
+  local t
+  t=$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)
+  [[ $t =~ ^[0-9a-f]{64}$ ]] || fail "add made no token: $t"
+  ctl up alfred
+  ok_rc
+  eq "$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)" "$t"
+  ctl add hal hal@example.com
+  ok_rc
+  [[ $(senv hal SCREEN_TOKEN_GMAIL_TRIGGERS) =~ ^[0-9a-f]{64}$ && $(senv hal SCREEN_TOKEN_GMAIL_TRIGGERS) != "$t" ]] ||
+    fail "hal's token: $(senv hal SCREEN_TOKEN_GMAIL_TRIGGERS)"
+  with_triggers
+  sed -i '/^SCREEN_TOKEN_/d' "$D/stacks/alfred/stack.env"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: SCREEN_TOKEN_GMAIL_TRIGGERS is empty (run: lolloctl up alfred, which makes it once)"
+  ctl up alfred
+  ok_rc
+  t=$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)
+  [[ $t =~ ^[0-9a-f]{64}$ ]] || fail "up made no token: $t"
+  eq "$(grep -c '^SCREEN_TOKEN_GMAIL_TRIGGERS=' "$D/stacks/alfred/stack.env")" 1
+  [[ $t != "$(senv alfred NOTIFY_TOKEN_GMAIL_TRIGGERS)" && $t != "$(senv alfred LOLLO_EXECUTOR_TOKEN)" ]] || fail "the token is another's"
+  ctl up alfred
+  ok_rc
+  eq "$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)" "$t"
+  eq "$(stat -c %a "$D/stacks/alfred/stack.env")" 600
+  ctl check alfred
+  ok_rc
+}
+
+test_profiles_gives_an_older_stack_the_screen_token_before_checking() {
+  added
+  sed -i '/^SCREEN_TOKEN_/d' "$D/stacks/alfred/stack.env"
+  triggers_config
+  ctl profiles cloudflared,google,lollo-gmail-triggers
+  ok_rc
+  [[ $(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS) =~ ^[0-9a-f]{64}$ ]] || fail "no screen token"
+}
+
+# The settings come from config.env, a stack's own stack.env overriding them,
+# and reach Compose in its environment, lolloctl's values beating stack.env's
+# and the caller's shell.
+test_compose_passes_the_mail_screen_settings_stack_over_config() {
+  added
+  printf 'MAIL_SCREEN_URL=https://llm.example.com/v1\nMAIL_SCREEN_MODEL=judge-a\nMAIL_SCREEN_DAILY_CAP=300\n' >>"$D/config.env"
+  echo 'MAIL_SCREEN_MODEL=judge-b' >>"$D/stacks/alfred/stack.env"
+  MAIL_SCREEN_URL=https://evil.example MAIL_SCREEN_API_KEY=evil-key-123456 ctl compose alfred ps
+  ok_rc
+  grep -qxF 'MAIL_SCREEN_URL=https://llm.example.com/v1' "$T/compose-env.log" || fail "no URL: $(cat "$T/compose-env.log")"
+  grep -qxF 'MAIL_SCREEN_MODEL=judge-b' "$T/compose-env.log" || fail "not the stack's model: $(cat "$T/compose-env.log")"
+  grep -qxF 'MAIL_SCREEN_DAILY_CAP=300' "$T/compose-env.log" || fail "no cap"
+  ! grep -q 'evil' "$T/compose-env.log" || fail "the caller's shell reached Compose"
+  ! grep -q '^MAIL_SCREEN_API_KEY=' "$T/compose-env.log" || fail "a key without its file"
+}
+
+# The key goes from its file to Compose's environment: never in a command line
+# (docker's, env's or jq's), never into stack.env or config.env; and it renders
+# into the service only.
+test_the_screen_key_never_reaches_argv() {
+  local key=sk-screen-0123456789abcdef
+  added
+  with_triggers
+  screen_key "$key"
+  log_jq_argv
+  log_env_argv
+  ctl up alfred
+  ok_rc
+  ctl check alfred
+  ok_rc
+  ctl compose alfred config --format json
+  ok_rc
+  eq "$(jq -r "$SC.environment.MAIL_SCREEN_API_KEY" "$OUT")" "$key"
+  grep -qxF "MAIL_SCREEN_API_KEY=$key" "$T/compose-env.log" || fail "the key did not reach Compose's environment"
+  [[ -s $T/jq-argv.log ]] || fail "jq's arguments were not logged"
+  local f
+  for f in "$T/calls.log" "$T/argv.log" "$T/jq-argv.log" "$D/config.env" "$D/stacks/alfred/stack.env"; do
+    ! grep -qF -- "$key" "$f" || fail "the key is in $f"
+  done
+  [[ ! -f $T/env-argv.log ]] || ! grep -qF -- "$key" "$T/env-argv.log" || fail "the key is in env's arguments"
+}
+
+test_check_refuses_mail_screen_missing() {
+  screen_refused "del($SC)" \
+    "the lollo-gmail-triggers profile is on but lollo-mail-screen is not in the rendered config (compose/mail-screen.yml)"
+}
+
+test_check_refuses_mail_screen_not_hardened() {
+  screen_refused "del($SC.read_only)" "lollo-mail-screen must have read_only: true"
+  screen_refused "$SC.cap_drop = [\"NET_RAW\"]" "lollo-mail-screen must drop all capabilities"
+  screen_refused "$SC.cap_add = [\"NET_ADMIN\"]" "lollo-mail-screen must not set cap_add"
+  screen_refused "$SC.privileged = true" "lollo-mail-screen must not set privileged"
+  screen_refused "$SC.network_mode = \"service:app-server\"" "lollo-mail-screen must not set network_mode"
+  screen_refused "$SC.volumes_from = [\"searxng\"]" "lollo-mail-screen must not set volumes_from"
+  screen_refused "$SC.security_opt = []" "lollo-mail-screen must have no-new-privileges (compose/mail-screen.yml)"
+  screen_refused "del($SC.mem_limit)" "lollo-mail-screen must have a mem_limit and a pids_limit (compose/mail-screen.yml)"
+  screen_refused "del($SC.pids_limit)" "lollo-mail-screen must have a mem_limit and a pids_limit (compose/mail-screen.yml)"
+}
+
+test_check_refuses_mail_screen_as_root() {
+  local u
+  for u in 0 root 0:0 root:root; do
+    screen_refused "$SC.user = \"$u\"" "lollo-mail-screen must run as its image's non-root user (compose/mail-screen.yml)"
+  done
+}
+
+test_check_refuses_mail_screen_on_another_network() {
+  screen_refused "$SC.networks.agents = null" "lollo-mail-screen must be on the default network only (compose/mail-screen.yml)"
+  screen_refused "$SC.networks = {\"browser\": null}" "lollo-mail-screen must be on the default network only"
+}
+
+test_check_refuses_mail_screen_with_a_mount() {
+  screen_refused "$SC.volumes = [{\"type\":\"bind\",\"source\":\"/srv\",\"target\":\"/srv\"}]" "lollo-mail-screen must not mount host paths"
+  screen_refused "$SC.volumes = [{\"type\":\"volume\",\"source\":\"scratch\",\"target\":\"/data\"}]" \
+    "lollo-mail-screen must not mount anything; it keeps no mail (compose/mail-screen.yml)"
+}
+
+test_check_refuses_mail_screen_with_the_profile_lists() {
+  local k
+  for k in COMPOSE_PROFILES LOLLO_PROFILES; do
+    screen_refused "$SC.environment.$k = \"lollo-gmail-triggers\"" \
+      "lollo-mail-screen must not get COMPOSE_PROFILES or LOLLO_PROFILES; a profile change would recreate it"
+  done
+}
+
+test_check_refuses_mail_screen_a_caller_named_after_it() {
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  screen_refused "$SC.environment.SCREEN_TOKEN_MAIL_SCREEN = \"\${SCREEN_TOKEN_GMAIL_TRIGGERS}\"" \
+    "lollo-mail-screen must not get SCREEN_TOKEN_MAIL_SCREEN; no caller may be named after the service"
+}
+
+test_check_refuses_mail_screen_a_malformed_token() {
+  local v
+  for v in short "$(printf 'A%.0s' {1..64})" "$(printf 'a%.0s' {1..63})" "$(printf 'a%.0s' {1..65})"; do
+    teardown; setup
+    added
+    sed -i "s/^SCREEN_TOKEN_GMAIL_TRIGGERS=.*/SCREEN_TOKEN_GMAIL_TRIGGERS=$v/" "$D/stacks/alfred/stack.env"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: SCREEN_TOKEN_GMAIL_TRIGGERS must be 64 lowercase hex characters (delete the line and run: lolloctl up alfred)"
+  done
+}
+
+# Whatever the profiles: each token has one use.
+test_check_refuses_mail_screen_a_token_equal_to_another() {
+  added
+  sed -i "s/^SCREEN_TOKEN_GMAIL_TRIGGERS=.*/SCREEN_TOKEN_GMAIL_TRIGGERS=$(senv alfred LOLLO_EXECUTOR_TOKEN)/" "$D/stacks/alfred/stack.env"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: SCREEN_TOKEN_GMAIL_TRIGGERS must differ from LOLLO_EXECUTOR_TOKEN, which agents can read"
+  local k
+  for k in VAULT BROWSER GMAIL_TRIGGERS NEWS_RADAR; do
+    teardown; setup
+    added
+    sed -i "s/^SCREEN_TOKEN_GMAIL_TRIGGERS=.*/SCREEN_TOKEN_GMAIL_TRIGGERS=$(senv alfred "NOTIFY_TOKEN_$k")/" "$D/stacks/alfred/stack.env"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: SCREEN_TOKEN_GMAIL_TRIGGERS must differ from NOTIFY_TOKEN_$k; each token has one use"
+  done
+}
+
+# Two callers with one token: SCREEN_SOURCES has one caller today, so the test
+# gives it a second in the test's copy.
+test_check_refuses_mail_screen_equal_caller_tokens() {
+  added
+  sed -i "s/^SCREEN_SOURCES=.*/SCREEN_SOURCES=('GMAIL_TRIGGERS lollo-gmail-triggers' 'OUTLOOK lollo-outlook')/" "$H/lib/common.sh"
+  echo "SCREEN_TOKEN_OUTLOOK=$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)" >>"$D/stacks/alfred/stack.env"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: SCREEN_TOKEN_OUTLOOK and SCREEN_TOKEN_GMAIL_TRIGGERS are equal; each caller needs its own"
+}
+
+# Whatever the profiles: a token in the app-server would let agents screen as
+# Gmail triggers, on the stack's model budget.
+test_check_refuses_mail_screen_a_token_outside_its_holders_whatever_the_profiles() {
+  local c svc edit
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  for c in \
+    'app-server|.services["app-server"].environment.SCREEN_TOKEN = "${SCREEN_TOKEN_GMAIL_TRIGGERS}"' \
+    'bff|.services.bff.command = ["--token", "${SCREEN_TOKEN_GMAIL_TRIGGERS}"]' \
+    'landing|.services.landing = {"environment": {"X": "Bearer ${SCREEN_TOKEN_GMAIL_TRIGGERS}"}}' \
+    'lollo-news-radar|.services["lollo-news-radar"] = {"labels": {"t": "${SCREEN_TOKEN_GMAIL_TRIGGERS}"}}'; do
+    IFS='|' read -r svc edit <<<"$c"
+    teardown; setup
+    added
+    config_edit "$edit"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: $svc hold(s) SCREEN_TOKEN_GMAIL_TRIGGERS; only lollo-mail-screen and lollo-gmail-triggers may"
+  done
+}
+
+# The key, by name in any other service's environment, or by value anywhere
+# in its config, whatever the profiles.
+test_check_refuses_mail_screen_a_key_in_another_service() {
+  local s
+  for s in app-server lollo-gmail-triggers; do
+    # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+    screen_refused ".services[\"$s\"].environment.MAIL_SCREEN_API_KEY = \"\${MAIL_SCREEN_API_KEY}\"" \
+      "$s get(s) MAIL_SCREEN_API_KEY; only lollo-mail-screen may"
+  done
+  teardown; setup
+  added
+  screen_key sk-screen-0123456789abcdef
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  config_edit '.services.bff.environment = {"OPENAI_API_KEY": "${MAIL_SCREEN_API_KEY}"}'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: bff hold(s) the mail screen's model key; only lollo-mail-screen may"
+}
+
+test_check_refuses_mail_screen_a_key_file_others_can_read() {
+  added
+  with_triggers
+  screen_key sk-screen-0123456789abcdef
+  chmod 644 "$D/.secrets/mail-screen-api-key"
+  ctl check alfred
+  bad_rc
+  out_has "the mail screen's key file must be mode 600 (chmod 600 $D/.secrets/mail-screen-api-key)"
+  teardown; setup
+  added
+  with_triggers
+  screen_key 'two words'
+  ctl check alfred
+  bad_rc
+  out_has "$D/.secrets/mail-screen-api-key must hold the key alone, on one line, without spaces"
+}
+
+test_check_refuses_mail_screen_bad_settings() {
+  local c k v
+  for c in 'MAIL_SCREEN_URL|ftp://x.example|must be an http:// or https:// URL' \
+    'MAIL_SCREEN_URL|host.docker.internal:8000|must be an http:// or https:// URL' \
+    'MAIL_SCREEN_MODEL|two words|must be a model name without spaces' \
+    'MAIL_SCREEN_DAILY_CAP|0|must be a whole number from 1' \
+    'MAIL_SCREEN_DAILY_CAP|lots|must be a whole number from 1'; do
+    IFS='|' read -r k v c <<<"$c"
+    teardown; setup
+    added
+    with_triggers
+    echo "$k=$v" >>"$D/stacks/alfred/stack.env"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: $k $c"
+  done
+  # A setting only matters with a caller on.
+  teardown; setup
+  added
+  echo 'MAIL_SCREEN_DAILY_CAP=lots' >>"$D/config.env"
+  ctl check alfred
+  ok_rc
 }
 
 # ── users ────────────────────────────────────────────────────────────────────
@@ -7528,7 +7906,7 @@ test_compose_adds_the_doc_tools_overlay_and_its_values_only_with_the_profile() {
   with_docs
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
   log_has "docker-env DOC_TOOLS_NETWORK=lollo-doc-tools-alfred DOC_TOOLS_VOLUME=lollo-doc-tools-$(docs_tag)"
   grep -q '^DOC_TOOLS' "$D/stacks/alfred/stack.env" && fail "doc-tools values written to stack.env"
   true
@@ -7544,7 +7922,7 @@ test_up_with_doc_tools_builds_creates_and_connects_before_reporting() {
   log_has "docker network create --internal --label lollo.doc-tools.stack=alfred lollo-doc-tools-alfred"
   log_has "docker network connect --alias gotenberg lollo-doc-tools-alfred gotenberg-id"
   # The network exists before the app-server joins it, and Gotenberg joins after.
-  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
+  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
     fail "the network was created after compose up"
   (($(line_of "-p lollo_shared") > $(line_of "up -d --no-build --pull missing --remove-orphans"))) || fail "gotenberg started before the stack"
 }
@@ -8815,7 +9193,7 @@ test_compose_always_merges_the_code_editor_overlay() {
   added
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml --env-file"
 }
 
 test_profiles_routes_the_code_editor_and_lists_it_on_the_landing_page() {

@@ -1,5 +1,6 @@
 """Logging to stdout. Nothing here logs email content: subjects and senders stay
-in /data, and bodies are never fetched."""
+in /data, and bodies are fetched only with screening on, for the mail screen,
+and never logged. Screening logs message ids, levels, codes and outcomes."""
 
 from __future__ import annotations
 

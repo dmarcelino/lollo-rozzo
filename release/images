@@ -16,4 +16,5 @@ browser             browser/service     lollo-common  lollo-browser
 browser-engine      browser/engine      -              lollo-browser-engine
 notifications       notifications       lollo-common  lollo-notifications
 mini-apps           mini-apps           lollo-common  lollo-mini-apps
+mail-screen         mail-screen         lollo-common  lollo-mail-screen
 backup              backup              -              -

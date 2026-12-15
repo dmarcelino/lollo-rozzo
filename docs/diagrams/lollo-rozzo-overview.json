@@ -600,6 +600,34 @@
       ]
     },
     {
+      "id": "mail-screen",
+      "type": "backend",
+      "label": "lollo-mail-screen",
+      "sublabel": "no page, no volume",
+      "pos": [
+        1050,
+        1000
+      ],
+      "size": [
+        130,
+        62
+      ]
+    },
+    {
+      "id": "screen-model",
+      "type": "external",
+      "label": "operator's model",
+      "sublabel": "MAIL_SCREEN_URL",
+      "pos": [
+        1050,
+        1120
+      ],
+      "size": [
+        130,
+        62
+      ]
+    },
+    {
       "id": "state",
       "type": "database",
       "label": "stacks/<name>/state",
@@ -937,6 +965,16 @@
       "from": "cloudflared",
       "to": "mini-apps",
       "label": "apps host; /mini-apps/"
+    },
+    {
+      "from": "gmail",
+      "to": "mail-screen",
+      "label": "/screen/v1/check, own token"
+    },
+    {
+      "from": "mail-screen",
+      "to": "screen-model",
+      "label": "direct, not pipelock"
     }
   ],
   "cards": [
@@ -958,6 +996,7 @@
         "lollo-notifications alone holds the lollo's push key; the vault, the browser, Gmail triggers, News Radar and Mini Apps each send through it with a token only they and it hold, never the app-server (only the vault's and the browser's drawn).",
         "The code editor runs nothing agents wrote; its terminals are SSH sessions into the shell, which is no stronger than an agent.",
         "lollo-mini-apps runs agent-written apps in sandboxed frames on its own host, whose Access lets in any Google account or one-time PIN; it decides per app who sees what, and anyone may ask for access. Its owners manage the apps under /mini-apps/ on the lollo host, on a second listener that serves no app. Agents reach its /mcp over agents (not drawn), for code only, never data or sharing.",
+        "lollo-mail-screen (no page, no route) answers Gmail triggers, which posts each email with a token only they hold, with a level and reason codes, never text from the email. It calls the operator's model, any OpenAI-compatible endpoint (host.docker.internal for one on the Docker host), directly, not through lollo-pipelock. Detection, not a boundary.",
         "With lollo-pipelock, the app-server's namespace is on internal networks only and lollo-pipelock is its one way out, SSH included; the browser's engine leaves only through its own pipelock, which reaches no private host.",
         "lollo-news-radar fetches public websites through lollo-pipelock, public addresses only (not drawn).",
         "lollo-outlook calls Microsoft Graph directly, never through pipelock (not drawn).",
@@ -979,6 +1018,7 @@
       "title": "Profiles",
       "items": [
         "lollo-*: this repo's extras; lollo starts with any lollo page profile, lollo-notifications with any sender's (lollo-vault, lollo-browser, lollo-gmail-triggers, lollo-news-radar, lollo-mini-apps). lollo-browser needs lollo-pipelock.",
+        "lollo-mail-screen has no profile of its own: it runs with lollo-gmail-triggers, on the default network only, read-only and with no volume.",
         "search (searxng, ddg-mcp), google (google-mcp), cloudflared (required): upstream's.",
         "Not drawn: channel-gateway (upstream's telegram profile, refused with lollo-pipelock until its client follows the proxy), which also shares the app-server's namespace."
       ]

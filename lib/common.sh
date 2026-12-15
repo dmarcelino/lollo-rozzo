@@ -156,6 +156,8 @@ config_file() { printf '%s/config.env' "$LOLLO_DATA"; }
 upstream_root() { printf '%s/upstream' "$LOLLO_DATA"; }
 upstream_dir() { printf '%s/%s' "$(upstream_root)" "$(cfg LETTUCE_REF)"; }
 token_file() { printf '%s/.secrets/cloudflare-api-token' "$LOLLO_DATA"; }
+# The mail screen's model key, beside the Cloudflare token (mail_screen_key).
+mail_screen_key_file() { printf '%s/.secrets/mail-screen-api-key' "$LOLLO_DATA"; }
 stack_dir() { printf '%s/stacks/%s' "$LOLLO_DATA" "$1"; }
 stack_env() { printf '%s/stacks/%s/stack.env' "$LOLLO_DATA" "$1"; }
 stacks_conf() { printf '%s/stacks.conf' "$LOLLO_DATA"; }
@@ -658,8 +660,9 @@ expand_targets() {
 }
 
 # ── compose ──────────────────────────────────────────────────────────────────
-# compose NAME ARGS... -> docker compose for one stack. `env -i` keeps variables
-# exported in the caller's shell from overriding stack.env, and the explicit
+# compose NAME ARGS... -> docker compose for one stack. An environment of
+# compose_env's own (like `env -i`) keeps variables exported in the caller's
+# shell from overriding stack.env, and the explicit
 # --env-file stops Compose from reading any upstream/docker/.env.
 compose() { compose_env "$(stack_env "$1")" "$@"; }
 
@@ -798,7 +801,7 @@ deny_hosts() {
 # compose_env ENV_FILE NAME ARGS... -> `compose`, reading ENV_FILE in place of
 # the stack's stack.env (check_stack renders a profile list before it is written)
 compose_env() {
-  local env_file=$1 name=$2 up profiles img direct deny extra=() vars=()
+  local env_file=$1 name=$2 up profiles img direct deny key k extra=() vars=()
   shift 2
   up=$(upstream_dir)
   profiles=$(env_get "$env_file" COMPOSE_PROFILES)
@@ -833,26 +836,44 @@ compose_env() {
     extra+=(-f "$LOLLO_HOME/compose/doc-tools.yml")
     vars+=(DOC_TOOLS_NETWORK="$(doc_tools_network "$name")" DOC_TOOLS_VOLUME="$(doc_tools_volume)")
   fi
-  env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} "${vars[@]}" \
-    docker compose -p "lollo-$name" \
-    --project-directory "$up/docker" \
-    -f "$up/docker/compose.yml" \
-    -f "$LOLLO_HOME/compose/hardening.yml" \
-    -f "$LOLLO_HOME/compose/multi.yml" \
-    -f "$LOLLO_HOME/compose/networks.yml" \
-    -f "$LOLLO_HOME/compose/vault.yml" \
-    -f "$LOLLO_HOME/compose/gmail-triggers.yml" \
-    -f "$LOLLO_HOME/compose/news-radar.yml" \
-    -f "$LOLLO_HOME/compose/mini-apps.yml" \
-    -f "$LOLLO_HOME/compose/pipelock.yml" \
-    -f "$LOLLO_HOME/compose/code-server.yml" \
-    -f "$LOLLO_HOME/compose/outlook.yml" \
-    -f "$LOLLO_HOME/compose/browser.yml" \
-    -f "$LOLLO_HOME/compose/notifications.yml" \
-    -f "$LOLLO_HOME/compose/landing.yml" \
-    "${extra[@]}" \
-    --env-file "$env_file" \
-    "$@"
+  # The mail screen's model (compose/mail-screen.yml): the stack's own setting,
+  # else config.env's, and the key from its file, on every call, whatever the
+  # profiles, so no call renders the service differently and recreates it.
+  for k in "${MAIL_SCREEN_SETTINGS[@]}"; do
+    vars+=("$k=$(mail_screen_setting "$env_file" "$k")")
+  done
+  key=$(mail_screen_key) || exit 1
+  # Like `env -i`: Compose gets only these variables, so the caller's shell
+  # cannot override stack.env. Exported by the subshell, not passed as `env`'s
+  # arguments, so the model key never shows in a command line.
+  (
+    while IFS= read -r k; do export -n "${k?}"; done < <(compgen -e)
+    while read -r _ _ k; do export -nf "${k?}"; done < <(declare -Fx)
+    export PATH HOME
+    [[ -z ${DOCKER_HOST:-} ]] || export DOCKER_HOST
+    for k in "${vars[@]}"; do export "${k?}"; done
+    [[ -z $key ]] || export MAIL_SCREEN_API_KEY="$key"
+    exec docker compose -p "lollo-$name" \
+      --project-directory "$up/docker" \
+      -f "$up/docker/compose.yml" \
+      -f "$LOLLO_HOME/compose/hardening.yml" \
+      -f "$LOLLO_HOME/compose/multi.yml" \
+      -f "$LOLLO_HOME/compose/networks.yml" \
+      -f "$LOLLO_HOME/compose/vault.yml" \
+      -f "$LOLLO_HOME/compose/gmail-triggers.yml" \
+      -f "$LOLLO_HOME/compose/news-radar.yml" \
+      -f "$LOLLO_HOME/compose/mini-apps.yml" \
+      -f "$LOLLO_HOME/compose/pipelock.yml" \
+      -f "$LOLLO_HOME/compose/code-server.yml" \
+      -f "$LOLLO_HOME/compose/outlook.yml" \
+      -f "$LOLLO_HOME/compose/browser.yml" \
+      -f "$LOLLO_HOME/compose/notifications.yml" \
+      -f "$LOLLO_HOME/compose/mail-screen.yml" \
+      -f "$LOLLO_HOME/compose/landing.yml" \
+      "${extra[@]}" \
+      --env-file "$env_file" \
+      "$@"
+  )
 }
 
 # compose_shared ARGS... -> docker compose for the host's shared services
@@ -1090,6 +1111,59 @@ ensure_notify_secrets() {
   done
 }
 
+# SCREEN_SOURCES: the callers of the mail screen, "<SOURCE> <service>": each has
+# its own token, stack.env's SCREEN_TOKEN_<SOURCE>, which only that Compose
+# service and SCREEN_SERVICE get. compose/mail-screen.yml's profiles are the
+# callers' (a test keeps the two in step).
+SCREEN_SOURCES=('GMAIL_TRIGGERS lollo-gmail-triggers')
+# The mail screen: the only service with every caller's token and the model key.
+# Compose runs it whenever a caller's profile is on.
+SCREEN_SERVICE='lollo-mail-screen'
+# The operator's model for the mail screen: config.env's for every stack, a
+# stack.env's own for that stack (mail_screen_setting). compose_env passes them.
+MAIL_SCREEN_SETTINGS=(MAIL_SCREEN_URL MAIL_SCREEN_MODEL MAIL_SCREEN_DAILY_CAP)
+
+# ensure_screen_tokens NAME -> gives the stack, once, a token per caller of the
+# mail screen (SCREEN_TOKEN_<SOURCE>, which only that service and the caller
+# get), whatever the profiles, so a caller turned on later finds its own. Made
+# only when missing, into stack.env, never argv, and never rotated by lolloctl;
+# to replace one, delete its line and run `lolloctl up`.
+ensure_screen_tokens() {
+  local f e src
+  f=$(stack_env "$1")
+  for e in "${SCREEN_SOURCES[@]}"; do
+    src=${e%% *}
+    [[ -n $(env_get "$f" "SCREEN_TOKEN_$src") ]] ||
+      env_set "$f" "SCREEN_TOKEN_$src" "$(openssl rand -hex 32)"
+  done
+}
+
+# mail_screen_setting ENV_FILE KEY -> one of MAIL_SCREEN_SETTINGS: ENV_FILE's
+# own value when it has one, else config.env's, maybe empty
+mail_screen_setting() {
+  local v
+  v=$(env_get "$1" "$2")
+  [[ -n $v ]] || v=$(cfg "$2")
+  printf '%s' "$v"
+}
+
+# mail_screen_key -> the mail screen's model key, from mail_screen_key_file,
+# without its trailing newline; nothing when the file is missing or empty (a
+# model server without a key). Dies when the file is readable by others or is
+# not one line of printable characters. compose_env exports it as
+# MAIL_SCREEN_API_KEY to Compose, never in argv or stack.env; only
+# compose/mail-screen.yml uses it.
+mail_screen_key() {
+  local f key
+  f=$(mail_screen_key_file)
+  [[ -f $f ]] || return 0
+  [[ $(file_mode "$f") == 600 ]] || die "the mail screen's key file must be mode 600 (chmod 600 $f)"
+  key=$(<"$f")
+  key=${key%$'\r'}
+  [[ $key =~ ^[[:graph:]]*$ ]] || die "$f must hold the key alone, on one line, without spaces"
+  printf '%s' "$key"
+}
+
 # BROWSER_SECRET_RE: the engine's secret, base64url. It is the path of the
 # engine's control WebSocket, and its first 8 characters the display's password.
 BROWSER_SECRET_RE='^[A-Za-z0-9_-]{43,}$'
@@ -1293,6 +1367,7 @@ check_stack() {
   # Whatever the profiles: the tokens are made either way, and a sender turned
   # on later must find its own the only one it holds.
   check_notify_secrets "$name" "$rendered" "$f"
+  check_screen_secrets "$name" "$rendered" "$f"
   if has_profile "$profiles" lollo-vault; then
     check_sidecar "$name" "$rendered" lollo-vault lollo-vault compose/vault.yml
   fi
@@ -1322,6 +1397,10 @@ check_stack() {
   k=$(notify_profiles "$profiles")
   if [[ -n $k ]]; then
     check_notifications "$name" "$rendered" "${k%%,*}"
+  fi
+  k=$(screen_profiles "$profiles")
+  if [[ -n $k ]]; then
+    check_mail_screen "$name" "$rendered" "${k%%,*}" "$f"
   fi
   k=$(lollo_profiles "$profiles")
   if [[ -n $k ]]; then
@@ -1686,6 +1765,99 @@ check_notifications() {
   # The service takes each NOTIFY_TOKEN_<SOURCE> as a sender; its own name is reserved.
   jq -e '(.environment // {}) | has("NOTIFY_TOKEN_NOTIFICATIONS") | not' <<<"$svc" >/dev/null ||
     die "$name: $s must not get NOTIFY_TOKEN_NOTIFICATIONS; no sender may be named after the service (compose/notifications.yml)"
+}
+
+# screen_profiles PROFILES -> the mail screen's callers' profiles in PROFILES,
+# comma-separated: with any of them on, Compose runs the mail screen
+screen_profiles() {
+  local e list=''
+  for e in "${SCREEN_SOURCES[@]}"; do
+    has_profile "$1" "${e#* }" && list+=${list:+,}${e#* }
+  done
+  printf '%s\n' "$list"
+}
+
+# check_screen_secrets NAME RENDERED ENV_FILE -> whatever the profiles, each
+# caller's token (SCREEN_TOKEN_<SOURCE>) is 64 lowercase hex characters, unlike
+# every other caller's, LOLLO_EXECUTOR_TOKEN (which agents can read) and every
+# NOTIFY_TOKEN_<SOURCE>; no service but SCREEN_SERVICE and that caller holds a
+# token's value anywhere in its rendered config; and no service but
+# SCREEN_SERVICE gets the model key, by name in its environment or, for a key
+# of 8 characters or more, by value anywhere in its config. A token in the
+# app-server would let agents spend the stack's model budget as that caller;
+# the key, call the model on the operator's account.
+check_screen_secrets() {
+  local name=$1 rendered=$2 f=$3 e src svc v k seen=()
+  for e in "${SCREEN_SOURCES[@]}"; do
+    src=${e%% *}
+    v=$(env_get "$f" "SCREEN_TOKEN_$src")
+    [[ -n $v ]] || die "$name: SCREEN_TOKEN_$src is empty (run: lolloctl up $name, which makes it once)"
+    [[ $v =~ ^[0-9a-f]{64}$ ]] ||
+      die "$name: SCREEN_TOKEN_$src must be 64 lowercase hex characters (delete the line and run: lolloctl up $name)"
+    [[ $v != "$(env_get "$f" LOLLO_EXECUTOR_TOKEN)" ]] ||
+      die "$name: SCREEN_TOKEN_$src must differ from LOLLO_EXECUTOR_TOKEN, which agents can read (delete the line and run: lolloctl up $name)"
+    for k in "${NOTIFY_SOURCES[@]}"; do
+      [[ $v != "$(env_get "$f" "NOTIFY_TOKEN_${k%% *}")" ]] ||
+        die "$name: SCREEN_TOKEN_$src must differ from NOTIFY_TOKEN_${k%% *}; each token has one use (delete the line and run: lolloctl up $name)"
+    done
+    for k in "${seen[@]}"; do
+      [[ $v != "${k#* }" ]] ||
+        die "$name: SCREEN_TOKEN_$src and SCREEN_TOKEN_${k%% *} are equal; each caller needs its own (delete one line and run: lolloctl up $name)"
+    done
+    seen+=("$src $v")
+  done
+  for e in "${seen[@]}"; do
+    src=${e%% *} v=${e#* }
+    svc=$(printf '%s\n' "${SCREEN_SOURCES[@]}" | awk -v s="$src" '$1 == s { print $2 }')
+    k=$(holders "$rendered" "$v" "$SCREEN_SERVICE" "$svc")
+    [[ -z $k ]] || die "$name: $k hold(s) SCREEN_TOKEN_$src; only $SCREEN_SERVICE and $svc may (compose/mail-screen.yml)"
+  done
+  k=$(jq -r --arg s "$SCREEN_SERVICE" '[.services | to_entries[] | select(.key != $s)
+    | select((.value.environment // {}) | has("MAIL_SCREEN_API_KEY")) | .key] | join(", ")' <<<"$rendered")
+  [[ -z $k ]] || die "$name: $k get(s) MAIL_SCREEN_API_KEY; only $SCREEN_SERVICE may (compose/mail-screen.yml)"
+  v=$(mail_screen_key) || exit 1
+  if ((${#v} >= 8)); then
+    k=$(holders "$rendered" "$v" "$SCREEN_SERVICE")
+    [[ -z $k ]] || die "$name: $k hold(s) the mail screen's model key; only $SCREEN_SERVICE may (compose/mail-screen.yml)"
+  fi
+}
+
+# check_mail_screen NAME RENDERED PROFILE ENV_FILE -> the mail screen, on while
+# PROFILE (or another caller's) is, keeps what compose/mail-screen.yml gives it:
+# a hardened sidecar (check_sidecar) with no-new-privileges and memory and
+# process limits, the image's non-root user, on the default network only, with
+# no volume or host path at all, never given the profile lists (a profile change
+# would recreate it) nor a token for a caller named after itself; and the
+# stack's model settings (mail_screen_setting) are well formed: an http(s) URL
+# and a model name without spaces, or none, and a positive daily cap.
+check_mail_screen() {
+  local name=$1 rendered=$2 f=$4 s=$SCREEN_SERVICE svc v
+  check_sidecar "$name" "$rendered" "$3" "$s" compose/mail-screen.yml
+  svc=$(jq -c --arg s "$s" '.services[$s]' <<<"$rendered")
+  jq -e '(.security_opt // []) | any(. == "no-new-privileges:true" or . == "no-new-privileges" or . == "no-new-privileges=true")' <<<"$svc" >/dev/null ||
+    die "$name: $s must have no-new-privileges (compose/mail-screen.yml)"
+  jq -e '((.mem_limit // "0") | tostring | . != "0" and . != "") and ((.pids_limit // 0) | tonumber > 0)' <<<"$svc" >/dev/null ||
+    die "$name: $s must have a mem_limit and a pids_limit (compose/mail-screen.yml)"
+  jq -e '(.user // "") | tostring | test("^(0|root)(:.*)?$") | not' <<<"$svc" >/dev/null ||
+    die "$name: $s must run as its image's non-root user (compose/mail-screen.yml)"
+  jq -e '(.networks // {"default": null} | keys) == ["default"]' <<<"$svc" >/dev/null ||
+    die "$name: $s must be on the default network only (compose/mail-screen.yml)"
+  jq -e '[(.volumes // [])[] | select(.type != "tmpfs")] | length == 0' <<<"$svc" >/dev/null ||
+    die "$name: $s must not mount anything; it keeps no mail (compose/mail-screen.yml)"
+  jq -e '(.environment // {}) | has("COMPOSE_PROFILES") or has("LOLLO_PROFILES") | not' <<<"$svc" >/dev/null ||
+    die "$name: $s must not get COMPOSE_PROFILES or LOLLO_PROFILES; a profile change would recreate it (compose/mail-screen.yml)"
+  # The service takes each SCREEN_TOKEN_<SOURCE> as a caller; its own name is reserved.
+  jq -e '(.environment // {}) | has("SCREEN_TOKEN_MAIL_SCREEN") | not' <<<"$svc" >/dev/null ||
+    die "$name: $s must not get SCREEN_TOKEN_MAIL_SCREEN; no caller may be named after the service (compose/mail-screen.yml)"
+  v=$(mail_screen_setting "$f" MAIL_SCREEN_URL)
+  [[ -z $v || $v =~ ^https?://[^[:space:]]+$ ]] ||
+    die "$name: MAIL_SCREEN_URL must be an http:// or https:// URL, not '$(printable "$v")' (config.env, or the stack's stack.env)"
+  v=$(mail_screen_setting "$f" MAIL_SCREEN_MODEL)
+  [[ $v =~ ^[[:graph:]]*$ ]] ||
+    die "$name: MAIL_SCREEN_MODEL must be a model name without spaces, not '$(printable "$v")' (config.env, or the stack's stack.env)"
+  v=$(mail_screen_setting "$f" MAIL_SCREEN_DAILY_CAP)
+  [[ -z $v || $v =~ ^[1-9][0-9]{0,6}$ ]] ||
+    die "$name: MAIL_SCREEN_DAILY_CAP must be a whole number from 1, not '$(printable "$v")' (config.env, or the stack's stack.env)"
 }
 
 # check_news_radar NAME RENDERED -> the News Radar service keeps what

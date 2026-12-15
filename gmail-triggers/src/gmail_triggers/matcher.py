@@ -21,7 +21,9 @@ from .config import MAX_SUBJECT
 IGNORED_LABELS = frozenset({"SENT", "DRAFT", "SPAM", "TRASH"})
 # Gmail's own Authentication-Results carry this authserv-id.
 GOOGLE_AUTHSERV_ID = "mx.google.com"
-ADDRESS = re.compile(r"[^@\s\"'<>(),;:\\\[\]]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z0-9-]{2,63}")
+# The same pattern as lollo_common.mailscreen.ADDRESS, whose longest match is its
+# MAX_ADDRESS: a sender or Reply-To read here always fits a screen request.
+ADDRESS = re.compile(r"[^@\s\"'<>(),;:\\\[\]]{1,64}@[A-Za-z0-9.-]{1,191}\.[A-Za-z0-9-]{2,63}")
 
 
 @dataclass(frozen=True)
