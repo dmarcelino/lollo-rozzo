@@ -5,6 +5,7 @@ something. Every case was compared with Chrome: {X} is the text in question."""
 import time
 
 import pytest
+from lollo_common import mailtext
 from lollo_common.mailscreen import Part
 from lollo_common.mailtext import parse_html
 
@@ -308,6 +309,29 @@ def test_text_a_browser_shows_counts_as_shown(name):
     assert X in visible and X not in hidden
 
 
+def seconds(html: str) -> float:
+    """The processor time to read `html`, the best of three, with nothing cached."""
+    times = []
+    for _ in range(3):
+        for value in vars(mailtext).values():
+            if hasattr(value, "cache_clear"):
+                value.cache_clear()
+        start = time.process_time()
+        parse_html(html, forward=False)
+        times.append(time.process_time() - start)
+    return min(times)
+
+
+def assert_linear(build):
+    """Four times the email takes about four times as long, on any machine; with
+    quadratic work, sixteen times. `build(n)` gives an email about n characters long."""
+    quarter, full = build(16_384), build(65_536)
+    assert 3 < len(full) / len(quarter) < 5
+    took = seconds(full)
+    assert took < 5
+    assert took < 8 * seconds(quarter) + 0.05  # a few milliseconds say nothing
+
+
 @pytest.mark.parametrize(
     "piece",
     [
@@ -341,62 +365,51 @@ def test_text_a_browser_shows_counts_as_shown(name):
     ],
 )
 def test_hostile_markup_is_read_in_linear_time(piece):
-    html = (piece * (65536 // len(piece) + 1))[:65536]
-    start = time.perf_counter()
-    parse_html(html, forward=False)
-    assert time.perf_counter() - start < 0.5
+    assert_linear(lambda n: (piece * (n // len(piece) + 1))[:n])
 
 
-@pytest.mark.parametrize(
-    "html",
-    [
-        "".join(f'<b class="{i}">' for i in range(600)) + "<p></p>" * 8000,
-        "".join(f'<b class="{i}">' for i in range(200)) + "<div>" * 300 + "</b><b>" * 7500,
-        "<b><div>" * 250 + "</b>" * 12000,
-    ],
-)
-def test_formatting_tags_kept_open_are_read_in_linear_time(html):
-    start = time.perf_counter()
-    parse_html(html[:65536], forward=False)
-    assert time.perf_counter() - start < 0.5
+def numbered(form: str, count: int) -> str:
+    return "".join(form.replace("N", f"{i:03x}") for i in range(count))
 
 
-@pytest.mark.parametrize(
-    "html",
-    [
-        ("<!--[if " + "1" * 28 + "x-->") * 8,
-        "<!--[if mso]>" + " " * 40_000 + "x-->",
-        "<?xml" + " " * 40_000 + "x?>",
-        f'<p style="font:a{" " * 60_000}b">',
-        f'<p style="color:a{" " * 60_000}b">',
-        f'<p style="color:a{chr(160) * 60_000}b">',
-        "<!--[if " + "1" * 60_000 + "x-->",
-        "<!--[if " + "mso" * 20_000 + "x-->",
-        "<style>"
-        + "".join(f".a{{color:#{i:03x};background:#{i:03x}0}}" for i in range(1500))
-        + "</style>"
-        + '<p class="a">' * 1500,
-        "<style>.a{color:#222;color:#111;background:#ffffff80;background:#eeeeee80}</style>" + '<b class="a">' * 5000,
-        "<style>"
-        + "".join(f".{a}{b}{c}{{top:0}}" for a in "aA" for b in "aA" for c in "aA") * 300
-        + "</style>"
-        + '<p class="aaa AAA">' * 2000,
-        '<p style="background:' + "a(" * 30_000 + '">',
-        '<p style="background:' + "repeat " * 8_000 + 'x">',
-        '<p style="background:' + "padding-box " * 5_000 + 'x">',
-        '<p style="left:' + "1" * 60_000 + '_">',
-        "<style>" + "a>" * 30_000 + "{}</style>",
-        "<style>" + "/*" * 30_000 + "</style>",
-    ],
-)
-def test_odd_markup_is_matched_in_linear_time(html):
-    start = time.perf_counter()
-    parse_html(html, forward=False)
-    assert time.perf_counter() - start < 0.5
+CASES = "".join(f".{a}{b}{c}{{top:0}}" for a in "aA" for b in "aA" for c in "aA")
+
+# Each gives an email about n characters long. How deep tags nest is fixed, near
+# what costs most: work for each open tag is bounded by the reader's depth limit.
+ODD = {
+    "open_formatting_and_paragraphs": lambda n: (numbered('<b class="N">', 600) + "<p></p>" * n)[:n],
+    "open_formatting_and_end_tags": lambda n: (numbered('<b class="N">', 200) + "<div>" * 300 + "</b><b>" * n)[:n],
+    "end_tags_of_formatting_around_blocks": lambda n: ("<b><div>" * 250 + "</b>" * n)[:n],
+    "conditions_of_digits": lambda n: ("<!--[if " + "1" * 28 + "x-->") * (n // 40),
+    "a_condition_of_digits": lambda n: "<!--[if " + "1" * n + "x-->",
+    "a_condition_of_names": lambda n: "<!--[if " + "mso" * (n // 3) + "x-->",
+    "a_condition_and_spaces": lambda n: "<!--[if mso]>" + " " * n + "x-->",
+    "an_xml_line_of_spaces": lambda n: "<?xml" + " " * n + "x?>",
+    "a_font_of_spaces": lambda n: f'<p style="font:a{" " * n}b">',
+    "a_colour_of_spaces": lambda n: f'<p style="color:a{" " * n}b">',
+    "a_colour_of_no_break_spaces": lambda n: f'<p style="color:a{chr(160) * n}b">',
+    "many_colours_for_one_class": lambda n: (
+        "<style>" + numbered(".a{color:#N;background:#N0}", n // 40) + "</style>" + '<p class="a">' * (n // 40)
+    ),
+    "translucent_colours_in_each_other": lambda n: (
+        "<style>.a{color:#222;color:#111;background:#ffffff80;background:#eeeeee80}</style>"
+        + '<b class="a">' * (n // 13)
+    ),
+    "classes_that_differ_in_case": lambda n: (
+        "<style>" + CASES * (n // 220) + "</style>" + '<p class="aaa AAA">' * (n // 33)
+    ),
+    "many_rules_for_one_class": lambda n: (
+        "<style>" + ".a{top:0}" * (n // 19) + "</style>" + '<p class="a">' * (n // 26)
+    ),
+    "a_background_of_brackets": lambda n: '<p style="background:' + "a(" * (n // 2) + '">',
+    "a_background_of_repeats": lambda n: '<p style="background:' + "repeat " * (n // 7) + 'x">',
+    "a_background_of_boxes": lambda n: '<p style="background:' + "padding-box " * (n // 12) + 'x">',
+    "an_offset_of_digits": lambda n: '<p style="left:' + "1" * n + '_">',
+    "a_long_selector": lambda n: "<style>" + "a>" * (n // 2) + "{}</style>",
+    "a_sheet_of_open_comments": lambda n: "<style>" + "/*" * (n // 2) + "</style>",
+}
 
 
-def test_many_rules_for_one_class_are_read_in_linear_time():
-    html = "<style>" + ".a{top:0}" * 3500 + "</style>" + '<p class="a">' * 2500
-    start = time.perf_counter()
-    parse_html(html, forward=False)
-    assert time.perf_counter() - start < 0.5
+@pytest.mark.parametrize("name", ODD)
+def test_odd_markup_is_read_in_linear_time(name):
+    assert_linear(ODD[name])
