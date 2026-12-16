@@ -27,6 +27,7 @@ from typing import Protocol
 import anyio
 from lollo_common.mailscreen import NOT_SCREENED, Action, ScreenError, Verdict, decide, not_screened
 from lollo_common.notify import NoNotifier
+from lollo_common.screenclient import ScreenClient
 
 from .config import (
     CATCH_UP_SECONDS,
@@ -42,7 +43,7 @@ from .config import (
 )
 from .google import FullMessage, Gmail, Google, GoogleUnavailable, HistoryExpired, Status, WriteFailed
 from .matcher import IGNORED_LABELS, Message, RuleView, is_ignored, match, parse_message
-from .screening import ScreenClient, is_trusted, screen_request, write
+from .screening import is_trusted, screen_request, write
 from .store import (
     EXPIRED,
     FAILED_SCREEN,

@@ -1115,7 +1115,7 @@ ensure_notify_secrets() {
 # its own token, stack.env's SCREEN_TOKEN_<SOURCE>, which only that Compose
 # service and SCREEN_SERVICE get. compose/mail-screen.yml's profiles are the
 # callers' (a test keeps the two in step).
-SCREEN_SOURCES=('GMAIL_TRIGGERS lollo-gmail-triggers')
+SCREEN_SOURCES=('GMAIL_TRIGGERS lollo-gmail-triggers' 'OUTLOOK lollo-outlook')
 # The mail screen: the only service with every caller's token and the model key.
 # Compose runs it whenever a caller's profile is on.
 SCREEN_SERVICE='lollo-mail-screen'

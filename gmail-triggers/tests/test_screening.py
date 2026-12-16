@@ -11,12 +11,12 @@ import httpx
 import pytest
 from lollo_common.mailscreen import CHECK_PATH, DEFAULT_BASE_URL, ScreenError, ScreenRequest, response_json
 from lollo_common.notify import check_payload
+from lollo_common.screenclient import ScreenClient
 from starlette.testclient import TestClient
 
 from gmail_triggers.app import create_app
 from gmail_triggers.config import Settings
 from gmail_triggers.google import FORWARD_HTML_START, FORWARD_TEXT, QUARANTINE_LABEL, SUSPECT_LABEL
-from gmail_triggers.screening import ScreenClient
 from gmail_triggers.store import EXPIRED, HOLD, OVER_LIMIT, QUARANTINE, Store
 from gmail_triggers.triggers import SCREEN_NOTE, SCREEN_REVIEW_TAG, SCREEN_STATUS_TAG
 
@@ -620,7 +620,7 @@ async def test_the_client_reads_a_network_failure_or_timeout_as_unscreened(error
 
 def test_the_client_waits_longer_than_the_screens_own_budget():
     # The screen gives each email 20 s, queue and fallbacks included.
-    from gmail_triggers.config import SCREEN_TIMEOUT_SECONDS
+    from lollo_common.screenclient import SCREEN_TIMEOUT_SECONDS
 
     assert 25 <= SCREEN_TIMEOUT_SECONDS <= 30
 

@@ -22,6 +22,7 @@ from lollo_common.executor import AGENT_ID, CONVERSATION_ID
 from lollo_common.limits import BodyLimit
 from lollo_common.lollo import stylesheet
 from lollo_common.mailscreen import Verdict
+from lollo_common.screenclient import ScreenClient
 from lollo_common.text import encodable, one_line, visible
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -52,7 +53,7 @@ from .executor_api import executor_routes
 from .google import LABEL_ID, MESSAGE_ID, QUARANTINE_LABEL, Google, GoogleUnavailable, Label, Status, WriteFailed
 from .matcher import ADDRESS
 from .poller import Poller
-from .screening import ScreenClient, write
+from .screening import write
 from .store import GAP_DROPPED, GAP_PAUSED, GAP_SKIPPED, RULE_ID, Agent, Flagged, Rule, Store
 from .triggers import send_test
 

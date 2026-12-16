@@ -64,10 +64,6 @@ SCREEN_DAILY_LIMIT = 1000
 SCREEN_WAIT_SECONDS = 3600
 # Screen calls at once.
 SCREEN_CONCURRENCY = 4
-# One screen call; the service gives its judge 20 seconds.
-SCREEN_TIMEOUT_SECONDS = 30.0
-# The page's status call.
-SCREEN_STATUS_TIMEOUT_SECONDS = 3.0
 # Every screen call failing for this long sends the person one notice.
 SCREEN_FAIL_NOTICE_SECONDS = 3600
 # Verdicts, held mail and quarantine entries are kept this long; Gmail deletes

@@ -66,3 +66,29 @@ details summary {
 .banner.bad {
   background: #fdecea;
 }
+
+.field .muted {
+  font-weight: normal;
+}
+
+/* Screening: the withheld items. A subject is a stranger's, and can be one long word. */
+.card h3 {
+  margin: 22px 0 6px;
+  font-size: 15px;
+}
+.card form {
+  margin: 10px 0;
+}
+.items {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.item {
+  padding: 12px 0;
+  border-top: 1px solid var(--border, #d7dbe3);
+  overflow-wrap: anywhere;
+}
+.item-subject {
+  font-weight: 600;
+}

@@ -32,7 +32,8 @@
         "bff",
         "appserver",
         "outlook",
-        "volume"
+        "volume",
+        "mail-screen"
       ],
       "pad": 26
     },
@@ -47,7 +48,7 @@
     },
     {
       "kind": "security-group",
-      "label": "lollo-outlook: read-only, no caps, default network",
+      "label": "lollo-outlook: read-only, no caps, default + agents",
       "wraps": [
         "outlook",
         "volume"
@@ -290,7 +291,7 @@
       "id": "volume",
       "type": "database",
       "label": "outlook-data",
-      "sublabel": "sealed session, policy",
+      "sublabel": "session, policy, screening",
       "pos": [
         470,
         640
@@ -346,6 +347,34 @@
           "end_line": 132,
           "label": "bearer token; refresh on 401"
         }
+      ]
+    },
+    {
+      "id": "mail-screen",
+      "type": "security",
+      "label": "lollo-mail-screen",
+      "sublabel": "a level and codes",
+      "pos": [
+        760,
+        470
+      ],
+      "size": [
+        160,
+        62
+      ]
+    },
+    {
+      "id": "screen-model",
+      "type": "external",
+      "label": "operator's model",
+      "sublabel": "MAIL_SCREEN_URL",
+      "pos": [
+        1300,
+        470
+      ],
+      "size": [
+        150,
+        62
       ]
     }
   ],
@@ -413,6 +442,20 @@
       "variant": "security",
       "fromSide": "bottom",
       "toSide": "top"
+    },
+    {
+      "from": "outlook",
+      "to": "mail-screen",
+      "label": "/screen/v1/check, own token",
+      "variant": "security",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "from": "mail-screen",
+      "to": "screen-model",
+      "label": "direct, not pipelock",
+      "variant": "dashed"
     }
   ],
   "cards": [
@@ -431,6 +474,7 @@
       "dot": "rose",
       "title": "Not a boundary",
       "items": [
+        "Screening (the person's switch) withholds a stranger's flagged email or invitation from every tool until the person releases it on the page. It is detection: an email written to pass it passes",
         "BFF and app-server share one network namespace; agents run as root in the app-server and can call /mcp",
         "The allowed recipients guard the account's identity, not what an agent reads within its level",
         "The FOCI redemption is unsupported by Microsoft: a tenant can refuse it, and the page then says so"
@@ -442,7 +486,7 @@
       "items": [
         "Other lollo pages on the same host (vault, Gmail triggers, News Radar, the code editor) and Lettuce's opt-in services",
         "Outlook on the web itself, where the bookmarklet reads the cached sign-in",
-        "lolloctl on the host: generates OUTLOOK_SECRET, holds the service to check_outlook (hardened, default network only, only outlook-data), registers outlook in Settings -> MCP (lolloctl mcp)"
+        "lolloctl on the host: generates OUTLOOK_SECRET, holds the service to check_outlook (hardened, the default and agents networks only, only outlook-data), registers outlook in Settings -> MCP (lolloctl mcp)"
       ]
     }
   ]

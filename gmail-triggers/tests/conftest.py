@@ -17,11 +17,11 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from lollo_common.auth import Authenticator
 from lollo_common.mailscreen import CHECK_PATH, STATUS_PATH, Level, Verdict, response_json
+from lollo_common.screenclient import ScreenClient
 
 from gmail_triggers.config import Settings
 from gmail_triggers.google import Google, credential_file_name
 from gmail_triggers.poller import Poller
-from gmail_triggers.screening import ScreenClient
 from gmail_triggers.store import Agent, Store
 
 EMAIL = "alfred@gmail.com"

@@ -9,21 +9,37 @@ import logging
 import os
 from typing import Any
 
-from .config import Settings
+from lollo_common.screenclient import ScreenClient
+
+from .config import PREFIX, Settings
+from .gate import Gate
 from .levels import Policy, apply_update, parse_policy, policy_to_json, serving
 from .outlook_client import OutlookClient
 from .recipients import AllowedRecipients
+from .screenstore import ScreenStore
 from .tokens import SessionStore, session_from_payload
 
 log = logging.getLogger("lollo_outlook.service")
 
 
 class Service:
-    def __init__(self, settings: Settings, http: Any | None = None):
+    def __init__(self, settings: Settings, http: Any | None = None, screen: ScreenClient | None = None):
         self._settings = settings
         self.store = SessionStore(settings)
         self.client = OutlookClient(settings, self.store, http)
         self._policy = self._load_policy()
+        self.screen = screen or ScreenClient(settings.screen_url, settings.screen_token)
+        self.screening = ScreenStore(settings.screening_path)
+        self.gate = Gate(
+            self.client,
+            self.screen,
+            self.screening,
+            lambda: self.store.account,
+            settings.allowed_users,
+            f"{settings.public_origin}{PREFIX}/#withheld",
+        )
+        if self.store.account:
+            self.gate.use_account(self.store.account)
 
     # -- policy -----------------------------------------------------------
 
@@ -66,9 +82,18 @@ class Service:
         session = session_from_payload(payload)
         stored = await self.client.redeem_for_session(session)
         self.store.set(stored)
+        self.gate.use_account(stored.account)
 
     def disconnect(self) -> None:
         self.store.disconnect()
+        self.gate.disconnect()
+
+    # -- screening --------------------------------------------------------
+
+    def set_screening(self, on: bool) -> None:
+        self.screening.set_enabled(on)
+        if not on:
+            self.gate.end_screening()
 
     def status(self) -> dict[str, Any]:
         """What the /outlook/ page shows: connection and policy, never the token."""
@@ -82,4 +107,6 @@ class Service:
         }
 
     async def aclose(self) -> None:
+        await self.gate.aclose()
         await self.client.aclose()
+        self.screening.close()

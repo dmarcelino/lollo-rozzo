@@ -5,6 +5,7 @@ from lollo_outlook.outlook_client import OutlookError
 from lollo_outlook.tokens import ConnectError, LostAccess
 
 from .conftest import EMAIL, connect
+from .mail import outside
 
 pytestmark = pytest.mark.anyio
 
@@ -72,3 +73,24 @@ async def test_graph_error_text_is_short_and_safe(service):
         await service.client.list_folders()
     assert exc.value.status == 403
     assert "No can do" in str(exc.value)
+
+
+async def test_the_default_task_list_is_found_by_name_not_by_place(service, fake_outlook):
+    connect(service)
+    fake_outlook.task_lists = [
+        {"id": "flagged", "displayName": "Flagged email", "wellknownListName": "flaggedEmails"},
+        {"id": "mine", "displayName": "Garden", "wellknownListName": "none"},
+        {"id": "list1", "displayName": "Tasks", "wellknownListName": "defaultList"},
+    ]
+    assert await service.client.default_task_list() == "list1"
+
+
+async def test_the_fake_mailbox_answers_as_graph_documents(service, fake_outlook):
+    connect(service)
+    mid = fake_outlook.put(outside())
+    assert "internetMessageHeaders" not in await service.client.get_message(mid)
+    await service.client.move_message(mid, "archive")
+    with pytest.raises(OutlookError):
+        await service.client.get_message(mid)
+    [row] = (await service.client.list_messages("archive", 10))["value"]
+    assert row["id"] != mid and row["subject"] == "Lunch"

@@ -8,23 +8,27 @@ the tool vanishing. Sends and invitations are additionally checked against the
 allowed-recipients list (recipients.py), and `self-events` calendar writes are
 refused any attendees.
 
-Outlook REST v2.0 uses PascalCase fields; the helpers map them to compact output.
-Message and event text is third-party and carries the untrusted-content note.
+The helpers map Graph's fields to compact output. Message, event and task text is
+third-party: a tool never reads it from Graph's answer itself but asks the gate
+(gate.py), which gives what a reader would see of it, or nothing while the item is
+withheld, and returns it with the untrusted-content note.
 """
 
 from __future__ import annotations
 
-import html
-import re
 from datetime import timedelta
 from typing import Any, Literal
 
+from lollo_common.mailscreen import MAX_ADDRESS, MAX_ATTACHMENT_NAME, MAX_ATTACHMENT_TYPE, MAX_SUBJECT
+from lollo_common.text import one_line
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from .config import MAX_ATTACHMENT_BYTES, MAX_BODY_CHARS, MAX_PAGE
+from .config import MAX_ATTACHMENT_BYTES, MAX_PAGE
 from .freebusy import FREE_TIME_EVENT_CAP, free_gaps, parse_dt
+from .gate import View, Withholding
 from .outlook_client import OutlookError
+from .screening import attachment
 from .service import Service
 from .tokens import LostAccess
 
@@ -45,6 +49,8 @@ class Denied(Exception):
 def _problem(error: Exception) -> dict[str, Any]:
     if isinstance(error, Denied):
         return {"error": str(error)}
+    if isinstance(error, Withholding):
+        return {"error": "This message is withheld.", **error.fields}
     if isinstance(error, LostAccess):
         return {"error": f"Not connected to Outlook ({error}). Ask the user to reconnect on the Outlook page."}
     if isinstance(error, OutlookError):
@@ -116,59 +122,84 @@ def _message_recipients(message: dict[str, Any]) -> list[str]:
     return out
 
 
-def _to_text(body: Any) -> str:
-    if not isinstance(body, dict):
-        return ""
-    content = body.get("content")
-    if not isinstance(content, str):
-        return ""
-    if str(body.get("contentType", "")).lower() == "html":
-        content = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", content)
-        content = re.sub(r"(?s)<[^>]+>", " ", content)
-        content = html.unescape(content)
-    content = re.sub(r"[ \t]+", " ", content)
-    content = re.sub(r"\n{3,}", "\n\n", content).strip()
-    return content[:MAX_BODY_CHARS]
+def _shown(recipient: Any) -> str | None:
+    """A recipient's address as a tool returns it: one line, whatever it holds."""
+    return one_line(_address(recipient), MAX_ADDRESS) or None
 
 
-def _msg_summary(message: dict[str, Any]) -> dict[str, Any]:
-    sender = message.get("from") or message.get("sender")
+def _shown_all(recipients: Any) -> list[str]:
+    return [one_line(address, MAX_ADDRESS) for address in _addresses(recipients)]
+
+
+# Each summary takes the item's view (gate.py): its text, or none when it is withheld or
+# still being screened. Then it holds no word of the item but the sender's address.
+def _msg_summary(message: dict[str, Any], view: View) -> dict[str, Any]:
+    text = view.text
+    if text is None:
+        return {
+            "id": message.get("id"),
+            "from": view.sender or None,
+            "received": message.get("receivedDateTime"),
+            "isRead": message.get("isRead"),
+            **view.screen,
+        }
     return {
         "id": message.get("id"),
-        "subject": message.get("subject"),
-        "from": _address(sender),
-        "to": _addresses(message.get("toRecipients")),
+        "subject": text.subject,
+        "from": _shown(message.get("from") or message.get("sender")),
+        "to": _shown_all(message.get("toRecipients")),
         "received": message.get("receivedDateTime"),
-        "preview": message.get("bodyPreview"),
+        "preview": text.preview(),
         "isRead": message.get("isRead"),
         "hasAttachments": message.get("hasAttachments"),
+        **view.screen,
     }
 
 
-def _event_summary(event: dict[str, Any]) -> dict[str, Any]:
+def _event_summary(event: dict[str, Any], view: View) -> dict[str, Any]:
     start = event.get("start") or {}
     end = event.get("end") or {}
-    location = event.get("location")
-    return {
-        "id": event.get("id"),
-        "subject": event.get("subject"),
+    times = {
         "start": start.get("dateTime") if isinstance(start, dict) else None,
         "end": end.get("dateTime") if isinstance(end, dict) else None,
-        "location": location.get("displayName") if isinstance(location, dict) else None,
-        "organizer": _address(event.get("organizer")),
-        "attendees": _addresses(event.get("attendees")),
         "isAllDay": event.get("isAllDay"),
+    }
+    text = view.text
+    if text is None:
+        return {"id": event.get("id"), **times, "organizer": view.sender or None, **view.screen}
+    return {
+        "id": event.get("id"),
+        "subject": text.subject,
+        **times,
+        "location": text.location or None,
+        "organizer": _shown(event.get("organizer")),
+        "attendees": _shown_all(event.get("attendees")),
+        **view.screen,
     }
 
 
-def _task_summary(task: dict[str, Any]) -> dict[str, Any]:
+def _task_summary(task: dict[str, Any], view: View) -> dict[str, Any]:
     due = task.get("dueDateTime")
     return {
         "id": task.get("id"),
-        "subject": task.get("title"),
+        **({"subject": view.text.subject} if view.text is not None else {}),
         "status": task.get("status"),
         "due": due.get("dateTime") if isinstance(due, dict) else None,
+        **view.screen,
     }
+
+
+def _in_full(summary: dict[str, Any], view: View) -> dict[str, Any]:
+    """A summary with the item's text, when an agent may have it, and the note."""
+    return {**summary, **(view.text.fields() if view.text is not None else {}), "note": UNTRUSTED}
+
+
+def _file(item: dict[str, Any], view: View) -> dict[str, Any]:
+    """An attachment's name and type, unless they are not among what was screened."""
+    name, kind = attachment(item)
+    if view.attachments is not None and attachment(item) not in view.attachments:
+        return {"name": None, "contentType": None, "nameNote": "Not screened, so not shown."}
+    return {"name": one_line(name, MAX_ATTACHMENT_NAME), "contentType": one_line(kind, MAX_ATTACHMENT_TYPE)}
 
 
 def _datetime_tz(value: str, tz: str) -> dict[str, str]:
@@ -177,7 +208,7 @@ def _datetime_tz(value: str, tz: str) -> dict[str, str]:
 
 def build_server(service: Service) -> MCPServer:
     server = MCPServer(name="outlook", instructions=INSTRUCTIONS)
-    client = service.client
+    client, gate = service.client, service.gate
 
     def require(service_name: str, level: str) -> None:
         if not service.policy.permits(service_name, level):
@@ -199,6 +230,10 @@ def build_server(service: Service) -> MCPServer:
         if outside:
             raise Denied(f"Refused: {what} {', '.join(outside)}, not on the allowed recipients list set on the Outlook page.")
 
+    async def message_list(messages: list[dict[str, Any]], mailbox: str | None, on: bool) -> dict[str, Any]:
+        views = await gate.view_messages(messages, mailbox, on)
+        return {"note": UNTRUSTED, "messages": [_msg_summary(m, v) for m, v in zip(messages, views, strict=True)]}
+
     # -- mail: read -------------------------------------------------------
 
     @server.tool(
@@ -213,14 +248,14 @@ def build_server(service: Service) -> MCPServer:
             folders = [
                 {
                     "id": f.get("id"),
-                    "name": f.get("displayName"),
+                    "name": one_line(f.get("displayName"), MAX_SUBJECT),
                     "unread": f.get("unreadItemCount"),
                     "total": f.get("totalItemCount"),
                 }
                 for f in _items(data)
             ]
             return {"folders": folders}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -232,9 +267,10 @@ def build_server(service: Service) -> MCPServer:
     async def search_messages(query: str, limit: int = 20, mailbox: str | None = None) -> dict[str, Any]:
         try:
             require("mail", "readonly")
-            data = await client.search_messages(query, _top(limit), shared(mailbox))
-            return {"note": UNTRUSTED, "messages": [_msg_summary(m) for m in _items(data)]}
-        except (Denied, LostAccess, OutlookError) as error:
+            on = gate.on
+            data = await client.search_messages(query, _top(limit), shared(mailbox), headers=on)
+            return await message_list(_items(data), shared(mailbox), on)
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -246,28 +282,31 @@ def build_server(service: Service) -> MCPServer:
     async def list_messages(folder: str | None = None, limit: int = 20, mailbox: str | None = None) -> dict[str, Any]:
         try:
             require("mail", "readonly")
-            data = await client.list_messages(folder or "inbox", _top(limit), shared(mailbox))
-            return {"note": UNTRUSTED, "messages": [_msg_summary(m) for m in _items(data)]}
-        except (Denied, LostAccess, OutlookError) as error:
+            on = gate.on
+            data = await client.list_messages(folder or "inbox", _top(limit), shared(mailbox), headers=on)
+            return await message_list(_items(data), shared(mailbox), on)
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
-        description="Read one message in full: headers and the body as text (truncated). message_id from a list "
-        "or search. mailbox: a listed shared mailbox, or empty for the user's own. " + UNTRUSTED,
+        description="Read one message: headers and the text a reader would see. body is the sender's own text; text "
+        "quoted from earlier mail and a forwarded message are in quoted and forwarded. Hidden text is left out, and "
+        "shortened says the middle of a long text was. message_id from a list or search. mailbox: a listed shared "
+        "mailbox, or empty for the user's own. " + UNTRUSTED,
         annotations=ToolAnnotations(title="Read a message", read_only_hint=True, open_world_hint=True),
     )
     async def read_message(message_id: str, mailbox: str | None = None) -> dict[str, Any]:
         try:
             require("mail", "readonly")
-            message = await client.get_message(message_id, shared(mailbox))
-            if not isinstance(message, dict):
+            found = await gate.read_message(message_id, shared(mailbox))
+            if found is None:
                 return {"error": "message not found"}
-            summary = _msg_summary(message)
-            summary["cc"] = _addresses(message.get("ccRecipients"))
-            summary["body"] = _to_text(message.get("body"))
-            summary["note"] = UNTRUSTED
-            return summary
-        except (Denied, LostAccess, OutlookError) as error:
+            message, view = found
+            summary = _msg_summary(message, view)
+            if view.text is not None:
+                summary["cc"] = _shown_all(message.get("ccRecipients"))
+            return _in_full(summary, view)
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -278,13 +317,11 @@ def build_server(service: Service) -> MCPServer:
     async def list_attachments(message_id: str, mailbox: str | None = None) -> dict[str, Any]:
         try:
             require("mail", "readonly")
+            view = await gate.open_message(message_id, shared(mailbox))
             data = await client.list_attachments(message_id, shared(mailbox))
-            attachments = [
-                {"id": a.get("id"), "name": a.get("name"), "contentType": a.get("contentType"), "size": a.get("size")}
-                for a in _items(data)
-            ]
-            return {"attachments": attachments}
-        except (Denied, LostAccess, OutlookError) as error:
+            files = [{"id": a.get("id"), **_file(a, view), "size": a.get("size")} for a in _items(data)]
+            return {"attachments": files}
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -295,19 +332,15 @@ def build_server(service: Service) -> MCPServer:
     async def download_attachment(message_id: str, attachment_id: str, mailbox: str | None = None) -> dict[str, Any]:
         try:
             require("mail", "readonly")
-            attachment = await client.get_attachment(message_id, attachment_id, shared(mailbox))
-            if not isinstance(attachment, dict):
+            view = await gate.open_message(message_id, shared(mailbox))
+            found = await client.get_attachment(message_id, attachment_id, shared(mailbox))
+            if not isinstance(found, dict):
                 return {"error": "attachment not found"}
-            size = attachment.get("size") or 0
+            size = found.get("size") or 0
             if isinstance(size, int) and size > MAX_ATTACHMENT_BYTES:
                 return {"error": f"attachment is {size} bytes, over the {MAX_ATTACHMENT_BYTES} byte limit"}
-            return {
-                "name": attachment.get("name"),
-                "contentType": attachment.get("contentType"),
-                "size": size,
-                "contentBytes": attachment.get("contentBytes"),
-            }
-        except (Denied, LostAccess, OutlookError) as error:
+            return {**_file(found, view), "size": size, "contentBytes": found.get("contentBytes")}
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     # -- mail: organize ---------------------------------------------------
@@ -322,7 +355,7 @@ def build_server(service: Service) -> MCPServer:
             require("mail", "organize")
             await client.move_message(message_id, destination_folder_id)
             return {"ok": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -334,7 +367,7 @@ def build_server(service: Service) -> MCPServer:
             require("mail", "organize")
             await client.patch_message(message_id, {"isRead": bool(read)})
             return {"ok": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -347,7 +380,7 @@ def build_server(service: Service) -> MCPServer:
             status = "flagged" if flagged else "notFlagged"
             await client.patch_message(message_id, {"flag": {"flagStatus": status}})
             return {"ok": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -361,7 +394,7 @@ def build_server(service: Service) -> MCPServer:
             names = [str(c) for c in categories] if isinstance(categories, list) else []
             await client.patch_message(message_id, {"categories": names})
             return {"ok": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     # -- mail: drafts -----------------------------------------------------
@@ -385,7 +418,7 @@ def build_server(service: Service) -> MCPServer:
             }
             created = await client.create_draft(message)
             return {"id": created.get("id") if isinstance(created, dict) else None, "saved": "Drafts"}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -396,9 +429,10 @@ def build_server(service: Service) -> MCPServer:
     async def create_reply_draft(message_id: str, comment: str = "", reply_all: bool = False) -> dict[str, Any]:
         try:
             require("mail", "drafts")
+            await gate.open_message(message_id)
             created = await client.create_reply_draft(message_id, reply_all, comment)
             return {"id": created.get("id") if isinstance(created, dict) else None, "saved": "Drafts"}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -409,9 +443,10 @@ def build_server(service: Service) -> MCPServer:
     async def create_forward_draft(message_id: str, to: Any, comment: str = "") -> dict[str, Any]:
         try:
             require("mail", "drafts")
+            await gate.open_message(message_id)
             created = await client.create_forward_draft(message_id, _recipient_objs(_split_addresses(to)), comment)
             return {"id": created.get("id") if isinstance(created, dict) else None, "saved": "Drafts"}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     # -- mail: send -------------------------------------------------------
@@ -431,7 +466,7 @@ def build_server(service: Service) -> MCPServer:
             check_recipients(_message_recipients(draft), "sending to")
             await client.send_draft(message_id)
             return {"ok": True, "sent": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     # -- calendar ---------------------------------------------------------
@@ -445,8 +480,10 @@ def build_server(service: Service) -> MCPServer:
         try:
             require("calendar", "readonly")
             data = await client.calendar_view(start, end, _top(limit))
-            return {"note": UNTRUSTED, "events": [_event_summary(e) for e in _items(data)]}
-        except (Denied, LostAccess, OutlookError) as error:
+            events = _items(data)
+            views = await gate.view_events(events)
+            return {"note": UNTRUSTED, "events": [_event_summary(e, v) for e, v in zip(events, views, strict=True)]}
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -459,11 +496,9 @@ def build_server(service: Service) -> MCPServer:
             event = await client.get_event(event_id)
             if not isinstance(event, dict):
                 return {"error": "event not found"}
-            summary = _event_summary(event)
-            summary["body"] = _to_text(event.get("body"))
-            summary["note"] = UNTRUSTED
-            return summary
-        except (Denied, LostAccess, OutlookError) as error:
+            view = await gate.view_event(event)
+            return _in_full(_event_summary(event, view), view)
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -485,7 +520,9 @@ def build_server(service: Service) -> MCPServer:
                 e = parse_dt((event.get("end") or {}).get("dateTime"))
                 if s and e and e > s:
                     intervals.append((s, e))
-                    busy.append({"start": s.isoformat(), "end": e.isoformat(), "subject": event.get("subject")})
+                    subject = gate.busy_subject(event)
+                    block = {"start": s.isoformat(), "end": e.isoformat()}
+                    busy.append({**block, "subject": subject} if subject else block)
             free = free_gaps(window_start, window_end, intervals, timedelta(minutes=max(1, int(minutes))))
             return {
                 "busy": busy,
@@ -493,7 +530,7 @@ def build_server(service: Service) -> MCPServer:
                 "gapMinutesRequested": max(1, int(minutes)),
                 "truncated": len(events) >= FREE_TIME_EVENT_CAP,
             }
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -531,7 +568,7 @@ def build_server(service: Service) -> MCPServer:
                 event["location"] = {"displayName": location}
             created = await client.create_event(event)
             return {"id": created.get("id") if isinstance(created, dict) else None, "created": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -580,7 +617,7 @@ def build_server(service: Service) -> MCPServer:
                 return {"error": "nothing to update"}
             await client.update_event(event_id, patch)
             return {"ok": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -596,7 +633,7 @@ def build_server(service: Service) -> MCPServer:
                 require("calendar", "full")
             await client.delete_event(event_id)
             return {"ok": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -616,7 +653,7 @@ def build_server(service: Service) -> MCPServer:
             verb = {"accept": "accept", "decline": "decline", "tentative": "tentativelyAccept"}[response]
             await client.respond_event(event_id, verb, comment)
             return {"ok": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     # -- tasks (Microsoft To Do) -----------------------------------------
@@ -634,9 +671,11 @@ def build_server(service: Service) -> MCPServer:
         try:
             require("tasks", "readonly")
             data = await client.list_task_lists()
-            lists = [{"id": item.get("id"), "name": item.get("displayName")} for item in _items(data)]
+            lists = [
+                {"id": item.get("id"), "name": one_line(item.get("displayName"), MAX_SUBJECT)} for item in _items(data)
+            ]
             return {"lists": lists}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -647,9 +686,11 @@ def build_server(service: Service) -> MCPServer:
     async def list_tasks(limit: int = 25, list_id: str | None = None) -> dict[str, Any]:
         try:
             require("tasks", "readonly")
-            data = await client.list_tasks(await resolve_list(list_id), _top(limit))
-            return {"note": UNTRUSTED, "tasks": [_task_summary(t) for t in _items(data)]}
-        except (Denied, LostAccess, OutlookError) as error:
+            where = await resolve_list(list_id)
+            from_mail = await gate.has_mail_text(where)
+            tasks = _items(await client.list_tasks(where, _top(limit)))
+            return {"note": UNTRUSTED, "tasks": [_task_summary(t, await gate.view_task(t, from_mail)) for t in tasks]}
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -660,14 +701,14 @@ def build_server(service: Service) -> MCPServer:
     async def read_task(task_id: str, list_id: str | None = None) -> dict[str, Any]:
         try:
             require("tasks", "readonly")
-            task = await client.get_task(await resolve_list(list_id), task_id)
+            where = await resolve_list(list_id)
+            from_mail = await gate.has_mail_text(where)
+            task = await client.get_task(where, task_id)
             if not isinstance(task, dict):
                 return {"error": "task not found"}
-            summary = _task_summary(task)
-            summary["body"] = _to_text(task.get("body"))
-            summary["note"] = UNTRUSTED
-            return summary
-        except (Denied, LostAccess, OutlookError) as error:
+            view = await gate.view_task(task, from_mail)
+            return _in_full(_task_summary(task, view), view)
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -687,7 +728,7 @@ def build_server(service: Service) -> MCPServer:
                 task["dueDateTime"] = _datetime_tz(due, time_zone)
             created = await client.create_task(await resolve_list(list_id), task)
             return {"id": created.get("id") if isinstance(created, dict) else None, "created": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -716,7 +757,7 @@ def build_server(service: Service) -> MCPServer:
                 return {"error": "nothing to update"}
             await client.update_task(await resolve_list(list_id), task_id, patch)
             return {"ok": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -728,7 +769,7 @@ def build_server(service: Service) -> MCPServer:
             require("tasks", "manage")
             await client.update_task(await resolve_list(list_id), task_id, {"status": "completed"})
             return {"ok": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
@@ -740,7 +781,7 @@ def build_server(service: Service) -> MCPServer:
             require("tasks", "manage")
             await client.delete_task(await resolve_list(list_id), task_id)
             return {"ok": True}
-        except (Denied, LostAccess, OutlookError) as error:
+        except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     return server

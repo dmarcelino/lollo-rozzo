@@ -1,7 +1,8 @@
 """The ASGI app: the MCP endpoint at /mcp (agents, stack network, lollo-outlook
 host only) and the Outlook page at /outlook/ (every route needs a verified Access
-JWT of the lollo's application). The page sets the policy, shows the connect
-bookmarklet, and receives the handover at /outlook/connect."""
+JWT of the lollo's application). The page sets the policy and screening, releases
+withheld mail, shows the connect bookmarklet, and receives the handover at
+/outlook/connect."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from typing import Any
 from lollo_common.auth import COOP, FETCH, FORM, PAGE, Authenticator, AuthError, admit
 from lollo_common.limits import BodyLimit
 from lollo_common.lollo import stylesheet
+from lollo_common.mailscreen import Finding, Part, Verdict, not_screened
 from jinja2 import Environment, PackageLoader, select_autoescape
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
@@ -24,10 +26,11 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Mount, Route
 
 from . import bookmarklet, icons
-from .config import PREFIX, Settings
+from .config import PREFIX
 from .levels import InvalidPolicy, LEVELS, SERVICES
 from .mcp_tools import build_server
 from .service import Service
+from .screenstore import MAX_TRUSTED, TrustedError
 from .tokens import ConnectError, LostAccess
 
 log = logging.getLogger("lollo_outlook.app")
@@ -41,6 +44,46 @@ SECURITY_HEADERS = {
     "x-frame-options": "DENY",
     **COOP,
 }
+
+# Why screening can't be turned on, or isn't working, for the person.
+SCREEN_UNSET = (
+    "Screening isn't set up on this stack yet. Ask whoever runs your Lettuce to run lolloctl up, "
+    "which gives Outlook its key to the mail screen."
+)
+SCREEN_NO_MODEL = (
+    "No model is set for the mail screen. Ask whoever runs your Lettuce to set the mail screen's model "
+    "(MAIL_SCREEN_URL and MAIL_SCREEN_MODEL)."
+)
+SCREEN_UNREACHABLE = "The mail screen can't be reached right now. Try again in a few minutes."
+
+# The screen's reason codes (lollo_common.mailscreen), as the page says them.
+CODE_WORDS = {
+    "hidden_text": "text hidden from you",
+    "invisible_chars": "invisible characters",
+    "plain_html_mismatch": "a second version that says something else",
+    "addresses_assistant": "text addressed to an AI assistant",
+    "reply_to_differs": "replies go to another address",
+    "sender_unverified": "the sender could not be verified",
+    "steers_assistant": "instructions to an AI assistant",
+    "asks_send_data": "asks for data to be sent",
+    "asks_forward_external": "asks for mail to be forwarded",
+    "asks_credentials": "asks for a password or code",
+    "asks_payment_change": "asks for a payment or new bank details",
+    "urgency_pressure": "puts you under time pressure",
+    "impersonation": "may pretend to be someone else",
+}
+PART_WORDS = {Part.OWN: "", Part.QUOTED: " (in the quoted text)", Part.FORWARDED: " (in the forwarded message)"}
+
+
+def reason(finding: Finding) -> str:
+    return CODE_WORDS[finding.code] + PART_WORDS[finding.part]
+
+
+def reasons(verdict: Verdict) -> list[str]:
+    if not_screened(verdict):
+        return ["it could not be checked"]
+    return [reason(f) for f in verdict.findings] or ["the model found it suspicious"]
+
 
 Handler = Callable[[HttpRequest, str], Awaitable[Response]]
 # How agents address the sidecar on the stack network (compose/outlook.yml).
@@ -90,8 +133,46 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         return endpoint
 
     # ── pages ────────────────────────────────────────────────────────────
+    async def screen_problem() -> str:
+        """Why the mail screen can't work now, or ""."""
+        if not service.screen.available:
+            return SCREEN_UNSET
+        status = await service.screen.status()
+        if status is None:
+            return SCREEN_UNREACHABLE
+        return "" if status.model_configured else SCREEN_NO_MODEL
+
+    async def show(email: str, status: int = 200, refused: str = "", trusted_text: str | None = None) -> Response:
+        store = service.screening
+        items = [
+            {
+                "key": w.key,
+                "kind": "Invitation" if w.kind == "event" else "Email",
+                "mailbox": w.mailbox,
+                "sender": w.sender,
+                "date": w.date[:16].replace("T", " "),
+                "subject": w.subject,
+                "level": w.verdict.level,
+                "reasons": reasons(w.verdict),
+            }
+            for w in store.withheld()
+        ]
+        return render(
+            "page.html",
+            email,
+            status=status,
+            status_info=service.status(),
+            screen_on=store.enabled,
+            screen_problem=await screen_problem(),
+            refused=refused,
+            trusted_text="\n".join(store.trusted()) if trusted_text is None else trusted_text,
+            max_trusted=MAX_TRUSTED,
+            withheld=items,
+            unscreened=store.unscreened_last_day(),
+        )
+
     async def index(request: HttpRequest, email: str) -> Response:
-        return render("page.html", email, status_info=service.status())
+        return await show(email)
 
     async def connect(request: HttpRequest, email: str) -> Response:
         try:
@@ -130,6 +211,36 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         log.info("%s updated the Outlook policy", email)
         return back()
 
+    # ── screening ────────────────────────────────────────────────────────
+    def screening_section(anchor: str = "screening") -> RedirectResponse:
+        return RedirectResponse(f"{PREFIX}/#{anchor}", status_code=303, headers=SECURITY_HEADERS)
+
+    async def switch_screening(request: HttpRequest, email: str) -> Response:
+        on = (await request.form()).get("on") == "1"
+        if on and (problem := await screen_problem()):
+            return await show(email, 409, refused=f"Screening stays off. {problem}")
+        service.set_screening(on)
+        log.info("screening switched on=%s", on)
+        return screening_section()
+
+    async def set_trusted(request: HttpRequest, email: str) -> Response:
+        text = (await request.form()).get("trusted")
+        text = text if isinstance(text, str) else ""
+        try:
+            listed = service.screening.set_trusted(text)
+        except TrustedError as e:
+            return await show(email, 400, refused=f"The list was not changed. {e}", trusted_text=text[:20_000])
+        log.info("trusted senders set count=%s", len(listed))
+        return screening_section("trusted")
+
+    async def release(request: HttpRequest, email: str) -> Response:
+        key = (await request.form()).get("key")
+        key = key if isinstance(key, str) else ""
+        if not service.screening.release(key):
+            return await show(email, 404, refused="That item is not on the list any more.")
+        log.info("released item=%s", key[:32])
+        return screening_section("withheld")
+
     # ── assets ────────────────────────────────────────────────────────────
     def static_file(name: str, media: str) -> Handler:
         data = (resources.files("lollo_outlook") / "static" / name).read_bytes()
@@ -159,6 +270,9 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         Route("/connect", page(connect, post=True), methods=["POST"]),
         Route("/disconnect", page(disconnect, post=True), methods=["POST"]),
         Route("/policy", page(update_policy, post=True), methods=["POST"]),
+        Route("/screening/switch", page(switch_screening, post=True), methods=["POST"]),
+        Route("/screening/trusted", page(set_trusted, post=True), methods=["POST"]),
+        Route("/screening/release", page(release, post=True), methods=["POST"]),
         Route("/app.js", page(static_file("app.js", "text/javascript"), asset=True)),
         Route("/lollo.css", page(static_bytes(stylesheet(), "text/css"), asset=True)),
         Route("/app.css", page(static_file("app.css", "text/css"), asset=True)),

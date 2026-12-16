@@ -621,6 +621,33 @@ def not_screened(verdict: Verdict | None) -> bool:
     return verdict is not None and verdict.level is Level.SUSPECT and not verdict.complete and not verdict.findings
 
 
+# ── what a reader of mail gets (openspec screen-outlook-mail, D3) ────────────
+
+
+@dataclass(frozen=True)
+class Reading:
+    """Whether an agent may read one email now, for a caller that hands mail to
+    agents (Outlook) instead of acting on it in the mailbox.
+
+    - withhold: the agent gets no subject, text or attachment until the person
+      releases the email;
+    - level: what the agent is told, a Level or UNSCREENED.
+    """
+
+    withhold: bool
+    level: str
+
+
+def reading(verdict: Verdict | None, trusted: bool, released: bool) -> Reading:
+    """The reading for a verdict. Only a flagged email (suspect or high, NOT_SCREENED
+    included) from an untrusted sender that the person has not released is withheld.
+    No verdict, or a clean one the judge had no part in, reads as UNSCREENED and is
+    delivered: a failure never stops mail."""
+    level = _shown_level(verdict)
+    flagged = level not in (UNSCREENED, Level.CLEAN)
+    return Reading(flagged and not trusted and not released, level)
+
+
 # ── request rows (design D11) ────────────────────────────────────────────────
 
 UNSCREENED = "unscreened"

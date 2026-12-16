@@ -153,23 +153,26 @@ triggers_config() {
 }
 
 # outlook_config -> the rendered config also holds the Outlook service
-# compose/outlook.yml renders, and the landing service
+# compose/outlook.yml renders, the mail screen and the landing service
 outlook_config() {
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-outlook"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],
-      "environment":'"$LOLLO_ENV"',"networks":{"agents":null,"default":null},
+      "environment":('"$LOLLO_ENV"' + {"SCREEN_TOKEN":"${SCREEN_TOKEN_OUTLOOK}","SCREEN_URL":"http://lollo-mail-screen:8000"}),
+      "networks":{"agents":null,"default":null},
       "volumes":[{"type":"volume","source":"outlook-data","target":"/data","volume":{}}]}'
+  screen_config
   landing_config
 }
 
 
 # screen_config -> the rendered config also holds the mail screen
-# compose/mail-screen.yml renders (on with any caller: Gmail triggers), as a
+# compose/mail-screen.yml renders (on with any caller: Gmail triggers, Outlook), as a
 # real render gives it (Compose writes extra_hosts as name=address)
 screen_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-mail-screen"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"networks":{"default":null},
     "security_opt":["no-new-privileges:true"],"mem_limit":"268435456","pids_limit":64,"extra_hosts":["host.docker.internal=host-gateway"],
-    "environment":{"SCREEN_TOKEN_GMAIL_TRIGGERS":"${SCREEN_TOKEN_GMAIL_TRIGGERS}","MAIL_SCREEN_URL":"${MAIL_SCREEN_URL}",
+    "environment":{"SCREEN_TOKEN_GMAIL_TRIGGERS":"${SCREEN_TOKEN_GMAIL_TRIGGERS}","SCREEN_TOKEN_OUTLOOK":"${SCREEN_TOKEN_OUTLOOK}","MAIL_SCREEN_URL":"${MAIL_SCREEN_URL}",
       "MAIL_SCREEN_MODEL":"${MAIL_SCREEN_MODEL}","MAIL_SCREEN_DAILY_CAP":"${MAIL_SCREEN_DAILY_CAP}",
       "MAIL_SCREEN_API_KEY":"${MAIL_SCREEN_API_KEY}","TZ":"UTC"}}'
 }
@@ -3767,10 +3770,10 @@ EOT
 
 # Compose starts the service with a caller's profile, and with no other: the
 # stub lists its services from compose/mail-screen.yml's profiles.
-test_compose_renders_the_mail_screen_with_gmail_triggers_only() {
+test_compose_renders_the_mail_screen_with_a_caller_only() {
   added
   local list
-  for list in cloudflared,google,lollo-gmail-triggers cloudflared,google,lollo-gmail-triggers,lollo-vault,lollo-news-radar; do
+  for list in cloudflared,google,lollo-gmail-triggers cloudflared,lollo-outlook cloudflared,google,lollo-gmail-triggers,lollo-outlook cloudflared,google,lollo-gmail-triggers,lollo-vault,lollo-news-radar; do
     with_profiles "$list"
     ctl compose alfred config --services
     ok_rc
@@ -3813,12 +3816,16 @@ test_the_mail_screen_overlay_is_hardened_and_keeps_nothing() {
 # service, the key only to the service, and Gmail triggers the service's URL.
 test_the_overlays_hand_each_screen_secret_only_to_its_holders() {
   eq "$(grep -l 'SCREEN_TOKEN_GMAIL_TRIGGERS' "$ROOT"/compose/*.yml | xargs -n1 basename | paste -sd' ')" "gmail-triggers.yml mail-screen.yml"
+  eq "$(grep -l 'SCREEN_TOKEN_OUTLOOK' "$ROOT"/compose/*.yml | xargs -n1 basename | paste -sd' ')" "mail-screen.yml outlook.yml"
   eq "$(grep -l 'MAIL_SCREEN_' "$ROOT"/compose/*.yml | xargs -n1 basename | paste -sd' ')" "mail-screen.yml"
   # shellcheck disable=SC2016 # the overlays' own text
   grep -qxF '      SCREEN_TOKEN: ${SCREEN_TOKEN_GMAIL_TRIGGERS:-}' "$ROOT/compose/gmail-triggers.yml" || fail "Gmail triggers lacks its token"
   grep -qxF '      SCREEN_URL: http://lollo-mail-screen:8000' "$ROOT/compose/gmail-triggers.yml" || fail "Gmail triggers lacks the URL"
+  # shellcheck disable=SC2016 # the overlays' own text
+  grep -qxF '      SCREEN_TOKEN: ${SCREEN_TOKEN_OUTLOOK:-}' "$ROOT/compose/outlook.yml" || fail "Outlook lacks its token"
+  grep -qxF '      SCREEN_URL: http://lollo-mail-screen:8000' "$ROOT/compose/outlook.yml" || fail "Outlook lacks the URL"
   local k
-  for k in SCREEN_TOKEN_GMAIL_TRIGGERS MAIL_SCREEN_URL MAIL_SCREEN_MODEL MAIL_SCREEN_API_KEY; do
+  for k in SCREEN_TOKEN_GMAIL_TRIGGERS SCREEN_TOKEN_OUTLOOK MAIL_SCREEN_URL MAIL_SCREEN_MODEL MAIL_SCREEN_API_KEY; do
     grep -qxF "      $k: \${$k:-}" "$ROOT/compose/mail-screen.yml" || fail "the service lacks $k"
   done
   # shellcheck disable=SC2016 # the overlay's own text
@@ -4001,12 +4008,9 @@ test_check_refuses_mail_screen_a_token_equal_to_another() {
   done
 }
 
-# Two callers with one token: SCREEN_SOURCES has one caller today, so the test
-# gives it a second in the test's copy.
 test_check_refuses_mail_screen_equal_caller_tokens() {
   added
-  sed -i "s/^SCREEN_SOURCES=.*/SCREEN_SOURCES=('GMAIL_TRIGGERS lollo-gmail-triggers' 'OUTLOOK lollo-outlook')/" "$H/lib/common.sh"
-  echo "SCREEN_TOKEN_OUTLOOK=$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)" >>"$D/stacks/alfred/stack.env"
+  sed -i "s/^SCREEN_TOKEN_OUTLOOK=.*/SCREEN_TOKEN_OUTLOOK=$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)/" "$D/stacks/alfred/stack.env"
   ctl check alfred
   bad_rc
   out_has "alfred: SCREEN_TOKEN_OUTLOOK and SCREEN_TOKEN_GMAIL_TRIGGERS are equal; each caller needs its own"
@@ -4030,6 +4034,46 @@ test_check_refuses_mail_screen_a_token_outside_its_holders_whatever_the_profiles
     bad_rc
     out_has "alfred: $svc hold(s) SCREEN_TOKEN_GMAIL_TRIGGERS; only lollo-mail-screen and lollo-gmail-triggers may"
   done
+}
+
+# Each caller has its own: Outlook's token in Gmail triggers is refused too.
+test_check_refuses_mail_screen_outlooks_token_outside_its_holders() {
+  local svc
+  for svc in app-server bff lollo-gmail-triggers; do
+    teardown; setup
+    added
+    # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+    config_edit '.services["'"$svc"'"].environment.SCREEN_TOKEN = "${SCREEN_TOKEN_OUTLOOK}"'
+    ctl check alfred
+    bad_rc
+    out_has "alfred: $svc hold(s) SCREEN_TOKEN_OUTLOOK; only lollo-mail-screen and lollo-outlook may"
+  done
+}
+
+# A stack from before Outlook's screening gets its token on the next up, and the
+# one it had stays.
+test_up_gives_an_older_stack_outlooks_screen_token_once() {
+  added
+  with_outlook
+  local gt t
+  gt=$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)
+  sed -i '/^SCREEN_TOKEN_OUTLOOK=/d' "$D/stacks/alfred/stack.env"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: SCREEN_TOKEN_OUTLOOK is empty (run: lolloctl up alfred, which makes it once)"
+  ctl up alfred
+  ok_rc
+  t=$(senv alfred SCREEN_TOKEN_OUTLOOK)
+  [[ $t =~ ^[0-9a-f]{64}$ && $t != "$gt" ]] || fail "up made no token of its own: $t"
+  eq "$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)" "$gt"
+  ctl up alfred
+  ok_rc
+  eq "$(senv alfred SCREEN_TOKEN_OUTLOOK)" "$t"
+}
+
+test_check_refuses_outlook_without_the_mail_screen() {
+  outlook_refused "del($SC)" \
+    "the lollo-outlook profile is on but lollo-mail-screen is not in the rendered config (compose/mail-screen.yml)"
 }
 
 # The key, by name in any other service's environment, or by value anywhere

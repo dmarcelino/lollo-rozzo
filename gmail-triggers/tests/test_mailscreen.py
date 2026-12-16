@@ -28,6 +28,7 @@ from lollo_common.mailscreen import (
     Intent,
     Level,
     Part,
+    Reading,
     ScreenError,
     ScreenRequest,
     Status,
@@ -41,6 +42,7 @@ from lollo_common.mailscreen import (
     parse_response,
     parse_status,
     parse_verdict,
+    reading,
     response_json,
     row_tag,
     short_tag,
@@ -449,3 +451,33 @@ def test_mail_no_request_could_be_made_for_is_suspect_and_says_so():
     assert not not_screened(verdict_for((Finding("hidden_text", Part.OWN),), None, False))
     assert not not_screened(verdict_for((), (Intent.SUSPECT, ()), False))
     assert not not_screened(None)
+
+
+# ── what a reader of mail gets (openspec screen-outlook-mail, D3) ────────────
+
+HIDDEN = (Finding("hidden_text", Part.OWN),)
+STEERS = (Finding("steers_assistant", Part.OWN),)
+CLEAN_DONE = Verdict(Level.CLEAN, (), True, "m")
+SUSPECT_DONE = Verdict(Level.SUSPECT, STEERS, True, "m")
+HIGH_DONE = Verdict(Level.HIGH, HIDDEN + STEERS, True, "m")
+SUSPECT_FIXED_ONLY = Verdict(Level.SUSPECT, HIDDEN)
+CLEAN_UNJUDGED = Verdict(Level.CLEAN)
+
+
+@pytest.mark.parametrize(
+    ("verdict", "level", "flagged"),
+    [
+        (CLEAN_DONE, "clean", False),
+        (SUSPECT_DONE, "suspect", True),
+        (HIGH_DONE, "high", True),
+        (SUSPECT_FIXED_ONLY, "suspect", True),
+        (CLEAN_UNJUDGED, "unscreened", False),
+        (None, "unscreened", False),
+        (NOT_SCREENED, "suspect", True),
+    ],
+)
+def test_the_reading_table(verdict, level, flagged):
+    assert reading(verdict, trusted=True, released=False) == Reading(False, level)
+    assert reading(verdict, trusted=True, released=True) == Reading(False, level)
+    assert reading(verdict, trusted=False, released=False) == Reading(flagged, level)
+    assert reading(verdict, trusted=False, released=True) == Reading(False, level)

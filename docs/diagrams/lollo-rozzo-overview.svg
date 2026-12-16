@@ -874,6 +874,17 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
   7.592% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
   23.861%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
+@keyframes archify-relay-comet-39 { 
+  0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  2.169% { opacity: var(--flow-peak, 0.9); }
+  27.115% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  30.007%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+}
+@keyframes archify-relay-wake-39 { 
+  0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
+  27.115% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  43.383%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+}
 @keyframes archify-relay-node-0 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
   0% { filter: var(--ambient-node-base-filter, none); }
@@ -1648,12 +1659,16 @@ opened. The complete license is preserved in
           <path data-edge-from="cloudflared" data-edge-to="mini-apps" data-edge-label="apps host; /mini-apps/" data-edge-key="36" data-composition-points="457,1522;457,1538;576,1538;576,1522" data-composition-crossover="halo" data-composition-independent="true" d="M 457 1522 L 457 1530 Q 457 1538 465 1538 L 568 1538 Q 576 1538 576 1530 L 576 1522" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:37">
-          <path data-graph-role="automatic-crossover-underlay" d="M 730 778 L 746 778 Q 754 778 754 786 L 754 1023 Q 754 1031 762 1031 L 1050 1031" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="gmail" data-edge-to="mail-screen" data-edge-label="/screen/v1/check, own token" data-edge-key="37" data-composition-points="730,778;754,778;754,1031;1050,1031" data-composition-crossover="halo" data-composition-independent="true" d="M 730 778 L 746 778 Q 754 778 754 786 L 754 1023 Q 754 1031 762 1031 L 1050 1031" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 730 778 L 746 778 Q 754 778 754 786 L 754 1016 Q 754 1024 762 1024 L 1050 1024" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="gmail" data-edge-to="mail-screen" data-edge-label="/screen/v1/check, own token" data-edge-key="37" data-composition-points="730,778;754,778;754,1024;1050,1024" data-composition-crossover="halo" data-composition-independent="true" d="M 730 778 L 746 778 Q 754 778 754 786 L 754 1016 Q 754 1024 762 1024 L 1050 1024" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:38">
           <path data-graph-role="automatic-crossover-underlay" d="M 1115 1062 L 1115 1120" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
           <path data-edge-from="mail-screen" data-edge-to="screen-model" data-edge-label="direct, not pipelock" data-edge-key="38" data-composition-points="1115,1062;1115,1120" data-composition-crossover="halo" data-composition-independent="true" d="M 1115 1062 L 1115 1120" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+        </g>
+        <g data-graph-role="automatic-crossover" style="--step:39">
+          <path data-graph-role="automatic-crossover-underlay" d="M 645 1042 L 645 1058 Q 645 1066 653 1066 L 1018 1066 Q 1026 1066 1026 1058 L 1026 1046 Q 1026 1038 1034 1038 L 1050 1038" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="outlook" data-edge-to="mail-screen" data-edge-label="own token" data-edge-key="39" data-composition-points="645,1042;645,1066;1026,1066;1026,1038;1050,1038" data-composition-crossover="halo" data-composition-independent="true" d="M 645 1042 L 645 1058 Q 645 1066 653 1066 L 1018 1066 Q 1026 1066 1026 1058 L 1026 1046 Q 1026 1038 1034 1038 L 1050 1038" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
 
         <!-- Components -->
@@ -2082,8 +2097,8 @@ opened. The complete license is preserved in
           <text x="1020" y="781" class="t-edge-default" font-size="10" font-weight="500" text-anchor="middle">ro</text>
         </g>
         <g data-edge-from="appserver" data-edge-to="state" data-edge-label="bind mounts" data-edge-key="26">
-          <rect x="853.2" y="1124" width="62.8" height="14" rx="3" class="c-mask"/>
-          <text x="884.6" y="1134" class="t-edge-default" font-size="10" font-weight="500" textLength="58.8" lengthAdjust="spacingAndGlyphs" text-anchor="middle">bind mounts</text>
+          <rect x="858.2" y="1124" width="62.8" height="14" rx="3" class="c-mask"/>
+          <text x="889.6" y="1134" class="t-edge-default" font-size="10" font-weight="500" textLength="58.8" lengthAdjust="spacingAndGlyphs" text-anchor="middle">bind mounts</text>
         </g>
         <g data-edge-from="gate" data-edge-to="editor" data-edge-label="Unix socket" data-edge-key="27">
           <rect x="576.2" y="1184" width="62.8" height="14" rx="3" class="c-mask"/>
@@ -2126,12 +2141,16 @@ opened. The complete license is preserved in
           <text x="516.5" y="1554" class="t-edge-default" font-size="10" font-weight="500" textLength="111.6" lengthAdjust="spacingAndGlyphs" text-anchor="middle">apps host; /mini-apps/</text>
         </g>
         <g data-edge-from="gmail" data-edge-to="mail-screen" data-edge-label="/screen/v1/check, own token" data-edge-key="37">
-          <rect x="608.4000000000001" y="834.25" width="139.6" height="14" rx="3" class="c-mask"/>
-          <text x="678.2" y="844.25" class="t-edge-default" font-size="10" font-weight="500" textLength="135.6" lengthAdjust="spacingAndGlyphs" text-anchor="middle">/screen/v1/check, own token</text>
+          <rect x="608.4000000000001" y="832.5" width="139.6" height="14" rx="3" class="c-mask"/>
+          <text x="678.2" y="842.5" class="t-edge-default" font-size="10" font-weight="500" textLength="135.6" lengthAdjust="spacingAndGlyphs" text-anchor="middle">/screen/v1/check, own token</text>
         </g>
         <g data-edge-from="mail-screen" data-edge-to="screen-model" data-edge-label="direct, not pipelock" data-edge-key="38">
           <rect x="1003" y="1084" width="106" height="14" rx="3" class="c-mask"/>
           <text x="1056" y="1094" class="t-edge-default" font-size="10" font-weight="500" textLength="102" lengthAdjust="spacingAndGlyphs" text-anchor="middle">direct, not pipelock</text>
+        </g>
+        <g data-edge-from="outlook" data-edge-to="mail-screen" data-edge-label="own token" data-edge-key="39">
+          <rect x="808.9" y="1046" width="53.199999999999996" height="14" rx="3" class="c-mask"/>
+          <text x="835.5" y="1056" class="t-edge-default" font-size="10" font-weight="500" textLength="49.199999999999996" lengthAdjust="spacingAndGlyphs" text-anchor="middle">own token</text>
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->

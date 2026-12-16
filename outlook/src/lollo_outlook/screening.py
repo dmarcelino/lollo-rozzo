@@ -1,0 +1,202 @@
+"""From a Microsoft Graph message, event or task to the text an agent may have
+(openspec: outlook/readable-text; design D1, D8).
+
+Each item becomes the mail screen's request (lollo_common.mailscreen), and the text
+for the agent is read from that request, after its bodies were cut to what a request
+may hold, with lollo_common.mailtext: what a reader would see, within the limits of
+the screen's judge. So an agent never gets hidden text, nor text the screen would not
+be given. Graph's own `bodyPreview` is never used: it can hold hidden text.
+
+Everything here comes from strangers. Nothing raises on an odd value, and nothing
+logs or stores text.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from lollo_common.mailscreen import (
+    ADDRESS,
+    MAX_ATTACHMENT_NAME,
+    MAX_ATTACHMENT_TYPE,
+    MAX_ATTACHMENTS,
+    MAX_SUBJECT,
+    Attachment,
+    Part,
+    ScreenError,
+    ScreenRequest,
+    clip,
+)
+from lollo_common.mailtext import analyse, shown_blocks
+from lollo_common.text import encodable, one_line, visible
+
+# A preview in a list, as long as Graph's own.
+PREVIEW_CHARS = 255
+# An event's location follows its subject in the request's one subject field.
+MAX_LOCATION = 300
+LOCATION_MARK = "\nLocation: "
+
+NO_TEXT = "The markup shows no text to a reader."
+UNREADABLE = "The text could not be read."
+
+
+# ── from Graph to a request ──────────────────────────────────────────────────
+
+
+def address(recipient: Any) -> str:
+    """The address of a Graph recipient, lowercase, or "" when there is none or it
+    is not shaped like an address."""
+    email = recipient.get("emailAddress") if isinstance(recipient, dict) else None
+    value = email.get("address") if isinstance(email, dict) else None
+    value = value.strip().lower() if isinstance(value, str) else ""
+    return value if ADDRESS.fullmatch(value) else ""
+
+
+def location(event: dict[str, Any]) -> str:
+    place = event.get("location")
+    return one_line(place.get("displayName") if isinstance(place, dict) else None, MAX_LOCATION)
+
+
+def attachment(item: dict[str, Any]) -> Attachment:
+    """A Graph attachment's name and type, as the screen gets them."""
+    return Attachment(
+        _text(item.get("name"))[:MAX_ATTACHMENT_NAME], _text(item.get("contentType"))[:MAX_ATTACHMENT_TYPE]
+    )
+
+
+def message_request(
+    message: dict[str, Any],
+    attachments: Iterable[dict[str, Any]] = (),
+    verified: bool = False,
+    trusted: bool = False,
+) -> ScreenRequest | None:
+    """The request for one message, or None when the message makes one impossible."""
+    sender = address(message.get("from") or message.get("sender"))
+    return _request(
+        subject=_text(message.get("subject")),
+        body=message.get("body"),
+        sender=sender,
+        reply_to=_reply_to(message.get("replyTo"), sender),
+        # Sorted, so that the same message makes the same request each time.
+        attachments=tuple(sorted(attachment(a) for a in attachments))[:MAX_ATTACHMENTS],
+        verified=verified,
+        trusted=trusted,
+    )
+
+
+def _reply_to(recipients: Any, sender: str) -> str:
+    """The one reply-to address the screen is told of: of several, the one whose domain
+    is furthest from the sender's, so that a second address can't hide the first."""
+    given = [a for r in (recipients if isinstance(recipients, list) else []) if (a := address(r))]
+
+    def shared_labels(to: str) -> int:
+        ours, theirs = (a.rpartition("@")[2].split(".")[::-1] for a in (sender, to))
+        return next((i for i, (a, b) in enumerate(zip(ours, theirs, strict=False)) if a != b), min(len(ours), len(theirs)))
+
+    return min(given, key=shared_labels, default="")
+
+
+def event_request(event: dict[str, Any]) -> ScreenRequest | None:
+    """The request for an event: no sender, since nothing in Graph's answer says
+    whether the organizer is who it claims to be."""
+    subject, place = _text(event.get("subject")), location(event)
+    if place:
+        subject = subject[: MAX_SUBJECT - len(LOCATION_MARK) - len(place)] + LOCATION_MARK + place
+    return _request(subject=subject, body=event.get("body"))
+
+
+def task_request(task: dict[str, Any]) -> ScreenRequest | None:
+    return _request(subject=_text(task.get("title")), body=task.get("body"))
+
+
+def _request(
+    subject: str,
+    body: Any,
+    sender: str = "",
+    reply_to: str = "",
+    attachments: tuple[Attachment, ...] = (),
+    verified: bool = False,
+    trusted: bool = False,
+) -> ScreenRequest | None:
+    content = _text(body.get("content")) if isinstance(body, dict) else ""
+    is_html = isinstance(body, dict) and _text(body.get("contentType")).lower() == "html"
+    content, cut = clip(content)
+    try:
+        return ScreenRequest(
+            sender=sender,
+            reply_to=reply_to,
+            sender_verified=verified,
+            subject=subject[:MAX_SUBJECT],
+            text="" if is_html else content,
+            html=content if is_html else "",
+            cut=cut,
+            attachments=attachments,
+            own_part_trusted=trusted,
+            caller_ref="item",
+        ).fitted()
+    except ScreenError:
+        return None
+
+
+def _text(value: Any) -> str:
+    return encodable(value) if isinstance(value, str) else ""
+
+
+# ── from a request to what an agent reads ────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Readable:
+    """The text of one item as a reader sees it, per part.
+
+    - subject, location: one line each; a location only for an event;
+    - shortened: there was more, left out of the middle or past the end;
+    - note: why there is no text although the item has a body, or "".
+    """
+
+    subject: str = ""
+    location: str = ""
+    own: str = ""
+    quoted: str = ""
+    forwarded: str = ""
+    shortened: bool = False
+    note: str = ""
+
+    def preview(self) -> str:
+        text = self.own or self.forwarded or self.quoted
+        return one_line(text, PREVIEW_CHARS)
+
+    def fields(self) -> dict[str, Any]:
+        """The fields a tool returns: `body` always, the others when they say something."""
+        out: dict[str, Any] = {"body": self.own}
+        if self.quoted:
+            out["quoted"] = self.quoted
+        if self.forwarded:
+            out["forwarded"] = self.forwarded
+        if self.shortened:
+            out["shortened"] = True
+        if self.note:
+            out["bodyNote"] = self.note
+        return out
+
+
+def readable(request: ScreenRequest | None, place: str = "") -> Readable:
+    """What a reader sees of the request: its subject (and `place`, the location()
+    an event's request was made with), and mailtext's shown blocks, as its contract
+    for a caller says. It can take tens of milliseconds for a long body."""
+    if request is None:
+        return Readable(note=UNREADABLE)
+    subject = request.subject.removesuffix(LOCATION_MARK + place) if place else request.subject
+    blocks = shown_blocks(request.subject, analyse(request.subject, request.text, request.html))
+    parts = {block.part: visible(block.text).strip() for block in blocks}
+    return Readable(
+        subject=one_line(subject, MAX_SUBJECT),
+        location=place,
+        own=parts.get(Part.OWN, ""),
+        quoted=parts.get(Part.QUOTED, ""),
+        forwarded=parts.get(Part.FORWARDED, ""),
+        shortened=request.cut or any(block.cut for block in blocks),
+        note=NO_TEXT if request.html.strip() and not any(parts.values()) else "",
+    )

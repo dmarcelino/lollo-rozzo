@@ -28,6 +28,16 @@ from .tokens import LostAccess, Session, SessionStore
 log = logging.getLogger("lollo_outlook.client")
 
 
+# What the tools and screening read of a message. Graph gives a message's headers,
+# which hold Exchange's check of the sender, only when they are selected.
+MESSAGE_FIELDS = (
+    "id,subject,from,sender,replyTo,toRecipients,ccRecipients,bccRecipients,receivedDateTime,isRead,isDraft,"
+    "hasAttachments,body,internetMessageHeaders"
+)
+# Attachments asked for their names: more than a screen request holds (20).
+MAX_LISTED_ATTACHMENTS = 100
+
+
 class OutlookError(Exception):
     """A non-success answer from Graph that is not an auth failure."""
 
@@ -157,21 +167,35 @@ class OutlookClient:
     async def list_folders(self, mailbox: str | None = None) -> Any:
         return await self._request("GET", f"{self._root(mailbox)}/mailFolders", params={"$top": 100})
 
-    async def list_messages(self, folder: str | None, top: int, mailbox: str | None = None) -> Any:
+    async def list_messages(
+        self, folder: str | None, top: int, mailbox: str | None = None, headers: bool = False
+    ) -> Any:
         base = self._root(mailbox)
         path = f"{base}/mailFolders/{quote(folder)}/messages" if folder else f"{base}/messages"
-        return await self._request("GET", path, params={"$top": top, "$orderby": "receivedDateTime desc"})
+        params = {"$top": top, "$orderby": "receivedDateTime desc", **_selected(headers)}
+        return await self._request("GET", path, params=params)
 
-    async def search_messages(self, query: str, top: int, mailbox: str | None = None) -> Any:
+    async def search_messages(
+        self, query: str, top: int, mailbox: str | None = None, headers: bool = False
+    ) -> Any:
         # The query is wrapped in an OData $search phrase: "<query>". A double quote
         # or backslash in it would break out of (or malform) that phrase, so drop
         # them. Everything else is treated as search words, which is the intent.
         safe = query.replace("\\", " ").replace('"', " ").strip()
-        params = {"$search": f'"{safe}"', "$top": top}
+        params = {"$search": f'"{safe}"', "$top": top, **_selected(headers)}
         return await self._request("GET", f"{self._root(mailbox)}/messages", params=params)
 
-    async def get_message(self, message_id: str, mailbox: str | None = None) -> Any:
-        return await self._request("GET", f"{self._root(mailbox)}/messages/{quote(message_id)}")
+    async def get_message(self, message_id: str, mailbox: str | None = None, headers: bool = False) -> Any:
+        path = f"{self._root(mailbox)}/messages/{quote(message_id)}"
+        return await self._request("GET", path, params=_selected(headers) or None)
+
+    async def attachment_names(self, message_id: str, mailbox: str | None = None) -> list[dict[str, Any]]:
+        """The attachments' names and types, without their content."""
+        params = {"$select": "id,name,contentType,size", "$top": MAX_LISTED_ATTACHMENTS}
+        path = f"{self._root(mailbox)}/messages/{quote(message_id)}/attachments"
+        data = await self._request("GET", path, params=params)
+        rows = data.get("value") if isinstance(data, dict) else None
+        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
     async def list_attachments(self, message_id: str, mailbox: str | None = None) -> Any:
         return await self._request("GET", f"{self._root(mailbox)}/messages/{quote(message_id)}/attachments")
@@ -235,11 +259,15 @@ class OutlookClient:
     async def list_task_lists(self) -> Any:
         return await self._request("GET", "/me/todo/lists", params={"$top": 50})
 
+    async def all_task_lists(self) -> list[dict[str, Any]]:
+        rows = await self._get_pages("/me/todo/lists", {"$top": 100}, 1000)
+        return [row for row in rows if isinstance(row, dict)]
+
     async def default_task_list(self) -> str:
         data = await self.list_task_lists()
         lists = data.get("value", []) if isinstance(data, dict) else []
         for item in lists:
-            if isinstance(item, dict) and item.get("wellKnownListName") == "defaultList":
+            if isinstance(item, dict) and item.get("wellknownListName") == "defaultList":
                 return str(item.get("id"))
         if lists and isinstance(lists[0], dict):
             return str(lists[0].get("id"))
@@ -259,6 +287,10 @@ class OutlookClient:
 
     async def delete_task(self, list_id: str, task_id: str) -> Any:
         return await self._request("DELETE", f"/me/todo/lists/{quote(list_id)}/tasks/{quote(task_id)}")
+
+
+def _selected(headers: bool) -> dict[str, str]:
+    return {"$select": MESSAGE_FIELDS} if headers else {}
 
 
 def _token_error(response: httpx.Response) -> str:

@@ -16,7 +16,8 @@
 #
 # The connected Outlook session (the bearer token and refresh material) lives,
 # encrypted, on a named volume that no other service mounts. It calls Microsoft
-# directly, never through pipelock, so it has the default network and, from
+# directly, and the mail screen (compose/mail-screen.yml) over the stack
+# network, never through pipelock, so it has the default network and, from
 # compose/networks.yml, `agents`; nothing else. `lolloctl check`
 # refuses a stack where another service mounts the volume, or where this service
 # loses read_only or cap_drop ALL, gains privileges, capabilities, devices,
@@ -40,6 +41,11 @@ services:
       ALLOWED_USERS: ${ALLOWED_USERS:-}
       PUBLIC_ORIGIN: ${LOLLO_ORIGIN:-}
       OUTLOOK_SECRET: ${OUTLOOK_SECRET:-}
+      # Its own token for the mail screen's check API, which only it and that
+      # service get (compose/mail-screen.yml). The screen's model settings and
+      # key are that service's alone.
+      SCREEN_TOKEN: ${SCREEN_TOKEN_OUTLOOK:-}
+      SCREEN_URL: http://lollo-mail-screen:8000
       TZ: ${TZ:-UTC}
     networks:
       - default

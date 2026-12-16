@@ -168,8 +168,8 @@ Each tool is marked read-only or writing (MCP `readOnlyHint`), so Lettuce's MCP
 bridge shows the right verb and applies its approval mode to writes. Every tool
 that returns mail or event text prefixes it with the untrusted-content note.
 
-- **Mail** — `list_folders`, `search_messages`, `read_message` (text body,
-  length-capped), `list_attachments`, `download_attachment` (content returned
+- **Mail** — `list_folders`, `search_messages`, `read_message` (the text a
+  reader would see, length-capped), `list_attachments`, `download_attachment` (content returned
   inline, never a server path), `move_message`, `set_flag`, `set_categories`,
   `mark_read`, `create_draft`, `create_reply_draft`, `create_forward_draft`,
   `send_draft`, `send_reply`.
@@ -254,3 +254,7 @@ that returns mail or event text prefixes it with the untrusted-content note.
   bookmarklet connect guide; `outlook/README.md` (internals); this plan (`docs/outlook-plan.md`); a
   flow diagram; and updates to `ARCHITECTURE.md`, `docs/architecture.md`,
   `AGENTS.md` and `README.md`.
+
+## Added later: screening mail
+
+With the person's switch on, the sidecar asks the mail screen about each email and invitation before an agent gets it, and withholds a stranger's flagged one until the person releases it on the page. The decisions and their reasons are in the OpenSpec change `screen-outlook-mail`; the code as built is in [README.md](README.md#screening-decides-before-a-tool-answers). It is detection, not a boundary: the levels and the recipient list above are unchanged.

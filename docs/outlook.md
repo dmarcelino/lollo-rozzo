@@ -51,6 +51,20 @@ How it is built and wired, for developers: [outlook/README.md](../outlook/README
    - **Shared mailboxes:** one address per line. Agents may *read* these mailboxes
      and never write to them.
 
+**What agents get of a message, event or task** is the text you would see when you open it. Text the sender hid is left out: white on white, a size of zero, comments, the description of an image. Text quoted from earlier mail and a forwarded message come apart from what the sender wrote. A very long part (over 12,000 characters) keeps its start and its end; the middle is left out, and the agent is told.
+
+### Screening mail
+An email can be written to steer an agent that reads it. With **Screen mail before agents read it** on (it is off until you turn it on), each email and invitation an agent lists, searches or reads is first checked for that, and one that looks like an attack is **withheld**: the agent learns who sent it and what kind of thing was found, and gets no subject, text or attachment. It is detection, not a guarantee ([Security model](#security-model)).
+
+- **What is withheld:** flagged mail and invitations from anyone you don't trust. An email from a stranger in which nothing was found is delivered.
+- **Withheld from agents**, on the page, lists each one with its sender, its subject and what was found. Nothing is moved or changed in Outlook, so you can look at it there. **Release to agents** lets agents read that one item; another email from the same sender is checked again. An item leaves the list 30 days after an agent last met it, and comes back if one meets it again.
+- **Turning it off** stops checks that are still waiting, and agents get all mail again.
+- **Trusted senders:** full addresses, one per line, never a whole domain. Their flagged mail is delivered, with what was found. An address counts only when Microsoft's own check of the sender passed. Your own address is always trusted, so you can forward a suspicious email to yourself and ask an agent about it. An invitation's organizer is never trusted, because an invitation carries no such check.
+- **Invitations** are checked like mail, their location included. Events you made yourself are not checked. Free time shows when you are busy, without the subject of an event someone else organizes.
+- **Tasks made from flagged emails** are listed without their title and text, because the title is the email's subject. The agent has to read the email itself, which is checked. Other tasks are not checked.
+- **A long list takes longer.** An email not yet checked after about a minute is listed as `pending`, without its subject; listing again a little later shows it.
+- **When the check fails** (the mail screen or its model is down, slow or over its daily limit), agents get the mail marked `unscreened`, and the page says how many in the last day. If a fixed check had already found something, a stranger's email is still withheld, and an email withheld earlier stays withheld.
+
 To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off.
 
 ## Running it
@@ -64,7 +78,8 @@ To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off.
   lolloctl mcp all      # adds outlook (and the other lollo servers that are on) to each Settings -> MCP
   ```
   `add` does this for a new stack, and `profiles` prints, for each stack, whether it is registered or the entry to add by hand. `mcp` adds `{"name": "outlook", "transport": "http", "url": "http://lollo-outlook:8000/mcp"}` once per stack (`OUTLOOK_MCP_REGISTERED` in `stack.env`), so a person who removes it keeps it removed; `mcp <name> --force` adds it again. An HTTP entry with that exact URL counts as Outlook whatever its name; a different server named `outlook` is left alone, and nothing is added (it says so). It then restarts the stack's BFF alone so agents see it. With `lollo-outlook` dropped from the list, `up` and `profiles` remove the entry they registered; if that fails, the next `up` or `profiles` retries it.
-- **Data:** the sealed session and the policy live in the Docker volume `lollo-<name>_outlook-data`, not under `stacks/<name>/`. `lolloctl backup` deliberately does **not** copy it: reconnecting with the bookmarklet is cheap, and a backup should not carry a live mail credential. After a restore, the person reconnects and sets the policy again.
+- **Mail screening** needs a model you choose; until you set one, people can't turn screening on. The profile also starts `lollo-mail-screen`, the one Gmail triggers uses, one per stack. Set `MAIL_SCREEN_URL`, `MAIL_SCREEN_MODEL`, the key and the daily limit as [Gmail triggers' guide](gmail-triggers.md#running-it) says; the limit counts Outlook and Gmail triggers apart. Every email and invitation an agent lists or reads then goes to that model, once for the same content: choose a provider you trust with that mail, or a model server on this host. The first `up` after the upgrade makes `SCREEN_TOKEN_OUTLOOK` in `stack.env` and recreates `lollo-outlook` and `lollo-mail-screen` once. Neither service logs a sender, a subject or text.
+- **Data:** the sealed session, the policy, and screening's settings, results and withheld items (with their senders and subjects, never their text) live in the Docker volume `lollo-<name>_outlook-data`, not under `stacks/<name>/`. `lolloctl backup` deliberately does **not** copy it: reconnecting with the bookmarklet is cheap, and a backup should not carry a live mail credential. After a restore, the person reconnects, sets the policy again and turns screening on again. Connecting another account deletes the first one's results, withheld items and releases.
 - **Removal:** `lolloctl remove <name>` deletes the volume, so removing a stack deletes its Outlook session and policy.
 - **Isolation:** the Outlook container has a read-only root filesystem, no capabilities, no host mounts, and only the stack's default network (to Microsoft) and its internal `agents` network (where agents reach it). Its volume is mounted by nothing else. With `lollo-pipelock`, agents' calls to it bypass the proxy (`NO_PROXY`), and the service itself calls Microsoft directly, so pipelock never sees the token or the mail. `lolloctl check` refuses a stack where any of that is not true.
 
@@ -84,7 +99,24 @@ What the Outlook connection protects, and what it does not.
 - **This guards the account's identity, not your data.** The allowed-recipients list
   limits who the account mails or invites. It does not stop an agent reading what the
   level allows, and agent shells have their own network access. Email, event and task
-  text is untrusted input: tools label it so, but a model can still be misled by it.
+  text is untrusted input: tools label it so and leave out text hidden from you, but
+  a model can still be misled by what it reads, and a new way of hiding text can get
+  through.
+- **Mail screening is detection, not a boundary.** An email written to get past the
+  fixed checks and the model gets past them, and an email delivered as `clean` is not
+  proven safe. On public test sets with the model we measured, the screen flagged
+  91.5% of the attacks and, wrongly, 9.0% of the harmless emails; your mail and your
+  model will give other numbers. The level and the recipient list stay the limits, and
+  no result relaxes them.
+- **What screening does not cover.** What is inside an attachment is not checked, only
+  its name and type. Mail an agent read before you turned screening on, or marked
+  `unscreened`, has been read. An agent can ask you to release an item: look at the
+  item in Outlook before you do.
+- **The sender check has not been tried on a real mailbox yet.** It follows Microsoft's
+  documentation, and was tested with made-up mail. Where the documentation leaves a
+  point open, the check counts the sender as not verified, so a mistake there
+  withholds more, not less. One case stays open: whether Microsoft removes a forged
+  result that arrives with an email.
 - **Supported API, unsupported way in.** The data calls use Microsoft Graph, which is
   current and documented. What is unsupported is *how the token is obtained* —
   reusing the browser's first-party refresh token (FOCI) instead of a registered app.

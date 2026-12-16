@@ -64,6 +64,12 @@
       ]
     },
     {
+      "id": "screen",
+      "type": "security",
+      "label": "Mail screen",
+      "sublabel": "and the admin's model"
+    },
+    {
       "id": "microsoft",
       "type": "external",
       "label": "Microsoft",
@@ -105,7 +111,7 @@
     },
     {
       "from": 490,
-      "to": 720,
+      "to": 840,
       "label": "An agent uses Outlook"
     }
   ],
@@ -179,13 +185,39 @@
       "variant": "return"
     },
     {
+      "id": "check",
+      "from": "lollo",
+      "to": "screen",
+      "y": 680,
+      "label": "screening on: is this an attack?",
+      "variant": "security",
+      "note": "emails and invitations, before the agent gets them"
+    },
+    {
+      "id": "verdict",
+      "from": "screen",
+      "to": "lollo",
+      "y": 735,
+      "label": "a level and codes",
+      "variant": "return"
+    },
+    {
       "id": "answer",
       "from": "lollo",
       "to": "agent",
-      "y": 660,
-      "label": "the result, or refused and why",
+      "y": 765,
+      "label": "the result, withheld, or refused and why",
       "variant": "return",
       "note": "mail text marked as untrusted"
+    },
+    {
+      "id": "release",
+      "from": "you",
+      "to": "lollo",
+      "y": 815,
+      "label": "release a withheld item",
+      "variant": "security",
+      "note": "on the page; agents can't"
     }
   ],
   "cards": [
@@ -196,7 +228,8 @@
         "Mail: off, readonly, organize, drafts, send or full",
         "Calendar: off, readonly, self-events (your own time, no invitations) or full",
         "Tasks: off, readonly or manage",
-        "Sends and invitations only to your allowed recipients; shared mailboxes read-only"
+        "Sends and invitations only to your allowed recipients; shared mailboxes read-only",
+        "Screening, off until you turn it on: flagged mail from anyone you don't trust is withheld until you release it"
       ]
     },
     {
@@ -204,7 +237,7 @@
       "title": "What it does not stop",
       "items": [
         "It limits who the account mails or invites, not what an agent reads within its level",
-        "Mail, event and task text can still mislead an agent",
+        "Mail, event and task text can still mislead an agent: screening is detection, and an email written to pass it passes",
         "Reusing the browser's sign-in is not a supported Microsoft route: your tenant can refuse it"
       ]
     },

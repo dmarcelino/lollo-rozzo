@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+from lollo_common.mailscreen import DEFAULT_BASE_URL, SCREEN_TOKEN
 
 # The pages live under this path on the lollo host, behind the tunnel route of
 # the same name, and agents reach the MCP endpoint at http://lollo-outlook:8000/mcp.
@@ -22,8 +25,6 @@ REFRESH_WINDOW_SECONDS = 300
 # A call waits at most this long for the MCP bridge (bff/src/mcp-bridge/client.ts
 # gives a tool call 120 s).
 HTTP_TIMEOUT_SECONDS = 45
-# Message bodies are returned as text, cut to this many characters.
-MAX_BODY_CHARS = 20000
 # An attachment larger than this is described, not returned inline.
 MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 # The most messages/events/tasks a list tool returns in one call.
@@ -45,6 +46,11 @@ class Settings:
     # held only in the environment, never written to the data volume.
     secret: str
     data_dir: str
+    # The mail screen (compose/mail-screen.yml): its URL and this service's own
+    # token. Either one empty means screening is unavailable, as when they are
+    # missing or malformed: mail still works, and the page says why.
+    screen_url: str = ""
+    screen_token: str = field(default="", repr=False)
 
     @property
     def token_path(self) -> str:
@@ -53,6 +59,10 @@ class Settings:
     @property
     def policy_path(self) -> str:
         return os.path.join(self.data_dir, "policy.json")
+
+    @property
+    def screening_path(self) -> str:
+        return os.path.join(self.data_dir, "screening.db")
 
     @property
     def salt_path(self) -> str:
@@ -77,6 +87,10 @@ class Settings:
         if not allowed:
             raise ConfigError("ALLOWED_USERS is required")
         team = required("CF_ACCESS_TEAM_DOMAIN")
+        screen_token = env.get("SCREEN_TOKEN", "").strip()
+        screen_url = env.get("SCREEN_URL", "").strip().rstrip("/") or DEFAULT_BASE_URL
+        if not SCREEN_TOKEN.fullmatch(screen_token) or not _usable_url(screen_url):
+            screen_url = screen_token = ""
         return cls(
             team_domain=team,
             audience=required("CF_ACCESS_AUD"),
@@ -87,4 +101,14 @@ class Settings:
             public_origin=required("PUBLIC_ORIGIN"),
             secret=secret,
             data_dir=env.get("OUTLOOK_DATA_DIR", "/data").strip() or "/data",
+            screen_url=screen_url,
+            screen_token=screen_token,
         )
+
+
+def _usable_url(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(parts.hostname) and not parts.query and not parts.fragment

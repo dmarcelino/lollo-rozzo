@@ -129,7 +129,7 @@
       "id": "agents",
       "type": "backend",
       "label": "Agents",
-      "sublabel": "trigger runs, via the executor",
+      "sublabel": "trigger runs, Outlook tools",
       "pos": [
         40,
         220
@@ -138,6 +138,21 @@
         180,
         64
       ]
+    },
+    {
+      "id": "outlook",
+      "type": "backend",
+      "label": "lollo-outlook",
+      "sublabel": "Graph token, SCREEN_TOKEN",
+      "pos": [
+        40,
+        400
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "explanation": "With the person's switch on, posts each email and invitation an agent lists or reads, before the agent gets it, with its own SCREEN_TOKEN_OUTLOOK as SCREEN_TOKEN. A stranger's flagged item is withheld until the person releases it on /outlook/. Agents get the visible text of the same request, through lollo_common.mailtext."
     }
   ],
   "boundaries": [
@@ -248,6 +263,32 @@
       "variant": "dashed",
       "fromSide": "right",
       "toSide": "left"
+    },
+    {
+      "id": "outlook-check",
+      "from": "outlook",
+      "to": "extract",
+      "label": "POST check, own token",
+      "variant": "security",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "outlook-verdict",
+      "from": "level",
+      "to": "outlook",
+      "label": "level, codes@part",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "bottom"
+    },
+    {
+      "id": "outlook-answer",
+      "from": "outlook",
+      "to": "agents",
+      "label": "text, or withheld",
+      "fromSide": "top",
+      "toSide": "bottom"
     }
   ],
   "cards": [
@@ -270,6 +311,16 @@
         "Stranger, high, with the Spam move on: quarantine (Spam plus Lollo/Quarantined), no run",
         "No Gmail write scope: no write, and a quarantine becomes a hold",
         "A run's request carries screen=<level> and its codes@part"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "What Outlook does with it",
+      "items": [
+        "Clean: the agent gets the visible text; unscreened: the same, marked unscreened",
+        "Trusted sender above clean: the text with its codes",
+        "Stranger, suspect or high: withheld from every tool until the person releases it on /outlook/",
+        "A list says pending for what is not judged in time"
       ]
     },
     {

@@ -9,13 +9,13 @@ import httpx
 import uvicorn
 from lollo_common.auth import Authenticator
 from lollo_common.notify import Notifier
+from lollo_common.screenclient import ScreenClient
 
 from . import logs
 from .app import create_app
 from .config import ConfigError, Settings
 from .google import Google
 from .poller import Poller
-from .screening import ScreenClient
 from .store import Store
 
 

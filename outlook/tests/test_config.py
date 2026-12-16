@@ -28,3 +28,26 @@ def test_a_missing_setting_is_refused(key: str) -> None:
     env = {k: v for k, v in ENV.items() if k != key}
     with pytest.raises(ConfigError):
         Settings.from_env(env)
+
+
+def test_the_mail_screen_is_read_from_the_environment() -> None:
+    s = Settings.from_env({**ENV, "SCREEN_TOKEN": "a" * 64, "SCREEN_URL": "http://lollo-mail-screen:8000/"})
+    assert (s.screen_url, s.screen_token) == ("http://lollo-mail-screen:8000", "a" * 64)
+    assert "a" * 64 not in repr(s)
+    assert Settings.from_env({**ENV, "SCREEN_TOKEN": "a" * 64}).screen_url == "http://lollo-mail-screen:8000"
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {},
+        {"SCREEN_TOKEN": "short"},
+        {"SCREEN_TOKEN": "A" * 64},
+        {"SCREEN_TOKEN": "a" * 64, "SCREEN_URL": "ftp://x.example.com"},
+        {"SCREEN_TOKEN": "a" * 64, "SCREEN_URL": "lollo-mail-screen"},
+        {"SCREEN_TOKEN": "a" * 64, "SCREEN_URL": "http://[bad"},
+    ],
+)
+def test_without_a_usable_screen_the_service_starts_and_screening_is_unavailable(over: dict[str, str]) -> None:
+    s = Settings.from_env({**ENV, **over})
+    assert (s.screen_url, s.screen_token) == ("", "")
