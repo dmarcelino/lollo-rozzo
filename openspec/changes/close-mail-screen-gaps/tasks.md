@@ -2,7 +2,7 @@
 
 ## 1. Hiding read as a browser reads it
 
-- [x] 1.1 Add failing tests in `mail-screen/tests/test_hiding.py` for each reproduced technique (design D4, D5), then read the CSS and the end tags as D4 and D5 say. Verify that each new case fails before and passes after, that the existing hiding and ordinary-markup tests still pass, and that a body of 64 Ki characters of unclosed `<style>` tags, CSS comments or braces is read within half a second.
+- [x] 1.1 Add failing tests in `mail-screen/tests/test_hiding.py` for each reproduced technique (design D4, D5), then read the CSS and the end tags as D4 and D5 say. Verify that each new case fails before and passes after, that the existing hiding and ordinary-markup tests still pass, and that reading a body of unclosed `<style>` tags, CSS comments or braces takes time in proportion to its length, up to 64 Ki characters.
 - [x] 1.2 Compare every case of 1.1 with a real browser once: its text must be invisible in Chrome where the tests say hidden, and visible where they say shown. Record the result in this change.
 
 ## 2. Everything an agent could read reaches the judge
