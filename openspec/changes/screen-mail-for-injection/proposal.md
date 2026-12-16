@@ -32,7 +32,7 @@ Email is the easiest way for a stranger to reach an agent. Anyone who can send t
 - **Code:**
   - New `mail-screen/` (Python, Starlette, httpx, `lollo-common`) with a `test` stage and an `eval` command.
   - `gmail-triggers/`: full-message fetch, MIME parts, label and Spam calls, screening stage in the poller, store tables, page sections, request rows.
-  - `lollo-common/`: a small shared module for the verdict's shape and the action policy, which a later Outlook caller can reuse.
+  - `lollo-common/`: a small shared module for the verdict's shape and the action policy, and one for the text the judge reads of an email (extraction and length limits), which a later Outlook caller can reuse.
   - `compose/mail-screen.yml`, `compose/gmail-triggers.yml`, `lib/common.sh` (tokens, `check_mail_screen`, the compose wrapper's list).
   - `release/images`, `tests/run-sidecar.sh`, `.github/workflows/ci.yml`, `config.env.example`, and an agent skill line on what the labels mean.
 - **Operations:**

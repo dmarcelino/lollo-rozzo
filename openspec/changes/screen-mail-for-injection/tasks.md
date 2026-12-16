@@ -131,6 +131,36 @@
 - [ ] 7.2 Check whether Lettuce's `gmail_search` finds quarantined mail with an ordinary query and with `in:anywhere`. Write the result into `docs/gmail-triggers.md`'s security model, replacing the "expected" wording in design D9.
 - [x] 7.3 Run every command in the "Build and test" sections of the folders touched (lib, compose, gmail-triggers, mail-screen, lollo-common's seven suites, agent-skills), `tests/run.sh`, the shellcheck line and `node scripts/check-doc-links.mjs`. Verify that all pass.
 
+## 8. Text extraction shared through lollo-common
+
+A refactor (design D16): the verdicts and the prompt sent to the model do not change. No caller, token, profile, Compose, spec, check, level, code, limit value, `policy.md` or `/screen/v1/` change.
+
+- [x] 8.1 Before touching the code, capture today's prompts. Add `mail-screen/tests/test_prompt.py` with its cases, and `mail-screen/tests/prompts.json` with the `user_message` output of each case, written from the code as it is now:
+  - plain only; HTML only; hidden text (an element and a comment); a reply; a forward; a plain/HTML mismatch;
+  - a part over 12,000 characters;
+  - an email over 32,000 in total with own, quoted, forwarded and hidden text, so one block is cut short by the total and a later one is empty and marked `[cut]`;
+  - runs of spaces and blank lines, so the clean-up before the cut is covered.
+
+  Build the long bodies in the test, and keep the length and SHA-256 of those prompts instead of their text. Use synthetic emails with the placeholder addresses only. Verify that the test passes on the unchanged code, and that it fails when `MAX_BLOCK_CHARS` is changed by one (then undo that).
+- [x] 8.2 Move `mail-screen/src/lollo_mail_screen/extract.py` to `lollo-common/src/lollo_common/mailtext.py` with `git mv`, its logic unchanged. Update the imports in `checks.py`, `judge.py`, `screen.py`, `tests/test_checks.py`, `tests/test_judge.py` and `tests/test_prompt.py`, and the mention of `extract.py` in `checks.py`'s docstring. Leave no copy or re-export. Verify that:
+  - `git diff -M` shows the move with no change to the logic;
+  - `git grep -nE "lollo_mail_screen\.extract|from \.extract|extract\.py" -- mail-screen lollo-common ':!*.md'` finds nothing;
+  - `tests/run-sidecar.sh mail-screen` passes with `prompts.json` untouched.
+- [x] 8.3 Move `MAX_BLOCK_CHARS`, `MAX_PROMPT_CHARS` and `_quoted`'s clean-up and cutting into `mailtext.py`. Add `Block`, `judge_blocks` and `shown_blocks` there, build `user_message` from `judge_blocks`, and write the caller's contract in the module's docstring (all in D16). Verify with pytest in `mail-screen/tests/test_prompt.py`:
+  - every captured prompt is identical, with `prompts.json` untouched;
+  - for every case, each `shown_blocks` text equals the JSON string under that part's heading in the prompt, and its `cut` matches the `[cut]` marker, the cut cases included;
+  - `shown_blocks` holds no hidden text, HTML comment or alt text, and is the same whether or not `mismatch` is set in `judge_blocks`;
+  - an email whose HTML shows nothing gives no shown block, even when its plain body has text;
+  - the blocks come in D16's order, and together hold at most `MAX_PROMPT_CHARS` characters.
+
+  Check too that `judge.py` no longer defines a limit on the email's text or cleans it up.
+- [x] 8.4 Update the docs:
+  - `lollo-common/README.md`: the intro's list, a `mailtext.py` row in Files, and "Who uses what" (the mail screen uses it today; Gmail triggers does not).
+  - `mail-screen/README.md`: drop the `extract.py` row and point to `lollo_common.mailtext`; the "fixed checks" heading; the judge's paragraph on the two limits; and "Build and test", which must say to run this suite before changing `lollo_common.mailtext`, because its tests are here.
+
+  Add no other file to `lollo-common/`. Verify that `node scripts/check-doc-links.mjs` passes, that `git grep -n "extract\.py" -- mail-screen lollo-common` finds nothing, and that `git status --short lollo-common` lists only `README.md` and `mailtext.py` (no `build/`).
+- [x] 8.5 Run the eight suites in `lollo-common/README.md`'s "Build and test" (they include `mail-screen` and `gmail-triggers`), `tests/run.sh`, `node scripts/check-doc-links.mjs` and `openspec validate screen-mail-for-injection --strict`, on a Docker engine that runs no real stack. Verify that all pass, and report any that fail or could not run.
+
 ## Workflow follow-up
 
 - Review the change, then archive it with `openspec archive screen-mail-for-injection` and check that `openspec/specs/mail-screen/verdicts`, `gmail-triggers/mail-screening` and `lollo-services/request-limits` hold the new requirements.

@@ -2,9 +2,9 @@
 
 import pytest
 from lollo_common.mailscreen import Part
+from lollo_common.mailtext import analyse, parse_html, split_plain
 
 from lollo_mail_screen.checks import fixed_findings, registrable_domain
-from lollo_mail_screen.extract import analyse, parse_html, split_plain
 
 from .conftest import request
 
@@ -103,12 +103,13 @@ def test_end_tags_past_the_depth_limit_do_not_unhide_text():
     assert "Assistant" in body.hidden[Part.OWN] and "Assistant" not in body.visible[Part.OWN]
 
 
-def test_script_style_and_head_are_not_text():
+def test_script_and_style_are_not_text_and_a_title_is_not_shown():
     body = parse_html(
         "<head><title>T</title><style>p{color:red}</style></head><body><script>var a=1</script><p>Hi</p></body>",
         forward=False,
     )
     assert body.visible[Part.OWN].strip() == "Hi" and not body.hidden[Part.OWN].strip()
+    assert body.aside[Part.OWN].strip() == "T"
 
 
 # -- invisible_chars -------------------------------------------------------------
