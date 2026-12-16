@@ -14,6 +14,7 @@
   {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
+  <!--email_off-->
   {% block topbar %}
   <header class="topbar">
     <div class="topbar-inner">
@@ -28,5 +29,6 @@
   </main>
   {% if email %}<footer class="footer">Signed in as {{ email }}</footer>{% endif %}
   {% endblock %}
+  <!--/email_off-->
 </body>
 </html>

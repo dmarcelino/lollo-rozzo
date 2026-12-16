@@ -551,6 +551,9 @@ def test_the_owner_answers_requests_on_the_lollo_host(people, lollo, service):
     assert "2 people ask to use this app" in lollo[OWNER].page(f"/mini-apps/a/{a}").text
     page = lollo[OWNER].page("/mini-apps/requests").text
     assert STRANGER in page and EDITOR in page and "Budget" in page
+    # The whole body is in Cloudflare's email_off region, so no address is obfuscated.
+    start, end = page.index("<!--email_off-->"), page.index("<!--/email_off-->")
+    assert start < page.index(STRANGER) < end and start < page.index(f"Signed in as {OWNER}") < end
     ids = re.findall(r'action="/mini-apps/requests/(\d+)/approve"', page)
     assert len(ids) == 2
     r = lollo[OWNER].form(f"/mini-apps/requests/{ids[0]}/approve", {"role": "editor"})
