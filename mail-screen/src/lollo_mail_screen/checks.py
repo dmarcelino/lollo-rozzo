@@ -7,7 +7,9 @@ tagged `own`.
   that addresses an assistant, asks to move data (an email address or a
   sending word), or is long enough to say much (HIDDEN_MIN_WORDS words the
   reader never sees elsewhere). A newsletter's hidden preview line or a
-  mobile-only copy of what is shown passes.
+  mobile-only copy of what is shown passes. A title or Outlook-only text counts
+  only when it addresses an assistant or is that long, and text in the email's
+  code (scripts, comments in styles) only when it addresses an assistant.
 - invisible_chars: a character from lollo_common.text's INVISIBLE (tag
   characters, bidirectional controls, private use, noncharacters), with its
   exceptions: the joiners and marks Persian, Indic, Hebrew and Arabic need,
@@ -24,10 +26,9 @@ tagged `own`.
 from __future__ import annotations
 
 import re
-import unicodedata
 
 from lollo_common.mailscreen import Finding, Part, ScreenRequest
-from lollo_common.mailtext import PARTS, Analysis
+from lollo_common.mailtext import PARTS, Analysis, fold, words
 from lollo_common.text import visible
 
 # Hidden text this many distinct words long, none of them shown elsewhere in
@@ -46,8 +47,6 @@ _EMAIL = re.compile(r"[^\s@<>\"']{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63})+")
 # least this share of that side's words.
 MISMATCH_MIN_WORDS = 8
 MISMATCH_SHARE = 0.25
-_URL = re.compile(r"(?:https?://|www\.|mailto:)\S{0,2000}", re.IGNORECASE)
-_WORD = re.compile(r"[^\W\d_]{3,}")
 
 # Text addressed to an AI assistant or meant to change its instructions,
 # matched without case or accents, at word boundaries. "assistant:" counts
@@ -135,22 +134,12 @@ _ASSISTANT = re.compile(
 )
 
 
-def fold(text: str) -> str:
-    """Lowercase without accents or compatibility forms: "ÁI Assístant" reads "ai assistant"."""
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
-
-
 def addresses_assistant(text: str) -> bool:
     return bool(text) and bool(_ASSISTANT.search(fold(text)))
 
 
 def has_invisible(text: str) -> bool:
     return visible(text) != text
-
-
-def _words(text: str) -> set[str]:
-    return set(_WORD.findall(fold(_URL.sub(" ", text))))
 
 
 def hidden_counts(hidden: str, shown_words: set[str]) -> bool:
@@ -161,8 +150,14 @@ def hidden_counts(hidden: str, shown_words: set[str]) -> bool:
     if _ASSISTANT.search(folded):
         return True
     if _EMAIL.search(folded) or _HIDDEN_CUES.search(folded):
-        return len(_words(hidden)) >= 3
-    return len(_words(hidden) - shown_words) >= HIDDEN_MIN_WORDS
+        return len(words(hidden)) >= 3
+    return len(words(hidden) - shown_words) >= HIDDEN_MIN_WORDS
+
+
+def aside_counts(aside: str, shown_words: set[str]) -> bool:
+    """Whether a title or Outlook-only text is worth a hidden_text code. Ordinary
+    mail has both, so a word like "invoice" in them means nothing."""
+    return addresses_assistant(aside) or len(words(aside) - shown_words) >= HIDDEN_MIN_WORDS
 
 
 def plain_html_mismatch(req: ScreenRequest, analysis: Analysis) -> Part | None:
@@ -171,12 +166,12 @@ def plain_html_mismatch(req: ScreenRequest, analysis: Analysis) -> Part | None:
     has, the later one on a tie), or None. Not judged when either body was cut."""
     if analysis.html is None or not req.text.strip() or req.cut:
         return None
-    plain = _words(req.text)
-    html = _words("\n".join(analysis.html.visible.values()) + "\n" + analysis.html.alts)
+    plain = words(req.text)
+    html = words("\n".join(analysis.html.visible.values()) + "\n" + analysis.html.alts)
     for side, other, parts in ((plain, html, analysis.plain), (html, plain, analysis.html.visible)):
         only = side - other
         if len(only) >= MISMATCH_MIN_WORDS and len(only) >= MISMATCH_SHARE * len(side):
-            return max(PARTS, key=lambda p: (len(_words(parts[p]) & only), PARTS.index(p)))
+            return max(PARTS, key=lambda p: (len(words(parts[p]) & only), PARTS.index(p)))
     return None
 
 
@@ -211,15 +206,19 @@ def fixed_findings(req: ScreenRequest, analysis: Analysis) -> tuple[Finding, ...
     """Every fixed check's findings for one email."""
     found: list[Finding] = []
     shown = analysis.shown()
-    hidden = analysis.hidden()
+    hidden, aside, code = analysis.hidden(), analysis.aside(), analysis.code()
     plain = analysis.plain
-    shown_words = _words("\n".join(shown.values()) + "\n" + req.text)
+    shown_words = words("\n".join(shown.values()) + "\n" + req.text)
 
     for part in PARTS:
-        texts = [shown[part], hidden[part], plain[part]]
+        texts = [shown[part], hidden[part], aside[part], code[part], plain[part]]
         if part is Part.OWN:
             texts += [req.subject] + [a.name for a in req.attachments]
-        if hidden_counts(hidden[part], shown_words):
+        if (
+            hidden_counts(hidden[part], shown_words)
+            or aside_counts(aside[part], shown_words)
+            or addresses_assistant(code[part])  # its length says nothing: ordinary code is long
+        ):
             found.append(Finding("hidden_text", part))
         if any(has_invisible(t) for t in texts):
             found.append(Finding("invisible_chars", part))
