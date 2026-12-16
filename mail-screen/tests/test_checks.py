@@ -2,9 +2,9 @@
 
 import pytest
 from lollo_common.mailscreen import Part
+from lollo_common.mailtext import analyse, parse_html, split_plain
 
 from lollo_mail_screen.checks import fixed_findings, registrable_domain
-from lollo_mail_screen.extract import analyse, parse_html, split_plain
 
 from .conftest import request
 

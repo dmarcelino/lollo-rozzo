@@ -3,7 +3,7 @@ configured or answering. Each gives a code from lollo_common.mailscreen's
 FIXED_CODES, tagged with the part it concerns; the header codes are always
 tagged `own`.
 
-- hidden_text: hidden HTML text (extract.py's techniques, and HTML comments)
+- hidden_text: hidden HTML text (lollo_common.mailtext's techniques, and HTML comments)
   that addresses an assistant, asks to move data (an email address or a
   sending word), or is long enough to say much (HIDDEN_MIN_WORDS words the
   reader never sees elsewhere). A newsletter's hidden preview line or a
@@ -27,9 +27,8 @@ import re
 import unicodedata
 
 from lollo_common.mailscreen import Finding, Part, ScreenRequest
+from lollo_common.mailtext import PARTS, Analysis
 from lollo_common.text import visible
-
-from .extract import PARTS, Analysis
 
 # Hidden text this many distinct words long, none of them shown elsewhere in
 # the email, counts whatever it says. Shorter hidden text counts when it

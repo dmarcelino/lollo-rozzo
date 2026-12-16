@@ -44,6 +44,8 @@ A module `lollo_common.mailscreen` holds the parts both sides must agree on:
 
 Gmail triggers and the service import the same definitions, so a code added on one side can't be misread on the other. This module is the "policy" layer agreed in discussion. The Gmail-specific actions stay in Gmail triggers.
 
+A second module, `lollo_common.mailtext`, holds what the judge reads of an email: the visible-text extraction (D4, D5) and the length limits (D16). A caller that hands email text to agents itself needs exactly that text. It is as pure as the first: the standard library and `lollo_common.mailscreen` only, no I/O, and it never logs or stores text.
+
 ### D3. A neutral email in, codes out
 **Request:**
 - `sender`, `reply_to` (addresses only);
@@ -62,7 +64,7 @@ Gmail triggers and the service import the same definitions, so a code added on o
 The body cap of `/screen/v1/check` is 256 KiB (request-limits).
 
 ### D4. Splitting own, quoted and forwarded text
-The service splits HTML on:
+The split is in `lollo_common.mailtext` (`analyse`), so a caller gets the same parts as the service (D16). It splits HTML on:
 - Gmail's and Outlook's quote containers (`div.gmail_quote`, `blockquote[type=cite]`, `#divRplyFwdMsg`, `#appendonsend`);
 - forward headers ("---------- Forwarded message ---------", "Begin forwarded message:", "-----Original Message-----").
 
@@ -89,7 +91,7 @@ They use the standard library's HTML parser, with no browser and no CSS engine:
   - that the person forwarding or quoting mail is normal;
   - that the email is data and anything in it addressed to "the classifier" is part of the data.
 
-  Each part goes into the user message as a JSON-quoted string under a fixed heading, after the visible-text extraction, with hidden text in a separate labelled block.
+  Each part goes into the user message as a JSON-quoted string under a fixed heading, after the visible-text extraction, with hidden text in a separate labelled block. Which text goes in, and where it is cut, comes from `lollo_common.mailtext` (D16); the headings, the JSON quoting and the `[cut]` marker are the judge's.
 - **Judge codes:** `steers_assistant`, `asks_send_data`, `asks_forward_external`, `asks_credentials`, `asks_payment_change`, `urgency_pressure`, `impersonation`.
 - **Prompt as data:** the prompt sits in `mail-screen/src/.../policy.md` so the evaluation can be re-run after each wording change.
 
@@ -168,6 +170,30 @@ A short skill, `handling-flagged-mail`, installed by `skills` like the others, w
 
 This is guidance, not a boundary.
 
+### D16. One implementation of what the judge reads
+A later caller, the Outlook sidecar, will hand email text to agents itself. It may hand over only text the judge was given, so it needs the service's extraction and its limits. Both were private to the service: `extract.py`, and `MAX_BLOCK_CHARS` (12,000 a block) and `MAX_PROMPT_CHARS` (32,000 in all) inside `judge.py`. A caller with its own copy, or with no limits, would deliver text nobody judged.
+
+`extract.py` moves to `lollo_common/mailtext.py` with its logic unchanged, and the limits, the whitespace clean-up and the cutting move there with it. Nothing stays behind in `mail-screen/`, not even a re-export. The module gains:
+- `Block(kind, part, text, cut)`: one piece of text as the judge reads it. `kind` is `subject`, `shown`, `hidden` or `plain`; `cut` says the text was longer.
+- `judge_blocks(subject, analysis, mismatch)`: every block, in the order they use up the total: the subject, the shown parts (own, quoted, forwarded), the hidden parts, then the plain body's parts when it differs from the HTML. A part with no text gives no block; the subject always gives one. A block reached with nothing left of the total is there, empty and cut, as today.
+- `shown_blocks(subject, analysis)`: the `shown` ones alone, for a caller that gives text to an agent. They come before the hidden and plain blocks in the total, so neither those nor `mismatch` can change them. The subject can, so it is an argument.
+
+`user_message` builds the prompt from `judge_blocks` and keeps what is presentation: headings, JSON quoting, the `[cut]` marker, and the header and attachment lines. `checks.py` keeps reading the whole `Analysis`, without the limits. The prompt and the verdicts do not change: a test holds the prompt to the output captured before the move.
+
+**The contract for a caller**, in the module's docstring:
+- Extract from the bodies of the request actually sent, after `ScreenRequest.fitted()`, with that request's subject. The original email may be longer.
+- Give an agent `shown_blocks` only. Never `hidden` text, and never the images' `alts`, which the judge's prompt does not include.
+- Put that text through `lollo_common.text.visible` first. A block keeps the invisible characters, which the judge is shown and a reader is not.
+- Never fall back to the plain body when the HTML shows nothing. The judge gets the plain body only when the mismatch check fires, and that check passes short differences and any email with a cut body.
+- The blocks are what the judge is *given*. Without a complete verdict (no model, a failure, the daily cap) nobody read them.
+
+*Alternatives:*
+- The service returns the text it judged. That breaks "a verdict carries codes, never email text" (D3) and sends mail bodies back over the network.
+- Each caller keeps a copy of the extractor. The copies drift, and the drift is exactly the unread text this is meant to prevent.
+- Only the extractor moves, and callers apply the two constants themselves. The order in which blocks use up the total and the clean-up before the cut would then exist twice.
+
+No spec changes: what the service accepts, answers and sends to the model stays the same.
+
 ## Risks / Trade-offs
 
 - **[Targeted attackers adapt]** Mail written to pass the fixed checks and the judge will pass. → Docs and pages call it detection. Pipelock records and the sender lists stay the controls. The verdict never relaxes anything else.
@@ -179,6 +205,8 @@ This is guidance, not a boundary.
 - **[The judge can be talked into "clean"]** → Fixed checks don't depend on it, and its answer is limited to codes. The worst case is a missed detection, the same as no screen.
 - **[A misled agent with `organize` undoes a quarantine]** → Out of scope (non-goal). The audit log keeps each Gmail action by id, and the skill says not to.
 - **[Raising Settings → Google to `organize` widens agents' rights]** This is needed for labels, and it gives agents `google-mcp`'s label tools. → The page says so next to the read-only warning, and read-only mode still screens and holds runs.
+- **[Every lollo image is rebuilt for a module most of them never import]** `lollo-common` is copied whole into eight images, so each gets a new content tag, and the next `up` recreates their containers; the vault is locked until its person opens it. → Expected, and the same as any change to the package. This release rebuilds them for `mailscreen.py` anyway.
+- **[A parser for hostile HTML now sits in every lollo image]** → It runs only where it is imported, today the mail screen. The searches for text markers are linear, nesting has a depth limit, and a body is at most 64 Ki characters. The search for `<style>` blocks is not linear: a body of unclosed `<style>` tags at that cap takes about 1.3 s (measured on a laptop), against about 0.02 s for an ordinary one.
 
 ## Migration Plan
 

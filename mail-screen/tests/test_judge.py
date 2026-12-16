@@ -6,9 +6,9 @@ import anyio
 import httpx
 import pytest
 from lollo_common.mailscreen import JUDGE_ORDER, Finding, Intent, Part
+from lollo_common.mailtext import analyse
 
 from lollo_mail_screen.config import JUDGE_CONCURRENCY
-from lollo_mail_screen.extract import analyse
 from lollo_mail_screen.judge import POLICY, RESPONSE_FORMATS, THINK_DROP_AFTER, Unusable, parse_answer, user_message
 
 from .conftest import API_KEY, MODEL, MODEL_URL, NONE, FakeModel, make_judge, request

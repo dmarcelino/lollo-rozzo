@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import anyio
 from lollo_common.mailscreen import Finding, ScreenRequest, Status, Verdict, verdict_for
+from lollo_common.mailtext import Analysis, analyse
 
 from .checks import fixed_findings
-from .extract import Analysis, analyse
 from .judge import Judge
 
 

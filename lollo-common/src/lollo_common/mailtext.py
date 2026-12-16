@@ -1,5 +1,25 @@
-"""What a reader sees of one email, what is hidden from them, and which part of
-the email each piece belongs to (design D4, D5).
+"""What a reader sees of one email, what is hidden from them, which part of the
+email each piece belongs to (design D4, D5), and how much of it the mail
+screen's judge is given (design D16). The screen and a caller that hands email
+text to agents itself use the same code, so an agent gets only text the judge
+was given.
+
+For such a caller:
+- analyse() the bodies and the subject of the request actually sent, after
+  ScreenRequest.fitted(), not the original email's, which may be longer.
+- Give an agent the text of shown_blocks() only. Never `hidden` text, and never
+  the images' `alts`, which the judge's prompt does not include.
+- Put that text through lollo_common.text.visible() first. A block keeps the
+  invisible characters (tag characters, direction overrides, private use): the
+  judge is shown them, a reader is not.
+- When the HTML shows nothing there is no shown block. Never fall back to the
+  plain body: the judge gets it only when the fixed checks find that it differs,
+  and they pass small differences and any email with a cut body.
+- The blocks are what the judge is given. Without a complete verdict (no model,
+  a failure, the daily cap) nobody read them.
+
+Pure: no I/O, nothing but the standard library and lollo_common.mailscreen, and
+it never logs or stores text.
 
 The standard library's HTML parser only: no browser, no CSS engine. Hiding is
 read from inline styles, a few attributes, and the simple class and id rules of
@@ -16,17 +36,16 @@ back: once quoted, the rest is quoted or forwarded, so text placed after a quote
 can't pass for the sender's own. Outlook's reply-or-forward header block counts
 as a forward when the subject starts with a forward prefix. A wrong split only
 moves a code from one part to another.
-
-Nothing here keeps or logs text: the result lives for one screening call.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from enum import StrEnum
 from html.parser import HTMLParser
 
-from lollo_common.mailscreen import Part
+from .mailscreen import Part
 
 _RANK = {Part.OWN: 0, Part.QUOTED: 1, Part.FORWARDED: 2}
 PARTS = (Part.OWN, Part.QUOTED, Part.FORWARDED)
@@ -576,3 +595,66 @@ def analyse(subject: str, text: str, html: str) -> Analysis:
         html=parse_html(html, forward) if html.strip() else None,
         forward=forward,
     )
+
+
+# ── what the judge reads ─────────────────────────────────────────────────────
+
+# Each block at most this many characters, all blocks of one email together at
+# most MAX_PROMPT_CHARS.
+MAX_BLOCK_CHARS = 12_000
+MAX_PROMPT_CHARS = 32_000
+
+
+class BlockKind(StrEnum):
+    SUBJECT = "subject"
+    SHOWN = "shown"  # what a reader sees
+    HIDDEN = "hidden"  # what is hidden from them: never for an agent
+    PLAIN = "plain"  # the plain body, when it differs from the HTML
+
+
+@dataclass(frozen=True)
+class Block:
+    """One piece of an email's text as the judge reads it: white space cleaned
+    up, then shortened to the limits; `cut` says the text was longer."""
+
+    kind: BlockKind
+    part: Part
+    text: str
+    cut: bool
+
+
+def judge_blocks(subject: str, analysis: Analysis, mismatch: bool) -> tuple[Block, ...]:
+    """Every block the judge reads, in the order they use up MAX_PROMPT_CHARS: the
+    subject (always there), the shown parts, the hidden parts, then the plain
+    body's parts when `mismatch` says it differs from the HTML. A part with no
+    text has no block; one reached with nothing left is there, empty and cut."""
+    sources = [(BlockKind.SUBJECT, Part.OWN, subject)]
+    sources += _with_text(BlockKind.SHOWN, analysis.shown())
+    sources += _with_text(BlockKind.HIDDEN, analysis.hidden())
+    if mismatch and analysis.html is not None:
+        sources += _with_text(BlockKind.PLAIN, analysis.plain)
+    blocks = []
+    left = MAX_PROMPT_CHARS
+    for kind, part, raw in sources:
+        text = _clean(raw)
+        kept = text[: min(MAX_BLOCK_CHARS, left)]
+        left -= len(kept)
+        blocks.append(Block(kind, part, kept, cut=len(kept) < len(text)))
+    return tuple(blocks)
+
+
+def shown_blocks(subject: str, analysis: Analysis) -> tuple[Block, ...]:
+    """What a reader sees, per part, as the judge reads it: the only text of an
+    email's body a caller may give an agent. Hidden text and the plain body come
+    later in the total, so neither changes it; the subject comes first, so it can."""
+    return tuple(b for b in judge_blocks(subject, analysis, mismatch=False) if b.kind is BlockKind.SHOWN)
+
+
+def _with_text(kind: BlockKind, parts: dict[Part, str]) -> list[tuple[BlockKind, Part, str]]:
+    return [(kind, part, parts[part]) for part in PARTS if parts[part].strip()]
+
+
+def _clean(text: str) -> str:
+    """`text` with runs of spaces and of blank lines made one."""
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    return re.sub(r"\n[ \n]*\n", "\n\n", text).strip()
