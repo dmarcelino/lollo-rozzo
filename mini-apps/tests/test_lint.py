@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -75,6 +76,28 @@ def test_network(code):
 )
 def test_outside_addresses(html):
     assert lint.warnings(html, []) == [lint.SAY_OUTSIDE]
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        page('<a href="mailto:hal@example.com">Hal</a>'),
+        page("<a href='mailto:hal@example.com'>Hal</a>"),
+        page("<a href=mailto:hal@example.com>Hal</a>"),
+        page('<A HREF = "MAILTO:hal@example.com">Hal</A>'),
+        script('html`<a href=${"mailto:" + person.email}>${person.email}</a>`'),
+        script("html`<a href=${`mailto:${email}`}>write</a>`"),
+        script("a.href = 'mailto:' + email"),
+        page('<a href="mailto:hal@example.com">Hal</a><a href="mailto:lucius@example.com">Lucius</a>'),
+    ],
+)
+def test_mailto_links(html):
+    assert lint.warnings(html, []) == [lint.SAY_MAILTO]
+
+
+def test_an_address_as_text_gives_no_warning():
+    html = page("<p>Write to hal@example.com (no mailto: link here)</p><script>const kind = 'mailto:';</script>")
+    assert lint.warnings(html, []) == []
 
 
 def test_iframe():
@@ -177,3 +200,29 @@ def test_a_call_is_still_a_call(code):
 def test_a_module_script_and_a_handler_are_code():
     assert lint.warnings(page('<script type="module">fetch("/x")</script>'), []) == [lint.SAY_NETWORK]
     assert lint.warnings(page("<div onclick='localStorage.x = 1'></div>"), []) == [lint.SAY_STORAGE]
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "href=" + " " * 100_000,
+        "href=${" + " " * 100_000,
+        "src=" + " " * 100_000,
+        "url(" + " " * 100_000,
+        "<script>" * 12_500,
+        "<script " * 12_500,
+    ],
+    ids=["href", "href-template", "src", "url", "unclosed-scripts", "unclosed-tags"],
+)
+def test_hostile_text_does_not_hold_up_the_service(html):
+    """The check runs in the event loop: a pattern that backtracks would stop every
+    app and page while it runs. Linear patterns need about 10 ms here, quadratic
+    ones from 2 s to over a minute."""
+    start = time.perf_counter()
+    lint.warnings(html, [])
+    assert time.perf_counter() - start < 1
+
+
+def test_an_unfinished_script_is_not_code():
+    assert lint.warnings(page("<script>confirm(1)"), []) == []
+    assert lint.warnings(page("<script>confirm(1)</script><script>fetch(1)"), []) == [lint.SAY_DIALOGS]

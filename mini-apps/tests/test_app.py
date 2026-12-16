@@ -187,6 +187,16 @@ def test_the_document_has_the_sandbox_policy_and_inlined_scripts(people, service
     assert r.headers["referrer-policy"] == "no-referrer"
 
 
+def test_the_document_is_served_as_built(people, service):
+    # no-transform: Cloudflare's Email Address Obfuscation would otherwise replace the address, and the
+    # document's policy blocks the script that restores it.
+    text = "<p>Questions: hal@example.com</p>"
+    a = new_app(service, html=PAGE_HTML.replace("<p>hi</p>", text))
+    r = people[OWNER].frame(f"/a/{a}/doc")
+    assert r.status_code == 200 and text in r.text
+    assert {d.strip() for d in r.headers["cache-control"].split(",")} == {"no-store", "no-transform"}
+
+
 def test_a_direct_visit_to_the_document_goes_to_the_shell(people, service):
     a = new_app(service)
     r = people[OWNER].page(f"/a/{a}/doc")
@@ -551,6 +561,9 @@ def test_the_owner_answers_requests_on_the_lollo_host(people, lollo, service):
     assert "2 people ask to use this app" in lollo[OWNER].page(f"/mini-apps/a/{a}").text
     page = lollo[OWNER].page("/mini-apps/requests").text
     assert STRANGER in page and EDITOR in page and "Budget" in page
+    # The whole body is in Cloudflare's email_off region, so no address is obfuscated.
+    start, end = page.index("<!--email_off-->"), page.index("<!--/email_off-->")
+    assert start < page.index(STRANGER) < end and start < page.index(f"Signed in as {OWNER}") < end
     ids = re.findall(r'action="/mini-apps/requests/(\d+)/approve"', page)
     assert len(ids) == 2
     r = lollo[OWNER].form(f"/mini-apps/requests/{ids[0]}/approve", {"role": "editor"})

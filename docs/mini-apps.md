@@ -35,7 +35,7 @@ Things to know:
 - **There is no live update.** When someone else changes the shared data, you see it the next time you come back to the tab or reload.
 - **Limits.** 50 apps per stack, 20 MiB of data per app, 50 people per app, 10 data copies kept per app.
 - The agent never sees an app's data. To change data, use the app, or ask the agent for a version that does what you need.
-- **The agent is told about mistakes it can spot.** When a version uses something the sandbox blocks (pop-up messages, network calls, outside files, the browser's own storage), Mini Apps warns the agent when it saves, so it can fix the version before you try it. The warnings don't stop the save and aren't kept anywhere.
+- **The agent is told about mistakes it can spot.** When a version uses something the sandbox blocks (pop-up messages, network calls, outside files, email links, the browser's own storage), Mini Apps warns the agent when it saves, so it can fix the version before you try it. The warnings don't stop the save and aren't kept anywhere.
 
 ## Running it
 ```bash
