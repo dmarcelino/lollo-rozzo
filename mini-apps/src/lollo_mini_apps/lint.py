@@ -8,7 +8,9 @@ cut short and cleaned, is quoted back, because naming it helps the agent fix it.
 Patterns are narrow on purpose: a warning the agent learns to ignore helps no
 one (design: mini-apps-agent-feedback, decision 1). Checks on code read only the
 page's JavaScript (`code_of`); addresses, frames and the title read the whole
-page."""
+page. The check runs inside the service's event loop on text an agent wrote, so
+every pattern takes linear time: no two `\\s*` with only optional parts between
+them, and no scan to the end of the page that can start again from each tag."""
 
 from __future__ import annotations
 
@@ -25,9 +27,11 @@ NETWORK = re.compile(
     _GLOBAL + r"fetch\s*\(|\bXMLHttpRequest\b|\bnew\s+(?:WebSocket|EventSource)\b|\bsendBeacon\s*\("
 )
 OUTSIDE = re.compile(
-    r"\b(?:src|href)\s*=\s*[\"']?\s*(?:https?:)?//|\burl\(\s*[\"']?\s*(?:https?:)?//|@import\b",
+    r"\b(?:src|href)\s*=\s*(?:[\"']\s*)?(?:https?:)?//|\burl\(\s*(?:[\"']\s*)?(?:https?:)?//|@import\b",
     re.IGNORECASE,
 )
+# In markup, an htm template (`href=${"mailto:" + x}`) or a script (`a.href = "mailto:..."`).
+MAILTO = re.compile(r"\bhref\s*=\s*(?:\$\{\s*)?(?:[\"'`]\s*)?mailto:", re.IGNORECASE)
 IFRAME = re.compile(r"<iframe\b", re.IGNORECASE)
 STORAGE = re.compile(r"\b(?:localStorage|sessionStorage)\b|\bdocument\s*\.\s*cookie\b")
 TITLE = re.compile(r"<title\b", re.IGNORECASE)
@@ -52,6 +56,7 @@ SAY_OUTSIDE = (
     "a link closes the app. Put scripts and styles inline, use the preact or chart library, and draw images or use "
     "data: URLs."
 )
+SAY_MAILTO = "A mailto: link opens no email, and following one closes the app: show the address as text the person can select."
 SAY_IFRAME = "<iframe> is blocked in an app: draw that content in the page instead."
 SAY_STORAGE = (
     'localStorage, sessionStorage and document.cookie throw in an app\'s sandbox: keep data with lollo.store("mine") '
@@ -62,7 +67,8 @@ SAY_PREACT = 'The code uses htmPreact but libraries does not name "preact": add 
 SAY_CHART = 'The code uses Chart but libraries does not name "chart": add "chart" to libraries.'
 
 
-SCRIPT = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
+# An unfinished tag or element takes the rest of the page, with an empty body: it never runs.
+SCRIPT = re.compile(r"<script\b([^>]*)(?:>(?:(.*?)</script\s*>|.*)|\Z)", re.IGNORECASE | re.DOTALL)
 SCRIPT_TYPE = re.compile(r"(?<![\w-])type\s*=\s*[\"']?\s*([^\"'\s>]*)", re.IGNORECASE)
 HANDLER = re.compile(r"\son[a-z]+\s*=\s*(?:\"([^\"]*)\"|'([^']*)')", re.IGNORECASE)
 JS_TYPES = ("", "module", "text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript")
@@ -147,6 +153,8 @@ def warnings(html: str, libraries: Sequence[str]) -> list[str]:
         out.append(SAY_NETWORK)
     if OUTSIDE.search(html):
         out.append(SAY_OUTSIDE)
+    if MAILTO.search(html):
+        out.append(SAY_MAILTO)
     if IFRAME.search(html):
         out.append(SAY_IFRAME)
     if STORAGE.search(code):

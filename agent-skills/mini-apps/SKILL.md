@@ -51,6 +51,8 @@ drawn (SVG, canvas). Write for phones first: it opens on a phone as often as on 
 - **`alert`, `confirm` and `prompt` do nothing** (`confirm` returns `false`): show messages and
   questions in the page, such as a status line, or a second button to confirm. An error your code
   does not catch shows in a red banner at the bottom of the app, which the person may paste to you.
+- **Write email addresses normally**, as text the person can select; nothing needs adding to protect
+  them. Never link one with `mailto:`: following it opens no email and closes the app.
 - **Start from the example** when several people each give their own answer (an RSVP, a poll,
   availability, a sign-up sheet): read `examples/rsvp.html` in this skill's folder
   (`/root/.letta/skills/mini-apps/examples/rsvp.html`) and copy its patterns.

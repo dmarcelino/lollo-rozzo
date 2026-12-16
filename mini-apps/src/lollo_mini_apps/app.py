@@ -272,7 +272,8 @@ def create_app(
                 "permissions-policy": document.PERMISSIONS,
                 "x-content-type-options": "nosniff",
                 "referrer-policy": "no-referrer",
-                "cache-control": "no-store",
+                # no-transform: Cloudflare would otherwise rewrite the email addresses in an app.
+                "cache-control": "no-store, no-transform",
                 "cross-origin-resource-policy": "same-origin",
             },
         )

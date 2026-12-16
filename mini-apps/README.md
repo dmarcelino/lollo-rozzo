@@ -14,7 +14,7 @@ The Mini Apps sidecar: small web apps agents write for the person (a shopping li
 | `src/lollo_mini_apps/store.py` | SQLite on `/data`: apps (newest and published version, the data's position), versions, grants, records (in the `live` or `preview` space), snapshots, previews, access requests and the last notice per app; revisions from one counter per app |
 | `src/lollo_mini_apps/steps.py` | Migration steps: the closed set, their validation, their plain-words description, and applying them to every record |
 | `src/lollo_mini_apps/service.py` | The rules: roles, the agents' operations, data calls, publishing, previews, restore, sharing, access requests, delete, export |
-| `src/lollo_mini_apps/lint.py` | The save warnings: a text check of a version's HTML for code that cannot work in the sandbox (dialogs, network calls, outside addresses, frames, the browser's storage, no title, a library used but not named, an unknown scope), one fixed sentence per kind |
+| `src/lollo_mini_apps/lint.py` | The save warnings: a text check of a version's HTML for code that cannot work in the sandbox (dialogs, network calls, outside addresses, `mailto:` links, frames, the browser's storage, no title, a library used but not named, an unknown scope), one fixed sentence per kind |
 | `src/lollo_mini_apps/document.py` | The app document: the version's HTML with the SDK and its libraries inlined after `<head>`, and its policy (`document_csp`, `PERMISSIONS`) |
 | `src/lollo_mini_apps/app.py` | Two Starlette apps. `create_app`, the apps listener: the list of apps, the shell, the frame-only document route, the shell's JSON API, the no-access page and its request form, `/static/`, `/mcp`, `/healthz`. `create_owner_app`, the owner listener: under `/mini-apps/`, the owners' list, each app's page and its forms, the access requests, and the same stylesheets |
 | `src/lollo_mini_apps/mcp_tools.py` | The MCP tools |
@@ -89,6 +89,11 @@ The document is served with `sandbox allow-scripts allow-forms` and never `allow
 ### Libraries are inlined, pinned and checked
 A sandboxed document's own requests are cross-site, so they carry no Access cookie: an app cannot load a file from this host, and its policy allows no host at all. The service inlines the SDK and the libraries a version names. They are downloaded at build only, pinned by version and by the npm registry's SHA-512, and moved by Renovate with `scripts/renovate-post-upgrade.sh mini-apps-libs`. A library must run without `eval` (the policy has no `'unsafe-eval'`), and `Libraries` refuses to start with one that holds `</script` or `<!--`.
 
+### App documents reach the browser as built
+The document is sent with `Cache-Control: no-store, no-transform`. Without `no-transform`, Cloudflare's Email Address Obfuscation, on by default for many zones, replaces every email address in an app's markup with `[email protected]` and adds a script to restore it, which the document's policy blocks. The header covers every app, saved ones too, and the agent could not see the problem. The lollo pages, and our own pages here, use Cloudflare's `email_off` comments instead ([lollo-common](../lollo-common/README.md#addresses-reach-the-page-as-written)); an app is a whole file an agent wrote, which may have no `<body>` or hold the closing comment itself, so never wrap or edit it for this.
+
+The cost is that Cloudflare does not compress a `no-transform` response either. A small page measured on 2026-12-16 (Chart.js 4.6.3), in kB, sent and as gzip would make it: with no library 8 and 3, with `chart` 230 and 78, with both libraries 243 and 83. If that proves too slow, compress in the service; don't drop the header. Test: `test_the_document_is_served_as_built`.
+
 ### Never claim "no network"
 The policy blocks connections, form targets, workers and other frames, but no browser policy stops two channels: WebRTC, and the app navigating its own frame to another address with data in it. The shell closes a frame that loads a second time and stops answering it; that limits, not prevents. For the count to hold, the page's frame has no `src`: `shell.js` loads the document into a copy of it only once it listens for its loads. The guide names both. What an app can leak is its own data and what the person types into it.
 
@@ -139,6 +144,7 @@ Last run: 2026-12-12, Chrome 158, headless, on localhost origins (the apps and o
 | The skill's example | an owner answers; a second tab's stale save is refused as `conflict` and shows the saved answer; coming back to the tab reloads; a save from a tab whose form was in use while a newer answer arrived is refused as `conflict`, and the newer answer stays; a viewer sees the answers, no form, and the note; no banner |
 | A direct visit to `/a/<id>/doc` | sent back to the shell, which frames it |
 | An app that navigates its own frame | the shell removes the frame and says it left its page |
+| An email address as text, and a `mailto:` link (2026-12-16, Chrome 159, the apps listener only) | the address can be selected; a click on the link opens no mail program, the shell's `frame-src` blocks it, and the shell removes the frame and says it left its page |
 | A signed-in stranger | the same page for a real app and for one that does not exist (its 403 status last measured on 2026-12-11) |
 | Request access | the same "Request sent" page for both; only the real app's request reaches the owner's requests page (one notice, for the real app only, and a log line naming the outcome but not the address: last seen on 2026-12-11) |
 | The shell's **Manage** link | leaves the apps host for the owner listener's `/mini-apps/a/<id>`, which opens with the lollo's token and refuses an apps-host one (`invalid sign-in token`) |
