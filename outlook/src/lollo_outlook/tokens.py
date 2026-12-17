@@ -129,6 +129,9 @@ class SessionStore:
         self._path = settings.token_path
         self._key = crypto.derive_key(settings.secret, crypto.load_or_create_salt(settings.salt_path))
         self._session: Session | None = self._load()
+        # Counts connects and disconnects, so that an answer asked for on one
+        # connection is never used on a later one.
+        self._connection = 0
         self._protect()
 
     def _load(self) -> Session | None:
@@ -166,14 +169,21 @@ class SessionStore:
     def account(self) -> str | None:
         return self._session.account if self._session else None
 
+    @property
+    def connection(self) -> int:
+        """Which connection this is: another number after every connect or disconnect."""
+        return self._connection
+
     def set(self, session: Session) -> None:
         """Store and persist a session (built and validated by the caller)."""
+        self._connection += 1
         self._session = session
         self._save(session)
         self._protect()
         log.info("connected %s", session.account)
 
     def disconnect(self) -> None:
+        self._connection += 1
         self._session = None
         try:
             os.remove(self._path)
@@ -181,9 +191,16 @@ class SessionStore:
             pass
         self._protect()
 
-    def apply_refresh(self, access_token: str, expires_at: float, refresh_token: str | None) -> Session:
+    def apply_refresh(
+        self, connection: int, access_token: str, expires_at: float, refresh_token: str | None
+    ) -> Session:
+        """Store the tokens a refresh got for `connection`. The person may have connected
+        another account while Microsoft answered: then they are dropped, never stored
+        under that account's name."""
         if self._session is None:
             raise LostAccess("not connected")
+        if connection != self._connection:
+            raise LostAccess("the connection changed; try again")
         session = replace(
             self._session,
             access_token=access_token,

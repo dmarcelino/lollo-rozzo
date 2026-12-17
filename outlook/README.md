@@ -66,7 +66,7 @@ With the person's switch on, every tool that returns a subject, text, attachment
 `tests/test_gate.py`, `tests/test_senders.py`, `tests/test_screenstore.py`, `tests/test_page.py`.
 
 ### The token stays in this container
-The session (bearer and refresh tokens) is sealed with `OUTLOOK_SECRET`, which lives only in this service's environment, on `outlook-data`, which nothing else mounts. Never log the tokens or write them unsealed, never pass the service a proxy (pipelock must never see the token), and never mount `outlook-data` elsewhere. `OUTLOOK_SECRET` is never rotated by lolloctl; replacing it makes the stored session unreadable, and the person reconnects.
+The session (bearer and refresh tokens) is sealed with `OUTLOOK_SECRET`, which lives only in this service's environment, on `outlook-data`, which nothing else mounts. Never log the tokens or write them unsealed, never pass the service a proxy (pipelock must never see the token), and never mount `outlook-data` elsewhere. `OUTLOOK_SECRET` is never rotated by lolloctl; replacing it makes the stored session unreadable, and the person reconnects. Tokens are stored only for the connection that asked for them (`SessionStore.connection`): the person may connect another account while Microsoft answers, and one account's tokens under another's name would open the wrong mailbox. A request refused with 401 is not repeated once the connection has changed.
 
 ### `backup` does not copy `outlook-data`
 A backup should not carry a live mail credential, and reconnecting is cheap. Keep it out of `lolloctl backup`.

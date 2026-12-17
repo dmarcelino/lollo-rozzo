@@ -108,10 +108,11 @@ class OutlookClient:
             raise LostAccess("not connected")
         if not session.refresh_token:
             raise LostAccess("the saved session cannot be refreshed; reconnect on the Outlook page")
+        connection = self._store.connection
         access, expires_at, new_refresh = await self._redeem(
             session.refresh_token, session.client_id, session.token_endpoint
         )
-        self._store.apply_refresh(access, expires_at, new_refresh)
+        self._store.apply_refresh(connection, access, expires_at, new_refresh)
         log.info("refreshed the Graph access token")
         return access
 
@@ -126,10 +127,14 @@ class OutlookClient:
     # -- transport --------------------------------------------------------
 
     async def _send(self, method: str, url: str, *, params: Any = None, json: Any = None) -> Any:
+        connection = self._store.connection
         token = await self._access_token()
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         response = await self._http.request(method, url, params=params, json=json, headers=headers)
         if response.status_code == 401:
+            if connection != self._store.connection:
+                # A request made for one mailbox is never repeated in another.
+                raise LostAccess("the connection changed; try again")
             token = await self._refresh()
             headers["Authorization"] = f"Bearer {token}"
             response = await self._http.request(method, url, params=params, json=json, headers=headers)
