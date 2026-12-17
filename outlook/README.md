@@ -55,7 +55,7 @@ Every subject, location and text a tool returns comes through `gate.py` from `sc
 With the person's switch on, every tool that returns a subject, text, attachment or attachment name, or makes a draft that quotes a message, goes through the gate first; `test_no_tool_reads_third_party_text_itself` fails for a tool that reads Graph's fields. What a verdict gives is `reading` in `lollo_common.mailscreen`, never decided here: a stranger's `suspect` or `high` item is withheld, a trusted sender's is delivered with the codes, and no verdict means `unscreened`, which delivers.
 - A withheld answer holds the id, the sender's address, the level, the codes and the page's address: never a word of the subject or text.
 - Only the page changes the switch, the trusted list or a release. Never add a tool that does, or that shows the trusted list.
-- A sender is verified only by Exchange's own headers, read strictly (`senders.py`); anything missing, doubled or odd is not verified. An invitation's organizer is never trusted.
+- A sender is verified only by Exchange's own headers, read strictly (`senders.py`); anything missing, doubled or odd is not verified. A message whose sender can't be read is withheld, since the screen can't check a sender it isn't told of. An invitation's organizer is never trusted.
 - A failed check takes nothing back: an item on the withheld list stays withheld until the person releases it, or a complete verdict finds it clean.
 - Turning the switch off (`Service.set_screening`) or disconnecting ends what is queued: nothing more goes to the model.
 - Verdicts and releases are kept by content, never by message id alone: Graph's ids change on a move.

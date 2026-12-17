@@ -36,7 +36,9 @@ from lollo_common.mailscreen import (
     NOT_SCREENED,
     UNSCREENED,
     Attachment,
+    Finding,
     Level,
+    Part,
     ScreenRequest,
     Verdict,
     reading,
@@ -326,6 +328,8 @@ class Gate:
         if item.account != self._account():
             raise LostAccess("another account was connected")
         released = self._store.released(item.key)
+        if item.kind == "message" and not item.sender and not item.trusted and verdict is not None:
+            verdict = _unverified(verdict)
         got = reading(verdict, item.trusted, released)
         if got.level == UNSCREENED and not item.trusted and not released:
             # No answer now takes nothing back: what was withheld waits for the person.
@@ -460,6 +464,13 @@ class Gate:
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
+
+
+def _unverified(verdict: Verdict) -> Verdict:
+    """The verdict on a message whose sender's address can't be read. The screen was told
+    of no sender, so it said nothing of one; a sender nobody can check is unverified."""
+    level = Level.SUSPECT if verdict.level is Level.CLEAN else verdict.level
+    return replace(verdict, level=level, findings=(*verdict.findings, Finding("sender_unverified", Part.OWN)))
 
 
 def _left(until: float) -> float:

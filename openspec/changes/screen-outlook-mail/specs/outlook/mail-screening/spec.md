@@ -88,7 +88,7 @@ A sender SHALL count as trusted only when its address exactly matches the connec
 - **THEN** it is withheld
 
 ### Requirement: Only Exchange's own sender check counts
-The sidecar SHALL treat a sender as verified only on a result that Exchange itself wrote for the delivery of that message: DMARC passed for the sender's domain, or the message was sent inside the organization by a signed-in account. A result that came with the message SHALL NOT count. When the sidecar cannot tell, the sender SHALL be unverified.
+The sidecar SHALL treat a sender as verified only on a result that Exchange itself wrote for the delivery of that message: DMARC passed for the sender's domain, or the message was sent inside the organization by a signed-in account. A result that came with the message SHALL NOT count. When the sidecar cannot tell, the sender SHALL be unverified. A screened message whose sender address is missing or can't be read SHALL count as at least `suspect`, the person's own drafts aside.
 
 #### Scenario: A genuine outside sender
 - **WHEN** Exchange recorded that DMARC passed for the sender's domain
@@ -101,6 +101,10 @@ The sidecar SHALL treat a sender as verified only on a result that Exchange itse
 #### Scenario: A forged result
 - **WHEN** a message arrives with a header of its own that says DMARC passed, and Exchange recorded a failure
 - **THEN** the sender is unverified
+
+#### Scenario: A sender address that can't be read
+- **WHEN** a stranger's message has an address such as `"accounts payable"@example.com`, and the screen finds nothing in its text
+- **THEN** it is withheld, with `sender_unverified` as its reason
 
 ### Requirement: The person's own drafts and sent mail are trusted
 A draft in the mailbox, and a message the connected account sent that shows no sign of having been delivered to it, SHALL be screened and handled as a trusted sender's. The folder a message is in SHALL NOT make it trusted.

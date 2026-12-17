@@ -76,6 +76,7 @@ Attachment names need a call of their own for each message that has attachments,
 - **Outside mail:** the topmost `Authentication-Results`, with `dmarc=pass`, `compauth=pass` and a `header.from` equal to the sender's domain, and without a server name in front (Exchange writes none; other mail servers do). Anything below it came with the message. `dmarc=bestguesspass` (a domain without DMARC) does not count.
 - **Inside mail:** `X-MS-Exchange-Organization-AuthAs`, when every one of them says `Internal` and the topmost result, if there is one, does not say that DMARC or `compauth` failed. `X-MS-Exchange-CrossTenant-AuthAs` never counts: it speaks of the sender's organization, which can be a stranger's.
 - Otherwise, or when anything contradicts: not verified.
+- An address that is missing or can't be read: the screen is told of no sender and can't report one, so the gate adds `sender_unverified` itself and the message is at least `suspect`. The person decided this on 2026-12-17.
 
 *Where this comes from.* Microsoft's pages on message headers in Microsoft 365 give the result words, their formats and `compauth`. Removing `X-MS-Exchange-Organization-*` from untrusted mail is documented for Exchange Server 2013. I found no page that says it of Exchange Online, nor one that says what happens there to an `Authentication-Results` header that came with the message.
 

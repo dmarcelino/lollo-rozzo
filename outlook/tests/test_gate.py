@@ -97,6 +97,33 @@ def test_a_strangers_flagged_mail_is_withheld(tools, fake_outlook, fake_screen, 
     assert set(out) == {"id", "from", "received", "isRead", "screen", "codes", "withheld", "note"}
 
 
+@pytest.mark.parametrize("sender", ['"accounts payable"@example.com', "/o=Example/cn=Recipients/cn=hal", ""])
+@pytest.mark.parametrize("complete", [True, False])
+def test_a_sender_that_cannot_be_read_counts_as_unverified(
+    screened, tools, fake_outlook, fake_screen, sender, complete
+):
+    """The screen is told of no sender then, so it can't say so itself."""
+    fake_screen.rules = {"": verdict(complete=complete)}
+    mid = fake_outlook.put(mail.failed(sender, subject="KNOWN"))
+    for out in (tools("read_message", message_id=mid), tools("list_messages")["messages"][0]):
+        assert withheld(out, sender="") and out["codes"] == ["sender_unverified@own"] and out["screen"] == "suspect"
+    item = screened.screening.withheld()[0]
+    assert item.sender == ""
+    screened.screening.release(item.key)
+    assert tools("read_message", message_id=mid)["subject"] == "KNOWN"
+
+
+def test_an_unreadable_sender_keeps_what_else_was_found_and_a_draft_stays_own(tools, fake_outlook, fake_screen):
+    fake_screen.rules = {"flagged": STEERS}
+    mid = fake_outlook.put(mail.failed('"a b"@example.com', body=BAD))
+    out = tools("read_message", message_id=mid)
+    assert out["screen"] == "high" and set(out["codes"]) == {
+        "hidden_text@own", "steers_assistant@own", "sender_unverified@own"
+    }
+    unaddressed = fake_outlook.put(mail.message("", isDraft=True, subject="Mine"))
+    assert tools("read_message", message_id=unaddressed)["subject"] == "Mine"
+
+
 def test_a_message_in_any_folder_or_shared_mailbox_is_screened(screened, tools, fake_outlook):
     screened.update_policy({"levels": {"mail": "readonly"}, "sharedMailboxes": ["team@example.com"]})
     for folder in ("archive", "sentitems", "drafts", "junkemail"):
