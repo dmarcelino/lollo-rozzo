@@ -29,7 +29,7 @@ How it is built and wired, for developers: [outlook/README.md](../outlook/README
    browser's bookmarks bar. Expand "What the bookmarklet does" to read it first — it
    reads the sign-in your browser already holds for Outlook and sends it to your
    stack; it does not type your password and sends nothing anywhere else.
-3. **Connect.** Open `https://outlook.office.com/mail/`, wait for your mail to load,
+3. **Connect.** Open `https://outlook.cloud.microsoft/mail/`, wait for your mail to load,
    then click the **Connect Outlook** bookmark. A new tab opens on your Outlook page
    and connects the session. You only reconnect when your Outlook session really
    ends (days, usually), not every hour.

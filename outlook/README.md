@@ -85,7 +85,7 @@ Graph is supported; how the token is obtained (FOCI redemption of the browser's 
 ## Build and test
 From a clone, `lolloctl up` builds the image; a release pulls it. The tests need only Docker:
 ```bash
-tests/run-sidecar.sh outlook            # pytest in the image's test stage
+tests/run-sidecar.sh outlook            # pytest in the image's test stage, plus the connect bookmarklet's tests (node --test, tests/*.test.mjs) when no args are given
 tests/run.sh outlook                    # the CLI's checks, route and MCP group for this profile
 node --test tests/mcp-servers.test.mjs  # lib/mcp-servers.mjs, the outlook group included
 ```

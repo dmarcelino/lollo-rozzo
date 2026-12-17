@@ -219,7 +219,7 @@ node scripts/check-doc-links.mjs       # every relative link and anchor resolves
 npx --yes --package "renovate@$(sed -n 's/^ *RENOVATE_VERSION: //p' .github/workflows/renovate.yml)" renovate-config-validator --strict  # .github/renovate.json5 (Node 24)
 tests/run-sidecar.sh landing            # the landing page and its executor API (pytest), plus the lollo executor's tests (node --test in `tests/run-sidecar.sh`'s `NODE_IMAGE`) when no args are given
 tests/run-sidecar.sh doc-tools         # the PDF MCP's tests (pytest in the doc-tools image's `test` stage, Debian 12 like the app-server), plus the OfficeAgent download's hash check when no args are given
-tests/run-sidecar.sh outlook           # the Outlook sidecar's tests (pytest: levels, recipients, tokens, client, enforcement)
+tests/run-sidecar.sh outlook           # the Outlook sidecar's tests (pytest: levels, recipients, tokens, client, enforcement), plus the connect bookmarklet's tests (node --test) when no args are given
 tests/run-sidecar.sh browser           # the browser's service (pytest in its image's `test` stage), plus the engine's own cases (browser/engine/tests/run.sh: sandbox, policies, refusals; needs Docker on Linux with unprivileged user namespaces) when no args are given
 tests/run-sidecar.sh notifications   # the notifications service (pytest in its image's `test` stage), plus its service worker's tests (node --test in `tests/run-sidecar.sh`'s `NODE_IMAGE`) when no args are given
 tests/run-sidecar.sh mini-apps       # Mini Apps (pytest in its image's `test` stage: rules, pages, API, tools), plus the shell's and SDK's tests (node --test in `tests/run-sidecar.sh`'s `NODE_IMAGE`) when no args are given

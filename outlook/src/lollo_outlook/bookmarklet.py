@@ -1,11 +1,17 @@
 """The connect bookmarklet, built for one stack's lollo origin.
 
-The person runs it while signed in on https://outlook.office.com. It reads what the
-Outlook web app already cached for them (the access token, the refresh token, the
-account and the authority) and opens the stack's Outlook page with that material in
-the URL *fragment* — not a cross-origin fetch, which Outlook's CSP would block, and
-not a query string, which would reach a server log. The Outlook page's own script
+The person runs it while signed in on https://outlook.cloud.microsoft (formerly
+https://outlook.office.com). It reads what the Outlook web app already cached for
+them (the refresh token, the account and the authority, and an access token when
+one is present) and opens the stack's Outlook page with that material in the URL
+*fragment* — not a cross-origin fetch, which Outlook's CSP would block, and not a
+query string, which would reach a server log. The Outlook page's own script
 (static/app.js) reads the fragment and POSTs it to /outlook/connect behind Access.
+
+The refresh token is what matters: the sidecar redeems it for a Graph token, so
+the account entry is found by its contents (MSAL keys it <home>-<env>-<tenant>,
+with no "account" in the key), tied to the refresh token's own account, with the
+id token's claims as a fallback.
 
 This is best-effort by nature: it depends on how the Outlook web app stores its
 session, which Microsoft can change. It is plain, readable JavaScript so the person
@@ -21,56 +27,78 @@ from __future__ import annotations
 READABLE = r"""
 (function () {
   var ORIGIN = "__ORIGIN__";
-  var AUD = "outlook.office.com";
-  function entries() {
-    var out = [];
-    for (var i = 0; i < localStorage.length; i++) {
-      var k = localStorage.key(i);
-      try { out.push([k, JSON.parse(localStorage.getItem(k))]); } catch (e) {}
-    }
-    return out;
+  var all = [];
+  for (var i = 0; i < localStorage.length; i++) {
+    var k = localStorage.key(i);
+    try {
+      var v = JSON.parse(localStorage.getItem(k));
+      if (v && typeof v === "object") all.push({ k: k.toLowerCase(), v: v });
+    } catch (e) {}
   }
-  function pick(kind, wantAud) {
+  function newest(kind, home) {
     var best = null;
-    entries().forEach(function (e) {
-      var k = e[0].toLowerCase(), v = e[1];
-      if (!v || typeof v !== "object" || !v.secret) return;
-      if (k.indexOf(kind) === -1) return;
-      if (wantAud) {
-        var t = (v.target || "") + " " + k;
-        if (t.toLowerCase().indexOf(AUD) === -1) return;
-      }
-      var exp = Number(v.expiresOn || 0);
-      if (!best || exp > best.exp) best = { v: v, exp: exp };
+    all.forEach(function (e) {
+      if (!e.v.secret || e.k.indexOf(kind) === -1) return;
+      if (home && e.v.homeAccountId !== home) return;
+      if (!best || Number(e.v.expiresOn || 0) > Number(best.expiresOn || 0)) best = e.v;
     });
-    return best ? best.v : null;
+    return best;
   }
-  function account() {
-    var found = null;
-    entries().forEach(function (e) {
-      var v = e[1];
-      if (v && typeof v === "object" && (v.username || v.home_account_id) && e[0].toLowerCase().indexOf("account") !== -1) {
-        found = v;
-      }
+  function addressFor(home) {
+    var found = "";
+    all.forEach(function (e) {
+      var name = String(e.v.username || "");
+      if (!found && e.v.homeAccountId === home && name.indexOf("@") !== -1) found = name;
     });
-    return found || {};
+    if (found) return found;
+    var id = newest("idtoken", home);
+    if (id && id.secret) {
+      try {
+        var b = id.secret.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+        while (b.length % 4) b += "=";
+        var claims = JSON.parse(decodeURIComponent(escape(atob(b))));
+        return String(claims.preferred_username || claims.upn || claims.email || "");
+      } catch (e) {}
+    }
+    return "";
   }
-  var at = pick("accesstoken", true);
-  var rt = pick("refreshtoken", false);
-  var acc = account();
-  if (!at || !at.secret) {
-    alert("Could not find an Outlook access token. Open https://outlook.office.com/mail/, wait for it to load, then run this again.");
+  var rt = newest("refreshtoken", "");
+  if (!rt || !rt.homeAccountId) {
+    alert("Could not find your Outlook sign-in. Open https://outlook.cloud.microsoft/mail/, wait for your mail to load, then run this again.");
     return;
   }
-  var tenant = at.realm || acc.realm || acc.tenantId || "organizations";
+  var home = rt.homeAccountId;
+  // The client id must be the refresh token's own: a non-family token will not
+  // redeem under another app's id. The access token is only carried along, so
+  // take it from the same app, or leave it out.
+  var clientId = rt.clientId || "";
+  var at = null;
+  all.forEach(function (e) {
+    if (!e.v.secret || e.k.indexOf("accesstoken") === -1) return;
+    if (e.v.homeAccountId !== home) return;
+    if (clientId && e.v.clientId !== clientId) return;
+    if (!at || Number(e.v.expiresOn || 0) > Number(at.expiresOn || 0)) at = e.v;
+  });
+  if (!clientId) clientId = (at && at.clientId) || "";
+  var user = addressFor(home).toLowerCase();
+  if (user.indexOf("@") === -1) {
+    alert("Found your Outlook sign-in, but not which account it belongs to. Reload Outlook, wait for your mail to load, then run this again.");
+    return;
+  }
+  if (!clientId) {
+    alert("Found your Outlook sign-in, but not its application id. Reload Outlook, wait for your mail to load, then run this again.");
+    return;
+  }
+  // The home tenant is the second part of the account id (as MSAL keys it).
+  var tenant = (home.indexOf(".") !== -1 && home.split(".")[1]) || (at && at.realm) || "organizations";
   var payload = {
-    accessToken: at.secret,
-    refreshToken: rt ? rt.secret : null,
-    expiresOn: Number(at.expiresOn || 0),
-    account: (acc.username || "").toLowerCase(),
-    clientId: at.clientId || rt && rt.clientId || "",
+    accessToken: at ? at.secret : "",
+    refreshToken: rt.secret,
+    expiresOn: at ? Number(at.expiresOn || 0) : 0,
+    account: user,
+    clientId: clientId,
     tokenEndpoint: "https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0/token",
-    scopes: (at.target || "").split(" ").filter(Boolean)
+    scopes: ((at && at.target) || "").split(" ").filter(Boolean)
   };
   var frag = encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify(payload)))));
   window.open(ORIGIN + "/outlook/#connect=" + frag, "_blank");

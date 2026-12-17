@@ -37,7 +37,7 @@ available; use Graph there.
 
 ```
  person's browser                     <name>-lollo.<domain>            app-server container
- on outlook.office.com                (tunnel, Cloudflare Access)        (agents run here as root)
+ on outlook.cloud.microsoft           (tunnel, Cloudflare Access)        (agents run here as root)
    |                                     |                                 |
    | 1. click bookmarklet                |                                 |
    |   reads the signed-in session       |                                 |
