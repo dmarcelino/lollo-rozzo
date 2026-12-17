@@ -18,7 +18,7 @@ ARG PYTHON_VERSION=3.14.10
 FROM ghcr.io/astral-sh/uv:0.13.9 AS uv
 
 # Debian 12, like the app-server: what runs here runs there.
-FROM debian:12-slim AS base
+FROM debian:13-slim AS base
 ENV PIP_NO_CACHE_DIR=1 UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=manual UV_LINK_MODE=copy PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl \

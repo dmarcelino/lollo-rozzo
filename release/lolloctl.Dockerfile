@@ -10,7 +10,7 @@
 # docker:<version>-cli`.
 FROM docker:29.9.3-cli@sha256:5a7af0dcb0e46c803efe9b45371dd21cb500e5b4453250394ac6f06d49b6e6f1 AS docker
 
-FROM debian:12-slim
+FROM debian:13-slim
 RUN apt-get update \
   && apt-get install -y --no-install-recommends bash ca-certificates curl dnsutils jq openssl util-linux \
   && rm -rf /var/lib/apt/lists/*
