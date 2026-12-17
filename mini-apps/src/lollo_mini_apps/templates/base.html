@@ -14,11 +14,14 @@
   {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
+  <!--email_off-->
   {% block topbar %}
   <header class="topbar">
     <div class="topbar-inner">
       <img class="app-icon" src="{{ root }}/static/icon-192.png" width="28" height="28" alt="">
       <a class="title" href="{{ root }}/">Mini Apps</a>
+      {# Owner pages only: on the apps host "/" is the list of apps. #}
+      {% if root %}<a class="topbar-note" href="/">Lollo Rozzo</a>{% endif %}
     </div>
   </header>
   {% endblock %}
@@ -28,5 +31,6 @@
   </main>
   {% if email %}<footer class="footer">Signed in as {{ email }}</footer>{% endif %}
   {% endblock %}
+  <!--/email_off-->
 </body>
 </html>

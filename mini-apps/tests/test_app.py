@@ -15,7 +15,7 @@ from conftest import EDITOR, ORIGIN, OWNER, OWNER_ORIGIN, PAGE_HTML, STRANGER, V
 from lollo_common.auth import Authenticator, AuthError
 from starlette.testclient import TestClient
 
-from lollo_mini_apps import config
+from lollo_mini_apps import config, lint
 from lollo_mini_apps.app import create_app, create_owner_app
 from lollo_mini_apps.document import Libraries, build
 from lollo_mini_apps.service import Service
@@ -185,6 +185,16 @@ def test_the_document_has_the_sandbox_policy_and_inlined_scripts(people, service
     assert "window.lollo" in r.text and "/*CHART*/" in r.text and "/*PREACT*/" not in r.text
     assert r.text.index("window.lollo") > r.text.index("<head>") and r.text.index("window.lollo") < r.text.index("<title>")
     assert r.headers["referrer-policy"] == "no-referrer"
+
+
+def test_the_document_is_served_as_built(people, service):
+    # no-transform: Cloudflare's Email Address Obfuscation would otherwise replace the address, and the
+    # document's policy blocks the script that restores it.
+    text = "<p>Questions: hal@example.com</p>"
+    a = new_app(service, html=PAGE_HTML.replace("<p>hi</p>", text))
+    r = people[OWNER].frame(f"/a/{a}/doc")
+    assert r.status_code == 200 and text in r.text
+    assert {d.strip() for d in r.headers["cache-control"].split(",")} == {"no-store", "no-transform"}
 
 
 def test_a_direct_visit_to_the_document_goes_to_the_shell(people, service):
@@ -413,6 +423,21 @@ def test_tools_create_save_and_read(client, lollo):
     assert [v["version"] for v in tool(client, "app_versions", app_id=a)["versions"]] == [2, 1]
 
 
+def test_tools_return_warnings_that_are_never_kept(client, lollo, caplog):
+    # mini-apps/agent-tools: warnings are told, never kept.
+    bad = PAGE_HTML.replace("<p>hi</p>", "<script>confirm('Apagar tudo?'); fetch('/x')</script>")
+    with caplog.at_level("DEBUG"):
+        out = tool(client, "app_create", name="Poll", html=bad)
+        assert out["warnings"] == [lint.SAY_DIALOGS, lint.SAY_NETWORK]
+        saved = tool(client, "app_save_version", app_id=out["app_id"], html=bad)
+        assert saved["warnings"] == out["warnings"] and "2 warnings" in saved["message"]
+        assert tool(client, "app_save_version", app_id=out["app_id"], html=PAGE_HTML)["warnings"] == []
+    for text in ("sandbox", "no network", "Apagar", "confirm(", "fetch("):
+        assert text not in caplog.text
+    page = lollo[OWNER].page(f"/mini-apps/a/{out['app_id']}").text
+    assert "sandbox" not in page and "no network" not in page
+
+
 def test_refused_saves_say_why(client):
     a = tool(client, "app_create", name="S", html=PAGE_HTML)["app_id"]
     assert "KiB" in tool(client, "app_save_version", app_id=a, html="x" * (600 * 1024))["error"]
@@ -453,6 +478,23 @@ def test_the_apps_host_has_no_owner_pages(people, service):
 def test_the_shells_manage_link_opens_the_apps_page_on_the_lollo_host(people, service):
     a = new_app(service)
     assert f'href="{OWNER_ORIGIN}/mini-apps/a/{a}"' in people[OWNER].page(f"/a/{a}/").text
+
+
+def test_only_the_owner_pages_link_to_the_lollo_page(people, lollo, service):
+    link = '<a class="topbar-note" href="/">Lollo Rozzo</a>'
+    a = new_app(service)
+    for path, status in (("", 200), (f"a/{a}", 200), ("requests", 200), ("a/zzzzzzzzzzzz", 404)):
+        r = lollo[OWNER].page(f"/mini-apps/{path}")
+        assert r.status_code == status and r.text.count(link) == 1, path
+    # On the apps host "/" is the list of apps, and most people there can't open the lollo host.
+    for who, path, status in (
+        (OWNER, "/", 200),
+        (OWNER, f"/a/{a}/", 200),
+        (STRANGER, "/", 200),
+        (STRANGER, f"/a/{a}/", 403),
+    ):
+        r = people[who].page(path)
+        assert r.status_code == status and "topbar-note" not in r.text, (who, path)
 
 
 def test_settings_refuse_one_audience_or_origin_for_both_listeners():
@@ -536,6 +578,9 @@ def test_the_owner_answers_requests_on_the_lollo_host(people, lollo, service):
     assert "2 people ask to use this app" in lollo[OWNER].page(f"/mini-apps/a/{a}").text
     page = lollo[OWNER].page("/mini-apps/requests").text
     assert STRANGER in page and EDITOR in page and "Budget" in page
+    # The whole body is in Cloudflare's email_off region, so no address is obfuscated.
+    start, end = page.index("<!--email_off-->"), page.index("<!--/email_off-->")
+    assert start < page.index(STRANGER) < end and start < page.index(f"Signed in as {OWNER}") < end
     ids = re.findall(r'action="/mini-apps/requests/(\d+)/approve"', page)
     assert len(ids) == 2
     r = lollo[OWNER].form(f"/mini-apps/requests/{ids[0]}/approve", {"role": "editor"})
