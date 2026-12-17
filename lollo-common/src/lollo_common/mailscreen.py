@@ -58,10 +58,11 @@ MAX_MODEL = 200
 # An opaque id the service only echoes (Gmail triggers sends the message id).
 CALLER_REF = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # An address as Gmail triggers reads it from a header (matcher.ADDRESS, the same
-# pattern): never a display name, a comment or a list. Its longest match is
+# pattern): never a display name, a comment or a list. An apostrophe is fine, as in
+# o'brien@example.com. Its longest match is
 # MAX_ADDRESS (64 + 1 + 191 + 1 + 63), so every address the caller reads fits a
 # request: one it would refuse is never read as an address at all.
-ADDRESS = re.compile(r"[^@\s\"'<>(),;:\\\[\]]{1,64}@[A-Za-z0-9.-]{1,191}\.[A-Za-z0-9-]{2,63}")
+ADDRESS = re.compile(r"[^@\s\"<>(),;:\\\[\]]{1,64}@[A-Za-z0-9.-]{1,191}\.[A-Za-z0-9-]{2,63}")
 
 
 class ScreenError(ValueError):

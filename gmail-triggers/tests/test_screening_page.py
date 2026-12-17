@@ -134,6 +134,15 @@ def test_trusted_senders_are_added_lowercased_and_removed(page, env):
     assert post(page, f"{S}/trusted/remove", {"address": "hal@example.com"}).status_code == 400
 
 
+def test_a_trusted_sender_may_have_an_apostrophe(page, env):
+    assert post(page, f"{S}/trusted", {"addresses": "O'Brien@example.com"}).status_code == 303
+    assert env.store.trusted() == ["o'brien@example.com"]
+    shown = page.get(S).text
+    assert "o&#39;brien@example.com" in shown and "o'brien" not in shown
+    assert post(page, f"{S}/trusted/remove", {"address": "o'brien@example.com"}).status_code == 303
+    assert env.store.trusted() == []
+
+
 def test_at_most_100_trusted_senders(page, env):
     many = "\n".join(f"user{i}@example.com" for i in range(101))
     r = post(page, f"{S}/trusted", {"addresses": many})

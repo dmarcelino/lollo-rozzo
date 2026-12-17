@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from email.utils import parseaddr
+from email.utils import getaddresses, parseaddr
 
 from lollo_common.text import CONTROL, encodable, one_line
 
@@ -23,7 +23,17 @@ IGNORED_LABELS = frozenset({"SENT", "DRAFT", "SPAM", "TRASH"})
 GOOGLE_AUTHSERV_ID = "mx.google.com"
 # The same pattern as lollo_common.mailscreen.ADDRESS, whose longest match is its
 # MAX_ADDRESS: a sender or Reply-To read here always fits a screen request.
-ADDRESS = re.compile(r"[^@\s\"'<>(),;:\\\[\]]{1,64}@[A-Za-z0-9.-]{1,191}\.[A-Za-z0-9-]{2,63}")
+ADDRESS = re.compile(r"[^@\s\"<>(),;:\\\[\]]{1,64}@[A-Za-z0-9.-]{1,191}\.[A-Za-z0-9-]{2,63}")
+# Characters of a From, or of an email's Reply-To headers together, that are read;
+# longer ones count as unreadable. Python's parser reads a long group
+# ("g:a@b.example,...") in quadratic time: seconds for a few hundred KB, with
+# every other check waiting.
+MAX_ADDRESS_HEADER = 8 * 1024
+# A reply-to ADDRESS refuses only because the name before the "@" is too long.
+# Nothing in it could hide another address, so its domain is certain.
+_PLAIN_NAME = re.compile(r"[^@\s\"<>(),;:\\\[\]]+@([^@]+)")
+# The name such an address gets: the screen compares its domain only.
+STAND_IN = "reply-to"
 
 
 @dataclass(frozen=True)
@@ -47,10 +57,58 @@ class RuleView:
     anyone: bool = False
 
 
-def sender_address(from_header: str) -> str:
-    _, addr = parseaddr(CONTROL.sub(" ", encodable(from_header)))
-    addr = addr.strip().lower()
+def _plain(header: str) -> str:
+    return CONTROL.sub(" ", encodable(header))
+
+
+def _address(parsed: str) -> str:
+    addr = parsed.strip().lower()
     return addr if ADDRESS.fullmatch(addr) else ""
+
+
+def sender_address(from_header: str) -> str:
+    """The one address in a header, or "" when it holds none, several, or one
+    ADDRESS doesn't read, or is longer than MAX_ADDRESS_HEADER."""
+    if len(from_header) > MAX_ADDRESS_HEADER:
+        return ""
+    try:
+        _, addr = parseaddr(_plain(from_header))
+    except RecursionError:  # the parser calls itself for each nested group ("a:b:c:")
+        return ""
+    return _address(addr)
+
+
+def _reply_address(parsed: str) -> str:
+    """Like _address, but an address whose name is too long keeps its domain."""
+    if (addr := _address(parsed)) or not (plain := _PLAIN_NAME.fullmatch(parsed.strip())):
+        return addr
+    return _address(f"{STAND_IN}@{plain[1]}")
+
+
+def addresses(header: str) -> list[str]:
+    """Every address in a Reply-To, with "" when part of it can't be read.
+    Nothing for a blank header. The caller limits the length (MAX_ADDRESS_HEADER)."""
+    plain = _plain(header).strip()
+    if not plain:
+        return []
+    try:
+        # One address first: the parser refuses some ordinary headers as a list
+        # (a comma in a comment, say).
+        parts = [parseaddr(plain)]
+        if not parts[0][1]:
+            parts = getaddresses([plain])
+        seen = sum((name + addr).count("@") for name, addr in parts)
+        if not any(addr for _, addr in parts):
+            # Refused whole, often for a stray comma. The lenient parser reads
+            # it, but can lose an address or take one for a name or a comment.
+            parts = getaddresses([plain], strict=False)
+            seen = sum(addr.count("@") for _, addr in parts)
+    except RecursionError:
+        return [""]
+    found = [_reply_address(addr) for _, addr in parts if addr]
+    # An "@" missing from what was read is an address the parser lost; an empty
+    # part without one (",,") is harmless.
+    return found if found and seen == plain.count("@") else [*found, ""]
 
 
 def _header(headers: Sequence[tuple[str, str]], name: str) -> list[str]:

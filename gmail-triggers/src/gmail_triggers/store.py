@@ -993,15 +993,18 @@ class Store:
         """Puts a released message's matches back as pending rows of the rules
         that still exist and are on; the next poll checks them against each
         "anyone" rule's new senders, like any match that runs, and sends them
-        within each rule's hourly limit."""
+        within each rule's hourly limit. Without a readable sender they skip
+        that check, which would always set them aside: the person saw this
+        email and let it through."""
         now = self.now()
+        state = TO_CHECK if sender else SENDABLE
         for rule_id in rule_ids:
             rule = self.rule(rule_id)
             if rule is not None and rule.enabled:
                 self._db.execute(
                     "INSERT OR IGNORE INTO pending (rule_id, message_id, sender, subject, at, awaiting) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
-                    (rule_id, message_id, sender, subject, now, TO_CHECK),
+                    (rule_id, message_id, sender, subject, now, state),
                 )
 
     def release_held(self, message_id: str) -> bool:

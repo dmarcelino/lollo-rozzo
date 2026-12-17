@@ -114,6 +114,11 @@ def test_a_request_round_trips():
     assert parse_request(json.loads(req.to_body())) == req
 
 
+def test_a_request_takes_an_apostrophe_in_an_address():
+    req = request(sender="o'brien@example.com", reply_to="o'brien@example.com")
+    assert parse_request(json.loads(req.to_body())) == req
+
+
 def test_a_verdict_and_a_response_round_trip():
     for v in (CLEAN, SUSPECT, HIGH, Verdict(Level.SUSPECT, (F("hidden_text"),), False, "")):
         assert parse_verdict(v.to_json()) == v
