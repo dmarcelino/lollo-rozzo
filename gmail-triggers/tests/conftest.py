@@ -161,23 +161,25 @@ class FakeGoogle:
 
     def add(
         self,
-        sender: str = "Hal <hal@example.com>",
+        sender: str | tuple[str, ...] = "Hal <hal@example.com>",
         subject: str = "Invoice 42",
         labels: tuple[str, ...] = ("INBOX", "UNREAD"),
         auth: str | None = PASS_EXAMPLE,
         body: dict[str, Any] | None = None,
-        reply_to: str | None = None,
+        reply_to: str | tuple[str, ...] = (),
     ) -> str:
         """A new message. `body`: its MIME payload for format=full (default: a
-        multipart/alternative holding BODY as text and HTML)."""
+        multipart/alternative holding BODY as text and HTML). `sender` and
+        `reply_to`: a tuple gives a header for each value, so () gives none."""
         self._n += 1
         mid = f"18c{self._n:013x}"
         self.history_id += 7
-        headers = [{"name": "From", "value": sender}, {"name": "Subject", "value": subject}]
+        senders = (sender,) if isinstance(sender, str) else sender
+        reply_tos = (reply_to,) if isinstance(reply_to, str) else reply_to
+        headers = [{"name": "From", "value": v} for v in senders] + [{"name": "Subject", "value": subject}]
         if auth is not None:
             headers.insert(0, {"name": "Authentication-Results", "value": auth})
-        if reply_to is not None:
-            headers.append({"name": "Reply-To", "value": reply_to})
+        headers += [{"name": "Reply-To", "value": v} for v in reply_tos]
         headers.append({"name": "X-Body-Preview", "value": BODY})
         self.bodies[mid] = body if body is not None else alternative(BODY, f"<p>{BODY}</p>")
         self.messages[mid] = {

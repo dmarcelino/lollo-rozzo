@@ -5,11 +5,19 @@ requests, failures, notices, and what the store keeps."""
 import json
 import logging
 import sqlite3
+import time
 
 import anyio
 import httpx
 import pytest
-from lollo_common.mailscreen import CHECK_PATH, DEFAULT_BASE_URL, ScreenError, ScreenRequest, response_json
+from lollo_common.mailscreen import (
+    CHECK_PATH,
+    DEFAULT_BASE_URL,
+    NOT_SCREENED,
+    ScreenError,
+    ScreenRequest,
+    response_json,
+)
 from lollo_common.notify import check_payload
 from lollo_common.screenclient import ScreenClient
 from starlette.testclient import TestClient
@@ -17,6 +25,8 @@ from starlette.testclient import TestClient
 from gmail_triggers.app import create_app
 from gmail_triggers.config import Settings
 from gmail_triggers.google import FORWARD_HTML_START, FORWARD_TEXT, QUARANTINE_LABEL, SUSPECT_LABEL
+from gmail_triggers.matcher import MAX_ADDRESS_HEADER
+from gmail_triggers.screening import read_reply_to
 from gmail_triggers.store import EXPIRED, HOLD, OVER_LIMIT, QUARANTINE, Store
 from gmail_triggers.triggers import SCREEN_NOTE, SCREEN_REVIEW_TAG, SCREEN_STATUS_TAG
 
@@ -1007,3 +1017,329 @@ async def test_released_mail_from_a_new_sender_over_the_cap_is_set_aside(env, mo
     assert env.store.rule(rule.id).set_aside == 1
     [notice] = notices(env, f"gmail-triggers-new-sender-{rule.id}")
     assert "set aside" in notice["body"]
+
+
+# -- Every reply-to address counts --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sender", "reply_to", "sent"),
+    [
+        # One at another domain, in one header or two, in either order.
+        ("hal@example.com", "hal@example.com, pay@evil.example", "pay@evil.example"),
+        ("hal@example.com", "pay@evil.example, hal@example.com", "pay@evil.example"),
+        ("hal@example.com", ("hal@example.com", "pay@evil.example"), "pay@evil.example"),
+        ("hal@example.com", ("pay@evil.example", "hal@example.com"), "pay@evil.example"),
+        ("hal@example.com", "Desk: hal@example.com, x@mail.example.com, pay@evil.example;", "pay@evil.example"),
+        # The same top-level domain, or the same two-label suffix, is not the same domain.
+        ("hal@example.com", "x@mail.example.com, pay@other.com", "pay@other.com"),
+        ("hal@example.co.uk", "x@mail.example.co.uk, pay@other.co.uk", "pay@other.co.uk"),
+        # The screen skips empty labels: a doubled dot doesn't look further away than it is.
+        ("hal@example.com", "x@example..com, pay@other.com", "pay@other.com"),
+        ("hal@co.uk", "x@co.uk, pay@other.co.uk", "pay@other.co.uk"),
+    ],
+)
+async def test_the_screen_gets_the_reply_to_furthest_from_the_sender(env, sender, reply_to, sent):
+    await screening(env)
+    env.fake.add(sender=f"Hal <{sender}>", reply_to=reply_to)
+    await env.poller.run_once()
+    [check] = env.screen.checks
+    assert check["reply_to"] == sent
+
+
+@pytest.mark.parametrize("domain", ["example.com", "example.co.uk"])
+async def test_several_reply_to_addresses_at_the_senders_domain_do_not_differ(env, domain):
+    await screening(env)
+    mid = env.fake.add(
+        sender=f"hal@{domain}", reply_to=(f"a@mail.{domain}, hal@{domain}", f"b@x.y.{domain}"), auth=None
+    )
+    await env.poller.run_once()
+    [check] = env.screen.checks
+    assert check["reply_to"].endswith((f"@{domain}", f".{domain}"))
+    assert env.store.verdicts([mid])[mid].findings == ()
+
+
+@pytest.mark.parametrize(
+    "reply_to",
+    [
+        "Billing <billing@example.org>",
+        '"Billing, Example" <billing@example.org>',
+        "billing@example.org (Example, billing)",
+        "BILLING@example.org,",
+    ],
+)
+async def test_one_ordinary_reply_to_is_sent_as_it_is(env, reply_to):
+    await screening(env)
+    env.fake.add(reply_to="billing@example.org")
+    mid = env.fake.add(reply_to=reply_to)
+    await env.poller.run_once()
+    plain, check = env.screen.checks
+    assert check["reply_to"] == "billing@example.org" and check == {**plain, "caller_ref": mid}
+    assert env.store.verdicts([mid])[mid].findings == ()
+
+
+@pytest.mark.parametrize("reply_to", [(), "", "  ", ("", "\t")])
+async def test_an_empty_reply_to_counts_as_none(env, reply_to):
+    await screening(env)
+    mid = env.fake.add(reply_to=reply_to)
+    await env.poller.run_once()
+    [check] = env.screen.checks
+    assert check["reply_to"] == "" and env.store.verdicts([mid])[mid].findings == ()
+    assert env.fake.labels_of(mid) == {"INBOX", "UNREAD"}
+
+
+@pytest.mark.parametrize(
+    "reply_to",
+    [
+        # Python's strict parser refuses each of these whole, or finds an empty part.
+        "hal@example.com, x@example.com,",
+        "hal@example.com,, x@example.com",
+        "hal@example.com; x@example.com",
+        "hal@example.com <hal@example.com>",
+        "hal@example.com (Example, desk), x@example.com",
+        '"hal@example.com" <hal@example.com>, x@example.com',
+    ],
+)
+async def test_a_careless_list_at_the_senders_domain_does_not_differ(env, reply_to):
+    await screening(env)
+    mid = env.fake.add(reply_to=reply_to)
+    await env.poller.run_once()
+    [check] = env.screen.checks
+    assert check["reply_to"].endswith("@example.com")
+    assert env.store.verdicts([mid])[mid].findings == ()
+
+
+@pytest.mark.parametrize(
+    "reply_to",
+    [
+        "hal@example.com, pay@evil.example,",
+        "hal@example.com; pay@evil.example",
+        "hal@example.com <pay@evil.example>",
+        # The lenient parser loses the second address of these: not read, so it differs.
+        "hal@example.com<@pay@evil.example",
+        "hal@example.com)(pay@evil.example",
+        "hal@example.com(pay@evil.example",
+        # Read as one address, without the rest.
+        '<hal@example.com"(;"pay@evil.example',
+        "<@pay@evil.example:hal@example.com>",
+    ],
+)
+def test_a_careless_list_never_hides_another_domain(reply_to):
+    sent, readable = read_reply_to([("Reply-To", reply_to)], "hal@example.com")
+    assert sent == "pay@evil.example" or not readable
+
+
+@pytest.mark.parametrize(
+    "piece", ["hal@example.com, ", '"pay me"@evil.example, ', ",", '"a, ', "(", "<", ":", "g:", "g:a@example.com,"]
+)
+def test_a_long_reply_to_never_holds_up_the_poll(piece):
+    """Four times the addresses take about four times as long; with quadratic work,
+    sixteen. Past MAX_ADDRESS_HEADER, in one header or many, nothing is parsed: Python
+    reads a long group ("g:a@b.example,...") in quadratic time."""
+
+    def header(size: int) -> tuple[str, str]:
+        start, rest = ("g:", piece[2:]) if piece.startswith("g:a") else ("", piece)
+        return "Reply-To", (start + rest * (size // len(rest) + 1))[:size]
+
+    def seconds(*headers: tuple[str, str]) -> float:
+        times = []
+        for _ in range(3):
+            start = time.process_time()
+            read_reply_to(headers, "hal@example.com")
+            times.append(time.process_time() - start)
+        return min(times)
+
+    longest = seconds(header(MAX_ADDRESS_HEADER))
+    assert longest < 8 * seconds(header(MAX_ADDRESS_HEADER // 4)) + 0.05  # a few milliseconds say nothing
+    for over in ([header(400_000)], [header(MAX_ADDRESS_HEADER // 2)] * 100):
+        assert read_reply_to(over, "hal@example.com") == ("", False)
+        assert seconds(*over) < longest + 0.05
+
+
+@pytest.mark.parametrize("local", ["reply+" + "t" * 70, "o'brien+" + "t" * 70])
+async def test_a_reply_to_with_a_long_name_is_judged_by_its_domain(env, local):
+    """A request can't hold such an address, but its domain is plain to read."""
+    await screening(env)
+    own = env.fake.add(reply_to=f"Desk <{local}@reply.example.com>")
+    both = env.fake.add(reply_to=f"hal@example.com, {local}@evil.example")
+    await env.poller.run_once()
+    assert [c["reply_to"] for c in env.screen.checks] == ["reply-to@reply.example.com", "reply-to@evil.example"]
+    # Read: the domain is the screen's to compare, so nothing is added here.
+    found = env.store.verdicts([own, both])
+    assert found[own].findings == () and found[both].findings == ()
+
+
+async def test_a_sender_with_an_apostrophe_is_like_any_other(env):
+    add_rule(env)
+    await screening(env)
+    address = "o'brien@example.com"
+    stranger = env.fake.add(sender=f"Pat O'Brien <{address}>", reply_to=address)
+    await env.poller.run_once()
+    [check] = env.screen.checks
+    assert check["sender"] == check["reply_to"] == address and check["sender_verified"] is True
+    assert env.store.verdicts([stranger])[stranger].findings == ()
+    [req] = env.requests()
+    assert rows(req["prompt"]) == [f'{stranger}; "{address}"; "Invoice 42"; screen=clean']
+    env.store.add_trusted([address])
+    trusted = env.fake.add(sender=address)
+    env.screen.verdicts[trusted] = SUSPECT
+    env.clock.t += 120
+    await env.poller.run_once()
+    assert env.screen.checks[1]["own_part_trusted"] is True and trusted in env.requests()[1]["prompt"]
+
+
+# -- Addresses that can't be read ---------------------------------------------------------------
+
+UNREADABLE_REPLY_TO = [
+    '"pay me"@evil.example',
+    # A quoted name can hide another address, also before the sender's own domain.
+    '"pay me"@example.com',
+    '"x\\" <pay@evil.example>, hal@example.com',
+    'hal@example.com, "pay me"@evil.example',
+    ("hal@example.com", '"pay me"@evil.example'),
+    "hal@example.com pay@evil.example",
+    # Nested groups: Python's parser gives up with a RecursionError.
+    ":" * 4000,
+]
+
+
+@pytest.mark.parametrize("reply_to", UNREADABLE_REPLY_TO)
+async def test_a_reply_to_that_cannot_be_read_holds_a_strangers_run(env, reply_to):
+    rule = add_rule(env)
+    await screening(env)
+    mid = env.fake.add(reply_to=reply_to)
+    await env.poller.run_once()
+    [check] = env.screen.checks
+    assert check["reply_to"] in ("", "hal@example.com")
+    assert same(env.store.verdicts([mid])[mid], verdict("suspect", "reply_to_differs"))
+    assert SUSPECT_LABEL in env.fake.labels_of(mid) and env.requests() == []
+    assert [(f.id, f.rule_ids) for f in env.store.held_for_review()] == [(mid, [rule.id])]
+
+
+async def test_a_reply_to_that_cannot_be_read_never_holds_a_trusted_senders_run(env):
+    add_rule(env)
+    await screening(env)
+    mid = env.fake.add(sender=f"Alfred <{OWN}>", reply_to='"pay me"@evil.example')
+    await env.poller.run_once()
+    [req] = env.requests()
+    assert rows(req["prompt"]) == [f'{mid}; "{OWN}"; "Invoice 42"; screen=suspect reply_to_differs@own']
+    assert SUSPECT_LABEL in env.fake.labels_of(mid) and env.store.held_for_review() == []
+
+
+UNREADABLE_SENDER = [
+    '"accounts payable"@example.com',
+    (),
+    ("Hal <hal@example.com>", "Hal <hal@example.com>"),
+    ":" * 4000,
+]
+
+
+@pytest.mark.parametrize("sender", UNREADABLE_SENDER)
+async def test_a_sender_that_cannot_be_read_is_unverified(env, sender):
+    rule = add_rule(env)
+    await screening(env)
+    mid = env.fake.add(sender=sender)
+    await env.poller.run_once()
+    [check] = env.screen.checks
+    assert check["sender"] == "" and check["own_part_trusted"] is False
+    assert same(env.store.verdicts([mid])[mid], verdict("suspect", "sender_unverified"))
+    assert {"INBOX", SUSPECT_LABEL} <= env.fake.labels_of(mid) and env.requests() == []
+    [held] = env.store.held_for_review()
+    assert held.id == mid and held.rule_ids == [rule.id] and held.verdict.codes == ("sender_unverified",)
+    [notice] = env.poller.notifier.sent
+    assert notice["tag"] == SCREEN_REVIEW_TAG and "1 email is waiting" in notice["body"]
+    assert env.store.rule(rule.id).set_aside == 0
+
+
+async def test_what_the_screen_found_stays_when_the_sender_cannot_be_read(env):
+    add_rule(env)
+    await screening(env)
+    suspect = env.fake.add(sender=UNREADABLE_SENDER[0], reply_to='"pay me"@evil.example')
+    high = env.fake.add(sender=UNREADABLE_SENDER[0])
+    env.screen.verdicts[suspect] = SUSPECT
+    env.screen.verdicts[high] = HIGH
+    await env.poller.run_once()
+    found = env.store.verdicts([suspect, high])
+    assert same(found[suspect], verdict("suspect", "reply_to_differs", "sender_unverified", "asks_send_data"))
+    assert same(
+        found[high], verdict("high", "sender_unverified", "hidden_text@forwarded", "steers_assistant@forwarded")
+    )
+    assert {"SPAM", QUARANTINE_LABEL} <= env.fake.labels_of(high)
+    assert [f.id for f in env.store.held_for_review()] == [suspect] and env.requests() == []
+
+
+async def test_without_the_model_an_unreadable_sender_is_still_flagged(env):
+    """The screen answered from its fixed checks alone, and found nothing."""
+    await screening(env)
+    env.screen.default = verdict("clean", complete=False)
+    mid = env.fake.add(sender=UNREADABLE_SENDER[0])
+    await env.poller.run_once()
+    assert same(env.store.verdicts([mid])[mid], verdict("suspect", "sender_unverified", complete=False))
+    # Still a failure of the model, for the notice after an hour of them.
+    assert env.store.get("screen_failing_since") is not None
+
+
+async def test_no_answer_stays_unscreened_when_addresses_cannot_be_read(env):
+    add_rule(env, senders=["hal@example.com"], anyone=False)
+    await screening(env)
+    env.screen.down = True
+    no_sender = env.fake.add(sender=UNREADABLE_SENDER[0])
+    no_reply_to = env.fake.add(reply_to='"pay me"@evil.example')
+    await env.poller.run_once()
+    assert env.store.verdicts([no_sender, no_reply_to]) == {no_sender: None, no_reply_to: None}
+    assert env.fake.writes == [] and env.store.held_for_review() == []
+    [req] = env.requests()
+    assert rows(req["prompt"]) == [f'{no_reply_to}; "hal@example.com"; "Invoice 42"; screen=unscreened']
+
+
+async def test_mail_no_request_can_be_made_for_gets_no_address_codes(env, monkeypatch):
+    import gmail_triggers.poller as poller_mod
+
+    def refused(*args, **kwargs):
+        raise ScreenError("subject too long")
+
+    monkeypatch.setattr(poller_mod, "screen_request", refused)
+    await screening(env)
+    mid = env.fake.add(sender=UNREADABLE_SENDER[0], reply_to='"pay me"@evil.example')
+    await env.poller.run_once()
+    assert same(env.store.verdicts([mid])[mid], NOT_SCREENED)
+
+
+@pytest.mark.parametrize("level", ["held", "spam"])
+async def test_released_mail_without_a_readable_sender_runs(env, level, monkeypatch):
+    """The person saw it and chose it: no new-sender check, also with no place left."""
+    import gmail_triggers.triggers as triggers_mod
+
+    monkeypatch.setattr(triggers_mod, "NEW_SENDERS_PER_DAY", 0)
+    rule = add_rule(env, max_per_hour=1)
+    await screening(env)
+    mids = [env.fake.add(sender=UNREADABLE_SENDER[0]) for _ in range(2)]
+    release = env.store.release_held
+    if level == "spam":
+        env.screen.default, release = HIGH, env.store.released
+    await env.poller.run_once()
+    listed = env.store.held_for_review() if level == "held" else env.store.quarantined()
+    assert {f.id for f in listed} == set(mids) and env.requests() == []
+    env.poller.notifier.sent.clear()
+    assert release(mids[0])
+    env.clock.t += 120
+    await env.poller.run_once()
+    [req] = env.requests()
+    [row] = rows(req["prompt"])
+    assert row.startswith(f"{mids[0]}; (unknown); ") and "sender_unverified@own" in row
+    # No new-sender place, no notice, nothing set aside.
+    assert env.store.new_senders_ran_since(rule.id, 0) == 0 and env.store.rule(rule.id).set_aside == 0
+    assert env.poller.notifier.sent == []
+    # The hour's one run is used: the second waits for the next.
+    assert release(mids[1])
+    env.clock.t += 120
+    await env.poller.run_once()
+    assert len(env.requests()) == 1 and [h.id for h in env.store.pending(rule.id)] == [mids[1]]
+    # Releasing one says nothing about the next: it is held or moved again.
+    later = env.fake.add(sender=UNREADABLE_SENDER[0])
+    env.clock.t += 3600
+    await env.poller.run_once()
+    assert len(env.requests()) == 2 and mids[1] in env.requests()[1]["prompt"]
+    assert later not in env.requests()[1]["prompt"]
+    listed = env.store.held_for_review() if level == "held" else env.store.quarantined()
+    assert [f.id for f in listed] == [later]

@@ -43,7 +43,7 @@ from .config import (
 )
 from .google import FullMessage, Gmail, Google, GoogleUnavailable, HistoryExpired, Status, WriteFailed
 from .matcher import IGNORED_LABELS, Message, RuleView, is_ignored, match, parse_message
-from .screening import is_trusted, screen_request, write
+from .screening import is_trusted, screen_request, with_unreadable, write
 from .store import (
     EXPIRED,
     FAILED_SCREEN,
@@ -423,7 +423,7 @@ class Poller:
                     r.verdict = NOT_SCREENED
                     return
                 r.asked = True
-                r.verdict = await self.screen.check(request)
+                r.verdict = with_unreadable(await self.screen.check(request), r.full, message)
 
         async with anyio.create_task_group() as tg:
             for mid in batch:

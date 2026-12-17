@@ -11,12 +11,21 @@ and outcomes only.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from dataclasses import replace
 
-from lollo_common.mailscreen import MAX_SUBJECT, Attachment, ScreenRequest
+from lollo_common.mailscreen import (
+    MAX_SUBJECT,
+    Attachment,
+    Finding,
+    Level,
+    Part,
+    ScreenRequest,
+    Verdict,
+)
 
 from .google import QUARANTINE_LABEL, SUSPECT_LABEL, FullMessage, Gmail, GoogleUnavailable, WriteFailed
-from .matcher import Message, sender_address
+from .matcher import MAX_ADDRESS_HEADER, Message, addresses
 from .store import Store
 
 log = logging.getLogger("gmail_triggers.screening")
@@ -31,14 +40,43 @@ def is_trusted(message: Message, allowed_users: Iterable[str], listed: Iterable[
     return message.sender in {a.lower() for a in allowed_users} | {a.lower() for a in listed}
 
 
+def _labels(address: str) -> list[str]:
+    """The labels of an address's domain, from the right. Empty ones are left
+    out, as the screen does: "a..com" is no further from "b.a.com" than "a.com"."""
+    return [label for label in reversed(address.rpartition("@")[2].split(".")) if label]
+
+
+def read_reply_to(headers: Sequence[tuple[str, str]], sender: str) -> tuple[str, bool]:
+    """The one reply-to address the screen is told of, and whether every address
+    could be read. Of several, in one header or more, it is the one sharing the
+    fewest domain labels with the sender, counted from the right: if any is at
+    another registrable domain, so is this one, and the screen sees it."""
+    values = [v.strip() for k, v in headers if k.lower() == "reply-to"]
+    if sum(map(len, values)) > MAX_ADDRESS_HEADER:
+        return "", False
+    found = [a for v in values for a in addresses(v)]
+    ours = _labels(sender)
+
+    def nearness(address: str) -> tuple[int, int]:
+        theirs, n = _labels(address), 0
+        for a, b in zip(ours, theirs, strict=False):
+            if a != b:
+                break
+            n += 1
+        # On a tie the longer domain: "b.co.uk" is another domain than "co.uk".
+        return n, -len(theirs)
+
+    return min(filter(None, found), key=nearness, default=""), all(found)
+
+
 def screen_request(full: FullMessage, message: Message, trusted: bool) -> ScreenRequest:
     """The request for one message (ScreenError if it can't be made). `message`
     is full.metadata() parsed: the sender as matching reads it."""
-    reply_tos = [v for k, v in full.headers if k.lower() == "reply-to"]
+    reply_to, _ = read_reply_to(full.headers, message.sender)
     subjects = [v for k, v in full.headers if k.lower() == "subject"]
     return ScreenRequest(
         sender=message.sender,
-        reply_to=sender_address(reply_tos[0]) if len(reply_tos) == 1 else "",
+        reply_to=reply_to,
         sender_verified=message.verified,
         subject=subjects[0][:MAX_SUBJECT] if subjects else "",
         text=full.text,
@@ -48,6 +86,24 @@ def screen_request(full: FullMessage, message: Message, trusted: bool) -> Screen
         own_part_trusted=trusted,
         caller_ref=full.id,
     ).fitted()
+
+
+def with_unreadable(verdict: Verdict | None, full: FullMessage, message: Message) -> Verdict | None:
+    """The screen's answer, with the codes it can't give because an address it
+    would check could not be read. They are weak codes, so they make a clean
+    verdict suspect and never high, as the screen's own would. No answer stays
+    no answer."""
+    if verdict is None:
+        return None
+    codes = []
+    if not read_reply_to(full.headers, message.sender)[1]:
+        codes.append(Finding("reply_to_differs", Part.OWN))
+    if not message.sender:
+        codes.append(Finding("sender_unverified", Part.OWN))
+    if not codes:
+        return verdict
+    level = verdict.level if verdict.level.at_least(Level.SUSPECT) else Level.SUSPECT
+    return replace(verdict, level=level, findings=(*verdict.findings, *codes))
 
 
 # -- the labels ---------------------------------------------------------------
