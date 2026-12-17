@@ -57,6 +57,12 @@
       ]
     },
     {
+      "id": "screen",
+      "type": "security",
+      "label": "Mail screen",
+      "sublabel": "when you turn it on"
+    },
+    {
       "id": "executor",
       "type": "backend",
       "label": "Lollo executor",
@@ -104,12 +110,12 @@
     },
     {
       "from": 235,
-      "to": 395,
+      "to": 535,
       "label": "Every 2 minutes"
     },
     {
-      "from": 405,
-      "to": 585,
+      "from": 545,
+      "to": 730,
       "label": "Within a minute or two"
     }
   ],
@@ -129,7 +135,7 @@
       "to": "gmail",
       "y": 255,
       "label": "what arrived?",
-      "note": "read-only: ids, labels, senders and subjects; never bodies"
+      "note": "ids, labels, senders and subjects; bodies only for the screen"
     },
     {
       "id": "arrived",
@@ -138,28 +144,63 @@
       "y": 330,
       "label": "new mail",
       "variant": "return",
-      "note": "matched against your rules, within each hourly limit"
+      "note": "screened if on, then matched against your rules"
+    },
+    {
+      "id": "screen-check",
+      "from": "triggers",
+      "to": "screen",
+      "y": 375,
+      "label": "each new inbox email",
+      "variant": "security",
+      "note": "own token; nothing kept"
+    },
+    {
+      "id": "verdict",
+      "from": "screen",
+      "to": "triggers",
+      "y": 420,
+      "label": "level and codes, never text",
+      "variant": "return"
+    },
+    {
+      "id": "label",
+      "from": "triggers",
+      "to": "gmail",
+      "y": 460,
+      "label": "Lollo/Suspect, or Spam for a stranger at high",
+      "variant": "dashed",
+      "note": "needs Gmail at organize"
+    },
+    {
+      "id": "held",
+      "from": "triggers",
+      "to": "you",
+      "y": 505,
+      "label": "held or moved: a notice, counts only",
+      "variant": "dashed",
+      "note": "release or dismiss on Mail screening"
     },
     {
       "id": "claim",
       "from": "executor",
       "to": "triggers",
-      "y": 420,
+      "y": 565,
       "label": "anything pending?"
     },
     {
       "id": "request",
       "from": "triggers",
       "to": "executor",
-      "y": 450,
-      "label": "agent, instructions, mail ids",
+      "y": 595,
+      "label": "agent, instructions, mail ids and verdicts",
       "variant": "return"
     },
     {
       "id": "schedule",
       "from": "executor",
       "to": "scheduler",
-      "y": 480,
+      "y": 625,
       "label": "one-off task",
       "variant": "emphasis",
       "note": "letta cron add --once"
@@ -168,7 +209,7 @@
       "id": "start",
       "from": "scheduler",
       "to": "agent",
-      "y": 525,
+      "y": 670,
       "label": "\"Gmail: <rule>\"",
       "variant": "emphasis",
       "note": "act only on these emails"
@@ -177,7 +218,7 @@
       "id": "report",
       "from": "executor",
       "to": "triggers",
-      "y": 565,
+      "y": 710,
       "label": "result, for the trigger's History",
       "variant": "return"
     }
@@ -189,7 +230,8 @@
       "items": [
         "Each trigger's History: Waiting, Sent to Lettuce, the task, an error or Lost",
         "The runs in Lettuce's Tasks tab as \"Gmail: <trigger name>\"",
-        "A matching email reaches the agent within about five minutes"
+        "A matching email reaches the agent within about five minutes",
+        "With screening on: flagged mail labelled Lollo/Suspect, a stranger's high-confidence mail in Spam, both listed on Mail screening"
       ]
     },
     {
@@ -197,6 +239,7 @@
       "title": "What it does not stop",
       "items": [
         "The agent reads the email, so a hostile email can still try to steer it",
+        "Screening is detection, not a boundary: an unflagged email is not safe",
         "\"Act only on these emails\" is guidance in the prompt, not a boundary",
         "Agents can see what the executor sees, but can't create requests"
       ]

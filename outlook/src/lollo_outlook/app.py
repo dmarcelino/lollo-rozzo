@@ -1,0 +1,321 @@
+"""The ASGI app: the MCP endpoint at /mcp (agents, stack network, lollo-outlook
+host only) and the Outlook page at /outlook/ (every route needs a verified Access
+JWT of the lollo's application). The page sets the policy and screening, releases
+withheld mail, shows the connect bookmarklet, and receives the handover at
+/outlook/connect."""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from importlib import resources
+from typing import Any
+
+from lollo_common.auth import COOP, FETCH, FORM, PAGE, Authenticator, AuthError, admit
+from lollo_common.limits import BodyLimit
+from lollo_common.lollo import stylesheet
+from lollo_common.mailscreen import Finding, Part, Verdict, not_screened
+from jinja2 import Environment, PackageLoader, select_autoescape
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.requests import Request as HttpRequest
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from starlette.routing import Mount, Route
+
+from . import bookmarklet, icons
+from .config import PREFIX
+from .levels import InvalidPolicy, LEVELS, SERVICES
+from .mcp_tools import build_server
+from .service import Service
+from .screenstore import MAX_TRUSTED, TrustedError
+from .tokens import ConnectError, LostAccess
+
+log = logging.getLogger("lollo_outlook.app")
+
+SECURITY_HEADERS = {
+    "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
+    "connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "same-origin",
+    "cache-control": "no-store",
+    "x-frame-options": "DENY",
+    **COOP,
+}
+
+# Why screening can't be turned on, or isn't working, for the person.
+SCREEN_UNSET = (
+    "Screening isn't set up on this stack yet. Ask whoever runs your Lettuce to run lolloctl up, "
+    "which gives Outlook its key to the mail screen."
+)
+SCREEN_NO_MODEL = (
+    "No model is set for the mail screen. Ask whoever runs your Lettuce to set the mail screen's model "
+    "(MAIL_SCREEN_URL and MAIL_SCREEN_MODEL)."
+)
+SCREEN_UNREACHABLE = "The mail screen can't be reached right now. Try again in a few minutes."
+
+# The screen's reason codes (lollo_common.mailscreen), as the page says them.
+CODE_WORDS = {
+    "hidden_text": "text hidden from you",
+    "invisible_chars": "invisible characters",
+    "plain_html_mismatch": "a second version that says something else",
+    "addresses_assistant": "text addressed to an AI assistant",
+    "reply_to_differs": "replies go to another address",
+    "sender_unverified": "the sender could not be verified",
+    "steers_assistant": "instructions to an AI assistant",
+    "asks_send_data": "asks for data to be sent",
+    "asks_forward_external": "asks for mail to be forwarded",
+    "asks_credentials": "asks for a password or code",
+    "asks_payment_change": "asks for a payment or new bank details",
+    "urgency_pressure": "puts you under time pressure",
+    "impersonation": "may pretend to be someone else",
+}
+PART_WORDS = {Part.OWN: "", Part.QUOTED: " (in the quoted text)", Part.FORWARDED: " (in the forwarded message)"}
+
+
+def reason(finding: Finding) -> str:
+    return CODE_WORDS[finding.code] + PART_WORDS[finding.part]
+
+
+def reasons(verdict: Verdict) -> list[str]:
+    if not_screened(verdict):
+        return ["it could not be checked"]
+    return [reason(f) for f in verdict.findings] or ["the model found it suspicious"]
+
+
+Handler = Callable[[HttpRequest, str], Awaitable[Response]]
+# How agents address the sidecar on the stack network (compose/outlook.yml).
+INTERNAL_NAME = "lollo-outlook"
+
+
+def create_app(service: Service, authenticator: Authenticator, public_origin: str) -> Starlette:
+    env = Environment(loader=PackageLoader("lollo_outlook", "templates"), autoescape=select_autoescape(default=True))
+    env.globals["base"] = PREFIX
+
+    def render(name: str, email: str, status: int = 200, **ctx: Any) -> HTMLResponse:
+        html = env.get_template(name).render(
+            email=email,
+            csrf=authenticator.csrf_token(email) if email else "",
+            services=SERVICES,
+            levels=LEVELS,
+            bookmarklet_href=bookmarklet.href(public_origin),
+            bookmarklet_source=bookmarklet.readable(public_origin),
+            **ctx,
+        )
+        return HTMLResponse(html, status_code=status, headers=SECURITY_HEADERS)
+
+    def error(message: str, status: int, email: str = "") -> HTMLResponse:
+        return render("error.html", email, status=status, message=message)
+
+    def back() -> RedirectResponse:
+        return RedirectResponse(PREFIX + "/", status_code=303, headers=SECURITY_HEADERS)
+
+    def page(handler: Handler, post: bool = False, asset: bool = False) -> Callable[[HttpRequest], Awaitable[Response]]:
+        async def endpoint(request: HttpRequest) -> Response:
+            is_json = request.headers.get("content-type", "").startswith("application/json")
+            try:
+                use = None if asset else (FETCH if is_json else FORM) if post else PAGE
+                email = await admit(authenticator, request.headers, use)
+            except AuthError as e:
+                log.info("refused %s %s reason=%s", request.method, request.url.path, e.reason)
+                return error(str(e), e.status)
+            if post:
+                try:
+                    authenticator.check_origin(request.headers)
+                    token = request.headers.get("x-csrf-token") if is_json else (await request.form()).get("csrf")
+                    authenticator.check_csrf(email, token if isinstance(token, str) else None)
+                except AuthError as e:
+                    return error(str(e), e.status, email)
+            return await handler(request, email)
+
+        return endpoint
+
+    # ── pages ────────────────────────────────────────────────────────────
+    async def screen_problem() -> str:
+        """Why the mail screen can't work now, or ""."""
+        if not service.screen.available:
+            return SCREEN_UNSET
+        status = await service.screen.status()
+        if status is None:
+            return SCREEN_UNREACHABLE
+        return "" if status.model_configured else SCREEN_NO_MODEL
+
+    async def show(email: str, status: int = 200, refused: str = "", trusted_text: str | None = None) -> Response:
+        store = service.screening
+        items = [
+            {
+                "key": w.key,
+                "kind": "Invitation" if w.kind == "event" else "Email",
+                "mailbox": w.mailbox,
+                "sender": w.sender,
+                "date": w.date[:16].replace("T", " "),
+                "subject": w.subject,
+                "level": w.verdict.level,
+                "reasons": reasons(w.verdict),
+            }
+            for w in store.withheld()
+        ]
+        return render(
+            "page.html",
+            email,
+            status=status,
+            status_info=service.status(),
+            screen_on=store.enabled,
+            screen_problem=await screen_problem(),
+            refused=refused,
+            trusted_text="\n".join(store.trusted()) if trusted_text is None else trusted_text,
+            max_trusted=MAX_TRUSTED,
+            withheld=items,
+            unscreened=store.unscreened_last_day(),
+        )
+
+    async def index(request: HttpRequest, email: str) -> Response:
+        return await show(email)
+
+    async def connect(request: HttpRequest, email: str) -> Response:
+        try:
+            payload = await request.json()
+        except (ValueError, TypeError):
+            return JSONResponse({"error": "expected JSON"}, status_code=400, headers=SECURITY_HEADERS)
+        try:
+            await service.connect(payload)
+        except ConnectError as e:
+            return JSONResponse({"error": str(e)}, status_code=400, headers=SECURITY_HEADERS)
+        except LostAccess as e:
+            # The handover was well-formed but the tenant refused the Graph
+            # redemption (Conditional Access, token protection, restricted
+            # first-party apps). Say so plainly.
+            return JSONResponse({"error": f"Could not connect to Microsoft Graph: {e}"}, status_code=400, headers=SECURITY_HEADERS)
+        log.info("%s connected an Outlook session", email)
+        return JSONResponse({"ok": True, "account": service.store.account}, headers=SECURITY_HEADERS)
+
+    async def disconnect(request: HttpRequest, email: str) -> Response:
+        service.disconnect()
+        log.info("%s disconnected the Outlook session", email)
+        return back()
+
+    async def update_policy(request: HttpRequest, email: str) -> Response:
+        form = await request.form()
+        body: dict[str, Any] = {"levels": {}}
+        for svc in SERVICES:
+            value = form.get(f"level_{svc}")
+            body["levels"][svc] = value if isinstance(value, str) and value else None
+        body["allowedRecipients"] = _lines(form.get("allowed_recipients"))
+        body["sharedMailboxes"] = _lines(form.get("shared_mailboxes"))
+        try:
+            service.update_policy(body)
+        except InvalidPolicy as e:
+            return error(str(e), 400, email)
+        log.info("%s updated the Outlook policy", email)
+        return back()
+
+    # ── screening ────────────────────────────────────────────────────────
+    def screening_section(anchor: str = "screening") -> RedirectResponse:
+        return RedirectResponse(f"{PREFIX}/#{anchor}", status_code=303, headers=SECURITY_HEADERS)
+
+    async def switch_screening(request: HttpRequest, email: str) -> Response:
+        on = (await request.form()).get("on") == "1"
+        if on and (problem := await screen_problem()):
+            return await show(email, 409, refused=f"Screening stays off. {problem}")
+        service.set_screening(on)
+        log.info("screening switched on=%s", on)
+        return screening_section()
+
+    async def set_trusted(request: HttpRequest, email: str) -> Response:
+        text = (await request.form()).get("trusted")
+        text = text if isinstance(text, str) else ""
+        try:
+            listed = service.screening.set_trusted(text)
+        except TrustedError as e:
+            return await show(email, 400, refused=f"The list was not changed. {e}", trusted_text=text[:20_000])
+        log.info("trusted senders set count=%s", len(listed))
+        return screening_section("trusted")
+
+    async def release(request: HttpRequest, email: str) -> Response:
+        key = (await request.form()).get("key")
+        key = key if isinstance(key, str) else ""
+        if not service.screening.release(key):
+            return await show(email, 404, refused="That item is not on the list any more.")
+        log.info("released item=%s", key[:32])
+        return screening_section("withheld")
+
+    # ── assets ────────────────────────────────────────────────────────────
+    def static_file(name: str, media: str) -> Handler:
+        data = (resources.files("lollo_outlook") / "static" / name).read_bytes()
+
+        async def handler(request: HttpRequest, email: str) -> Response:
+            return Response(data, media_type=media, headers={"cache-control": "no-store"})
+
+        return handler
+
+    def static_bytes(data: bytes, media: str) -> Handler:
+        async def handler(request: HttpRequest, email: str) -> Response:
+            return Response(data, media_type=media, headers={"cache-control": "no-store"})
+
+        return handler
+
+    def icon(size: int) -> Handler:
+        async def handler(request: HttpRequest, email: str) -> Response:
+            return Response(icons.png(size), media_type="image/png", headers={"cache-control": "no-store"})
+
+        return handler
+
+    async def healthz(request: HttpRequest) -> Response:
+        return PlainTextResponse("ok")
+
+    ui = [
+        Route("/", page(index)),
+        Route("/connect", page(connect, post=True), methods=["POST"]),
+        Route("/disconnect", page(disconnect, post=True), methods=["POST"]),
+        Route("/policy", page(update_policy, post=True), methods=["POST"]),
+        Route("/screening/switch", page(switch_screening, post=True), methods=["POST"]),
+        Route("/screening/trusted", page(set_trusted, post=True), methods=["POST"]),
+        Route("/screening/release", page(release, post=True), methods=["POST"]),
+        Route("/app.js", page(static_file("app.js", "text/javascript"), asset=True)),
+        Route("/lollo.css", page(static_bytes(stylesheet(), "text/css"), asset=True)),
+        Route("/app.css", page(static_file("app.css", "text/css"), asset=True)),
+        Route("/icon-192.png", page(icon(192), asset=True)),
+        Route("/icon-512.png", page(icon(512), asset=True)),
+    ]
+
+    mcp_server = build_server(service)
+    mcp_app = mcp_server.streamable_http_app(
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=[f"{INTERNAL_NAME}:*", INTERNAL_NAME],
+            allowed_origins=[],
+        ),
+    )
+
+    @asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncIterator[None]:
+        async with mcp_app.router.lifespan_context(mcp_app):
+            try:
+                yield
+            finally:
+                await service.aclose()
+
+    async def outlook_root(request: HttpRequest) -> Response:
+        return RedirectResponse(PREFIX + "/", status_code=308)
+
+    return Starlette(
+        routes=[
+            Route("/healthz", healthz),
+            Route(PREFIX, outlook_root),
+            Mount(PREFIX, routes=ui),
+            Mount("/", app=mcp_app),
+        ],
+        lifespan=lifespan,
+        middleware=[Middleware(BodyLimit)],
+    )
+
+
+def _lines(value: Any) -> list[str]:
+    """Split a textarea value into non-blank lines."""
+    if not isinstance(value, str):
+        return []
+    return [line.strip() for line in re.split(r"[\r\n,]+", value) if line.strip()]

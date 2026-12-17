@@ -170,6 +170,8 @@ def test_settings_from_the_environment():
     assert s.lollo_profiles == ("lollo-vault", "lollo-gmail-triggers", "lollo-code-server")
     assert s.executor_token == TOKEN and TOKEN not in repr(s)
     assert Settings.from_env({**BASE, "LOLLO_PROFILES": ""}).lollo_profiles == ()
+    # Mini Apps is a lollo page under /mini-apps/ now: the apps host is never linked.
+    assert not hasattr(s, "apps_origin")
 
 
 @pytest.mark.parametrize(

@@ -8,6 +8,7 @@
   {% if can_add %}<a class="button" href="{{ base }}/new">New trigger</a>{% endif %}
 </div>
 <p class="muted intro">When an email arrives in a label you choose, ask an agent to do something about it. Gmail is checked every few minutes.</p>
+<p class="screening-link"><a href="{{ base }}/screening">Mail screening</a> <span class="pill{% if not screen_on %} warn{% endif %}">{{ "On" if screen_on else "Off" }}</span>{% if held_count %} <span class="pill warn">{{ held_count }} held for you</span>{% endif %}{% if quarantined_count %} <span class="pill bad">{{ quarantined_count }} moved to Spam</span>{% endif %}</p>
 {% if notice %}<div class="banner ok" role="status"><p>{{ notice }}</p></div>{% endif %}
 {% for b in banners %}
 <div class="banner {{ b.level }}">

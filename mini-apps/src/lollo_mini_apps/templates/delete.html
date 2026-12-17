@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Delete {{ app.name }}{% endblock %}
+{% block content %}
+<p class="crumb"><a href="{{ root }}/a/{{ app.id }}">{{ app.name }}</a></p>
+<h1>Delete {{ app.name }}?</h1>
+<div class="banner bad">
+  <p>Its versions, its shared data, its copies and its sharing go, and its address stops working.{% if grants %} {{ grants }} {{ "person loses" if grants == 1 else "people lose" }} access.{% endif %}</p>
+  {% if people %}<p>{{ people }} {{ "person has" if people == 1 else "people have" }} their own data in it, which goes too.</p>{% endif %}
+</div>
+<form method="post" action="{{ root }}/a/{{ app.id }}/delete">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="form-actions"><a class="button ghost" href="{{ root }}/a/{{ app.id }}">Cancel</a><button class="button danger" type="submit">Delete</button></div>
+</form>
+{% endblock %}

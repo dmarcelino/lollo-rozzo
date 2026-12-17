@@ -183,3 +183,16 @@
     padding: 0 10px;
   }
 }
+
+/* -- Mail screening -------------------------------------------------------- */
+
+.screening-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 14px;
+}
+.run-head form {
+  display: inline;
+}

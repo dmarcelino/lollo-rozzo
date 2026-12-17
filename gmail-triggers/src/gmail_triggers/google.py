@@ -1,5 +1,5 @@
-"""Google, read-only: the connection made in Settings -> Google, and the few Gmail
-calls the poller and the form need.
+"""Google: the connection made in Settings -> Google, and the few Gmail calls the
+poller, the form and the screening page need.
 
 The BFF writes two files on volumes this sidecar mounts read-only
 (upstream bff/src/google/settings.ts):
@@ -9,25 +9,40 @@ Settings -> Google stays the single switch: when sidecar.json says disabled,
 nothing here calls Google. The access token is refreshed in memory only;
 workspace-mcp owns the file and rewrites it.
 
-Only metadata is ever requested (labels, From, Subject, Authentication-Results),
-never bodies or snippets.
+With screening off, only metadata is ever requested (labels, From, Subject,
+Authentication-Results), never bodies or snippets. With screening on (the
+person's switch), message_full() also reads a new inbox message's decoded
+text and HTML, capped, and its attachments' names and types, only to send
+them to the mail screen: nothing here stores or logs them, and FullMessage's
+repr leaves them out.
+
+Writes are the screen's labels and the Spam move (messages.modify,
+labels.create), and only with a write scope: gmail.modify or full access,
+which Settings -> Google grants at its "organize" level. gmail.labels alone
+can create labels but not put them on a message, so it does not count. A
+failed write raises WriteFailed and never changes the poller's state: mail
+stays where it is.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import email.message
 import hashlib
 import json
 import os
 import re
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 from urllib.parse import quote
 
 import httpx
+from lollo_common.mailscreen import MAX_ATTACHMENT_NAME, MAX_ATTACHMENT_TYPE, MAX_ATTACHMENTS, MAX_TEXT
 
 GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
@@ -36,7 +51,18 @@ TOKEN_URIS = frozenset({DEFAULT_TOKEN_URI, "https://accounts.google.com/o/oauth2
 _G = "https://www.googleapis.com/auth/"
 # Any of these lets the poller read history and metadata.
 GMAIL_SCOPES = frozenset({f"{_G}gmail.readonly", f"{_G}gmail.modify", "https://mail.google.com/"})
+# Any of these lets screening label mail and move it to Spam (messages.modify).
+WRITE_SCOPES = frozenset({f"{_G}gmail.modify", "https://mail.google.com/"})
 METADATA_HEADERS = ("From", "Subject", "Authentication-Results")
+# What message_full keeps of the headers: Reply-To for the screen's reply_to.
+SCREEN_HEADERS = (*METADATA_HEADERS, "Reply-To")
+# The labels screening puts on mail, found by name or created (ensure_labels).
+SUSPECT_LABEL = "Lollo/Suspect"
+QUARANTINE_LABEL = "Lollo/Quarantined"
+SCREEN_LABELS = (SUSPECT_LABEL, QUARANTINE_LABEL)
+# A message's MIME tree, walked by message_full: deeper or more parts are left out (cut).
+MAX_MIME_DEPTH = 20
+MAX_MIME_PARTS = 500
 MAX_FILE = 64 * 1024
 # Refresh this long before Google's expiry.
 TOKEN_MARGIN_SECONDS = 60
@@ -73,6 +99,16 @@ class HistoryExpired(Exception):
     """Gmail no longer has history from the stored historyId (HTTP 404)."""
 
 
+class WriteFailed(Exception):
+    """A Gmail change that did not happen. `status_code` is Gmail's answer, 0
+    when there was none (no write scope, the network). Never marks Google as
+    unavailable: a failed write leaves mail where it is."""
+
+    def __init__(self, reason: str, status_code: int = 0):
+        super().__init__(reason)
+        self.status_code = status_code
+
+
 @dataclass(frozen=True)
 class Policy:
     email: str
@@ -102,6 +138,27 @@ class Label:
     id: str
     name: str
     type: str
+
+
+@dataclass(frozen=True)
+class FullMessage:
+    """One message as the screen needs it. The bodies are decoded and capped at
+    MAX_TEXT characters each (`cut` when anything was left out) and are never
+    in the repr, so an exception or a log line can't carry them."""
+
+    id: str
+    label_ids: list[str]
+    # SCREEN_HEADERS only, as (name, value).
+    headers: list[tuple[str, str]]
+    text: str = field(repr=False)
+    html: str = field(repr=False)
+    cut: bool
+    # (file name, MIME type), at most MAX_ATTACHMENTS; never content.
+    attachments: tuple[tuple[str, str], ...]
+
+    def metadata(self) -> dict[str, Any]:
+        """The dict Gmail.message() returns, for matcher.parse_message."""
+        return {"id": self.id, "labelIds": list(self.label_ids), "headers": list(self.headers)}
 
 
 @dataclass(frozen=True)
@@ -194,6 +251,130 @@ def read_creds(creds_dir: str, policy: Policy) -> Creds:
     )
 
 
+def _charset(headers: Sequence[tuple[str, str]]) -> str:
+    """The part's charset from its Content-Type, or utf-8."""
+    for name, value in headers:
+        if name.lower() == "content-type":
+            msg = email.message.Message()
+            try:
+                msg["Content-Type"] = value
+                return msg.get_content_charset() or "utf-8"
+            except Exception:
+                return "utf-8"
+    return "utf-8"
+
+
+def _decode_body(data: str, charset: str, room: int) -> tuple[str, bool]:
+    """A part's body.data (base64url, padded or not) as text in its charset,
+    bad bytes replaced, decoding no more than `room` characters' worth; and
+    whether anything was left out."""
+    # Every character is at most 4 bytes, and every 3 bytes 4 base64 characters.
+    limit = ((room * 4 + 2) // 3 + 1) * 4
+    data = "".join(data.split())
+    cut = len(data) > limit
+    data = data[:limit]
+    try:
+        raw = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+    except (binascii.Error, ValueError):
+        return "", False
+    try:
+        text = raw.decode(charset, "replace")
+    except (LookupError, TypeError):
+        # An unknown charset, or a codec that isn't a text encoding.
+        text = raw.decode("utf-8", "replace")
+    if len(text) > room:
+        text, cut = text[:room], True
+    return text, cut
+
+
+def _headers(part: Mapping[str, Any]) -> list[tuple[str, str]]:
+    items = part.get("headers")
+    return [
+        (h["name"], h["value"])
+        for h in (items if isinstance(items, list) else [])
+        if isinstance(h, dict) and isinstance(h.get("name"), str) and isinstance(h.get("value"), str)
+    ]
+
+
+# An attached message (message/rfc822) is someone else's mail: its bodies go to
+# the screen behind the markers the screen reads as the start of a forward
+# (Gmail's forward line; Thunderbird's forward container), never as the
+# sender's own text.
+FORWARD_TEXT = "---------- Forwarded message ---------\n"
+FORWARD_HTML_START = '<div class="moz-forward-container">'
+FORWARD_HTML_END = "</div>"
+
+
+class _Bodies:
+    """What a MIME walk collects: text/plain and text/html bodies (each within
+    MAX_TEXT), attachment names and types, and whether anything was left out.
+    The bodies of an attached message come after a forward marker; a marker
+    goes in whole, with its body's first characters, or not at all."""
+
+    def __init__(self) -> None:
+        self.text: list[str] = []
+        self.html: list[str] = []
+        self.room = {"text": MAX_TEXT, "html": MAX_TEXT}
+        self.attachments: list[tuple[str, str]] = []
+        self.cut = False
+        self.parts = 0
+        # The marker the next body of each kind starts with: set on entering an
+        # attached message, cleared once written.
+        self.marker = {"text": "", "html": ""}
+
+    def walk(self, part: object, depth: int = 0) -> None:
+        if not isinstance(part, dict):
+            return
+        self.parts += 1
+        if depth > MAX_MIME_DEPTH or self.parts > MAX_MIME_PARTS:
+            self.cut = True
+            return
+        mime = str(part.get("mimeType") or "").lower()
+        children = part.get("parts")
+        if isinstance(children, list) and children:
+            # multipart/*, and an attached message Gmail has opened up.
+            attached = mime == "message/rfc822"
+            outer = self.marker
+            if attached:
+                self.marker = {"text": FORWARD_TEXT, "html": FORWARD_HTML_START}
+            for child in children:
+                self.walk(child, depth + 1)
+            if attached:
+                if not self.marker["html"]:
+                    # Its HTML began with the container: closed here, in the room kept for it.
+                    self.html.append(FORWARD_HTML_END)
+                self.marker = outer
+            return
+        headers = _headers(part)
+        filename = part.get("filename") if isinstance(part.get("filename"), str) else ""
+        disposition = next((v for k, v in headers if k.lower() == "content-disposition"), "")
+        if filename or disposition.strip().lower().startswith("attachment") or not mime.startswith("text/"):
+            if mime.startswith("multipart/"):
+                return
+            if len(self.attachments) < MAX_ATTACHMENTS:
+                self.attachments.append((filename[:MAX_ATTACHMENT_NAME], mime[:MAX_ATTACHMENT_TYPE]))
+            else:
+                self.cut = True
+            return
+        kind = {"text/plain": "text", "text/html": "html"}.get(mime)
+        body = part.get("body")
+        data = body.get("data") if isinstance(body, dict) else None
+        if kind is None or not isinstance(data, str) or not data:
+            return
+        joined = getattr(self, kind)
+        lead = ("\n" if joined else "") + self.marker[kind]
+        close = FORWARD_HTML_END if kind == "html" and self.marker[kind] else ""
+        room = self.room[kind] - len(lead) - len(close)
+        if room <= 0:
+            self.cut = True
+            return
+        text, cut = _decode_body(data, _charset(headers), room)
+        joined.append(lead + text)
+        self.room[kind] -= len(lead) + len(text) + len(close)
+        self.marker[kind] = ""
+        self.cut = self.cut or cut
+
+
 def _rate_limited(resp: httpx.Response) -> bool:
     try:
         error = resp.json().get("error")
@@ -246,6 +427,15 @@ class Google:
             return Status.OK, ""
         return self._status, self._detail
 
+    def can_write(self) -> bool | None:
+        """For the page, without calling Google: whether the stored token allows
+        labels and the Spam move; None when Gmail can't be used at all."""
+        try:
+            creds = read_creds(self._creds_dir, read_policy(self._policy_dir))
+        except GoogleUnavailable:
+            return None
+        return bool(creds.scopes & WRITE_SCOPES)
+
     async def connect(self) -> Gmail:
         """Reads the policy and token afresh; raises GoogleUnavailable when Gmail can't be used."""
         try:
@@ -259,7 +449,14 @@ class Google:
         self._status, self._detail, self._failed_key = Status.OK, "", None
         return gmail
 
-    async def access_token(self, creds: Creds, force: bool = False) -> str:
+    async def access_token(self, creds: Creds, force: bool = False, mark: bool = True) -> str:
+        """The access token, refreshed when due. A failure raises GoogleUnavailable,
+        and also becomes the status the page shows unless `mark` is False (a
+        write's refresh: WriteFailed never marks Google unavailable)."""
+
+        def fail(status: Status, detail: str = "", key: str | None = None) -> GoogleUnavailable:
+            return self._fail(status, detail, key) if mark else GoogleUnavailable(status, detail)
+
         now = self._clock()
         cached = self._token
         if not force and cached and cached.key == creds.key and cached.expires_at > now + TOKEN_MARGIN_SECONDS:
@@ -269,7 +466,7 @@ class Google:
             self._token = _Token(creds.token, creds.expiry, creds.key)
             return creds.token
         if creds.token_uri not in TOKEN_URIS:
-            raise self._fail(Status.ERROR, "the Google token names an unknown token address")
+            raise fail(Status.ERROR, "the Google token names an unknown token address")
         try:
             resp = await self._client.post(
                 creds.token_uri,
@@ -281,7 +478,7 @@ class Google:
                 },
             )
         except httpx.HTTPError as e:
-            raise self._fail(Status.ERROR, "could not reach Google") from e
+            raise fail(Status.ERROR, "could not reach Google") from e
         try:
             body = resp.json()
         except ValueError:
@@ -292,11 +489,11 @@ class Google:
             code = body.get("error")
             code = code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,40}", code) else str(resp.status_code)
             if code == "invalid_grant":
-                raise self._fail(Status.RECONNECT, key=creds.key)
-            raise self._fail(Status.ERROR, f"Google refused to refresh the token ({code})")
+                raise fail(Status.RECONNECT, key=creds.key)
+            raise fail(Status.ERROR, f"Google refused to refresh the token ({code})")
         value, expires_in = body.get("access_token"), body.get("expires_in")
         if not isinstance(value, str) or not value:
-            raise self._fail(Status.ERROR, "Google sent no access token")
+            raise fail(Status.ERROR, "Google sent no access token")
         lifetime = expires_in if isinstance(expires_in, int) and expires_in > 0 else 3600
         self._token = _Token(value, now + lifetime, creds.key)
         return value
@@ -310,20 +507,40 @@ class Gmail:
         self.email = email
         self._creds = creds
 
-    async def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
-        """GET a Gmail resource. None for 404; GoogleUnavailable for anything else that failed."""
+    @property
+    def can_write(self) -> bool:
+        """The token allows labels and the Spam move (WRITE_SCOPES)."""
+        return bool(self._creds.scopes & WRITE_SCOPES)
+
+    async def _send(
+        self,
+        method: str,
+        path: str,
+        params: dict[str, Any] | None = None,
+        body: dict[str, Any] | None = None,
+        mark: bool = True,
+    ) -> httpx.Response:
+        """One Gmail call with the access token, refreshed and tried once more on a 401.
+        Raises httpx.HTTPError when Gmail can't be reached, GoogleUnavailable when
+        the token can't be refreshed (marking Google unavailable unless `mark` is False)."""
         google = self._google
         for attempt in (0, 1):
-            token = await google.access_token(self._creds, force=attempt > 0)
-            try:
-                resp = await google._client.get(
-                    GMAIL_API + path, params=params, headers={"authorization": f"Bearer {token}"}
-                )
-            except httpx.HTTPError as e:
-                raise google._fail(Status.ERROR, "could not reach Gmail") from e
+            token = await google.access_token(self._creds, force=attempt > 0, mark=mark)
+            resp = await google._client.request(
+                method, GMAIL_API + path, params=params, json=body, headers={"authorization": f"Bearer {token}"}
+            )
             if resp.status_code == 401 and attempt == 0:
                 continue
             break
+        return resp
+
+    async def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+        """GET a Gmail resource. None for 404; GoogleUnavailable for anything else that failed."""
+        google = self._google
+        try:
+            resp = await self._send("GET", path, params)
+        except httpx.HTTPError as e:
+            raise google._fail(Status.ERROR, "could not reach Gmail") from e
         if resp.status_code == 404:
             return None
         if resp.status_code == 429 or (resp.status_code == 403 and _rate_limited(resp)):
@@ -340,6 +557,31 @@ class Gmail:
         if not isinstance(data, dict):
             raise google._fail(Status.ERROR, "Gmail sent something unreadable")
         return data
+
+    async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any] | None:
+        """POST a change to Gmail. None for 404 (the message is gone); WriteFailed
+        for anything else that failed, Google's state untouched. Every write goes
+        through here, and only with a write scope."""
+        if not self.can_write:
+            raise WriteFailed("no write scope")
+        try:
+            resp = await self._send("POST", path, body=body, mark=False)
+        except httpx.HTTPError as e:
+            raise WriteFailed("could not reach Gmail") from e
+        except GoogleUnavailable as e:
+            # The token's refresh failed: the write didn't happen, nothing more.
+            raise WriteFailed("the Google token could not be refreshed") from e
+        if resp.status_code == 404:
+            return None
+        if resp.status_code == 429 or (resp.status_code == 403 and _rate_limited(resp)):
+            raise WriteFailed("Gmail asked to slow down", resp.status_code)
+        if resp.status_code != 200:
+            raise WriteFailed(f"Gmail answered {resp.status_code}", resp.status_code)
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        return data if isinstance(data, dict) else {}
 
     async def profile(self) -> str:
         """The mailbox's current historyId."""
@@ -426,3 +668,91 @@ class Gmail:
             if isinstance(lid, str) and LABEL_ID.fullmatch(lid) and isinstance(name, str) and name.strip():
                 out.append(Label(lid, name.strip()[:200], str(item.get("type") or "user")))
         return out
+
+    async def message_full(self, message_id: str) -> FullMessage | None:
+        """One message for the screen (format=full): labels, SCREEN_HEADERS, the
+        decoded text/plain and text/html bodies (MIME parts walked, base64url
+        decoded in each part's charset with bad bytes replaced, each capped at
+        MAX_TEXT characters), and attachment names and types. None if it is gone.
+        Called only with screening on; the bodies go to the screen and nowhere else."""
+        if not MESSAGE_ID.fullmatch(message_id):
+            return None
+        data = await self._get(f"/messages/{message_id}", {"format": "full", "fields": "id,labelIds,payload"})
+        if data is None:
+            return None
+        payload = data.get("payload") if isinstance(data.get("payload"), dict) else {}
+        labels = data.get("labelIds")
+        wanted = {h.lower() for h in SCREEN_HEADERS}
+        bodies = _Bodies()
+        bodies.walk(payload)
+        return FullMessage(
+            id=message_id,
+            label_ids=[lb for lb in labels if isinstance(lb, str) and LABEL_ID.fullmatch(lb)]
+            if isinstance(labels, list)
+            else [],
+            headers=[(k, v) for k, v in _headers(payload) if k.lower() in wanted],
+            text="".join(bodies.text),
+            html="".join(bodies.html),
+            cut=bodies.cut,
+            attachments=tuple(bodies.attachments),
+        )
+
+    async def labels_of(self, message_id: str) -> list[str] | None:
+        """A message's labels (format=minimal), or None if Gmail no longer has it."""
+        if not MESSAGE_ID.fullmatch(message_id):
+            return None
+        data = await self._get(f"/messages/{message_id}", {"format": "minimal", "fields": "id,labelIds"})
+        if data is None:
+            return None
+        labels = data.get("labelIds")
+        if not isinstance(labels, list):
+            return []
+        return [lb for lb in labels if isinstance(lb, str) and LABEL_ID.fullmatch(lb)]
+
+    async def ensure_labels(self, known: Mapping[str, str] | None = None) -> dict[str, str]:
+        """The ids of SCREEN_LABELS: `known` when it holds both, else found by
+        name in Gmail's labels, else created. WriteFailed without a write scope
+        or when a label can't be made."""
+        if known and all(LABEL_ID.fullmatch(str(known.get(name, ""))) for name in SCREEN_LABELS):
+            return {name: known[name] for name in SCREEN_LABELS}
+        if not self.can_write:
+            raise WriteFailed("no write scope")
+        for attempt in (0, 1):
+            found = {lb.name: lb.id for lb in await self.labels() if lb.name in SCREEN_LABELS}
+            try:
+                for name in SCREEN_LABELS:
+                    if name not in found:
+                        shown = {"labelListVisibility": "labelShow", "messageListVisibility": "show"}
+                        made = await self._post("/labels", {"name": name, **shown})
+                        lid = (made or {}).get("id")
+                        if not isinstance(lid, str) or not LABEL_ID.fullmatch(lid):
+                            raise WriteFailed("Gmail made no label")
+                        found[name] = lid
+                return found
+            except WriteFailed as e:
+                # 409: made meanwhile (by another poll or by hand): find it again.
+                if e.status_code != 409 or attempt:
+                    raise
+        raise WriteFailed("labels could not be made")  # pragma: no cover
+
+    async def modify(self, message_id: str, add: Sequence[str], remove: Sequence[str]) -> bool:
+        """Adds and removes labels on one message; False if Gmail no longer has
+        it. WriteFailed otherwise (400: a label id Gmail doesn't know)."""
+        if not MESSAGE_ID.fullmatch(message_id):
+            return False
+        done = await self._post(
+            f"/messages/{message_id}/modify", {"addLabelIds": list(add), "removeLabelIds": list(remove)}
+        )
+        return done is not None
+
+    async def label(self, message_id: str, labels: Mapping[str, str]) -> bool:
+        """Adds Lollo/Suspect (`labels` from ensure_labels)."""
+        return await self.modify(message_id, [labels[SUSPECT_LABEL]], [])
+
+    async def quarantine(self, message_id: str, labels: Mapping[str, str]) -> bool:
+        """Adds SPAM and Lollo/Quarantined, removes INBOX."""
+        return await self.modify(message_id, ["SPAM", labels[QUARANTINE_LABEL]], ["INBOX"])
+
+    async def release(self, message_id: str, labels: Mapping[str, str]) -> bool:
+        """Undoes quarantine(): back in the inbox, Lollo/Quarantined swapped for Lollo/Suspect."""
+        return await self.modify(message_id, ["INBOX", labels[SUSPECT_LABEL]], ["SPAM", labels[QUARANTINE_LABEL]])

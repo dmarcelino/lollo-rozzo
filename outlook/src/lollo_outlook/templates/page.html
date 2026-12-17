@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Outlook{% endblock %}
+{% block content %}
+{% set policy = status_info.policy %}
+
+<section class="card">
+  <h1>Outlook</h1>
+  {% if status_info.connected %}
+    <div class="banner good"><p>Connected as <strong>{{ status_info.account }}</strong>.
+      {% if not status_info.can_refresh %}
+        <br>This session has no refresh token, so it will stop working when the access token expires
+        (about an hour). Reconnect then.
+      {% endif %}
+    </p></div>
+    <form method="post" action="{{ base }}/disconnect">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button ghost">Disconnect</button>
+    </form>
+  {% else %}
+    <div class="banner"><p>Not connected. Use the bookmarklet below while signed in to Outlook on the web.</p></div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Connect with the bookmarklet</h2>
+  <ol>
+    <li>Drag this link to your bookmarks bar: <a class="button" href="{{ bookmarklet_href }}">Connect Outlook</a></li>
+    <li>Open <code>https://outlook.office.com/mail/</code> and wait for your mail to load.</li>
+    <li>Click the <strong>Connect Outlook</strong> bookmark. A new tab opens here and connects the session.</li>
+  </ol>
+  <details>
+    <summary>What the bookmarklet does (read before you add it)</summary>
+    <p>It reads the sign-in your browser already holds for Outlook and sends it to this page over your
+       stack's private address. It does not type your password and sends nothing anywhere else.</p>
+    <pre class="code">{{ bookmarklet_source }}</pre>
+  </details>
+  <p id="connect-status" class="muted" role="status"></p>
+</section>
+
+<section class="card">
+  <h2>What agents may do</h2>
+  <form method="post" action="{{ base }}/policy">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for service in services %}
+    <div class="field">
+      <label for="level_{{ service }}">{{ service|capitalize }}</label>
+      <select id="level_{{ service }}" name="level_{{ service }}">
+        <option value="">off</option>
+        {% for level in levels[service] %}
+        <option value="{{ level }}" {% if policy.levels[service] == level %}selected{% endif %}>{{ level }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endfor %}
+
+    <div class="field">
+      <label for="allowed_recipients">Allowed recipients</label>
+      <p class="muted">One address or <code>@domain</code> per line. Agents may only send to, or invite, these
+        (your own address is always allowed). Leave empty for no restriction.</p>
+      <textarea id="allowed_recipients" name="allowed_recipients" rows="4">{{ policy.allowedRecipients|join("\n") }}</textarea>
+    </div>
+
+    <div class="field">
+      <label for="shared_mailboxes">Shared mailboxes (read-only)</label>
+      <p class="muted">One address per line. Agents may read these mailboxes, never write to them.</p>
+      <textarea id="shared_mailboxes" name="shared_mailboxes" rows="3">{{ policy.sharedMailboxes|join("\n") }}</textarea>
+    </div>
+
+    <button class="button">Save</button>
+  </form>
+</section>
+
+<section class="card" id="screening">
+  <h2>Screen mail before agents read it</h2>
+  {% if refused %}<div class="banner bad" role="alert"><p>{{ refused }}</p></div>{% endif %}
+  <p>Screening is <strong>{{ "on" if screen_on else "off" }}</strong>.
+    {% if screen_on %}Agents don't get an email or invitation that looks like an attack, unless you trust its sender or release it below.
+    {% else %}Agents get every email they may read, without the text hidden from you.{% endif %}</p>
+  {% if screen_on and screen_problem %}
+    <div class="banner bad" role="status"><p>{{ screen_problem }} Until then, agents get mail marked unscreened.</p></div>
+  {% elif screen_problem and not refused %}
+    <div class="banner"><p>{{ screen_problem }}</p></div>
+  {% endif %}
+  <p class="muted">{{ "Each" if screen_on else "When it is on, each" }} email and invitation an agent lists or reads goes to the model that whoever runs your Lettuce chose for the mail screen.
+    It is detection, not a guarantee: a careful attack can get past it, and some harmless mail is withheld.</p>
+  <form method="post" action="{{ base }}/screening/switch">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="on" value="{{ '0' if screen_on else '1' }}">
+    <button class="button{% if screen_on %} ghost{% endif %}">{{ "Turn screening off" if screen_on else "Turn screening on" }}</button>
+  </form>
+  {% if unscreened %}<p class="muted">{{ unscreened }} item{{ "s" if unscreened != 1 }} reached agents unscreened in the last day, because the mail screen or its model could not judge {{ "them" if unscreened != 1 else "it" }}.</p>{% endif %}
+
+  <h3 id="withheld">Withheld from agents</h3>
+  {% if withheld %}
+  <p class="muted">Release an item only if you know what it is. If an agent asks you to release one, look at it in Outlook first.</p>
+  <ul class="items">
+    {% for item in withheld %}
+    <li class="item">
+      <p class="item-subject">{{ item.subject or "(no subject)" }}</p>
+      <p class="muted">{{ item.kind }} from {{ item.sender or "an unreadable address" }}, {{ item.date }}{% if item.mailbox %}, in {{ item.mailbox }}{% endif %}</p>
+      <p>{{ "Very suspicious" if item.level == "high" else "Suspicious" }}: {{ item.reasons|join("; ") }}.</p>
+      <form method="post" action="{{ base }}/screening/release">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="key" value="{{ item.key }}">
+        <button class="button ghost" aria-label="Release: {{ item.subject or '(no subject)' }}, from {{ item.sender or 'an unreadable address' }}">Release to agents</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nothing is withheld.</p>
+  {% endif %}
+
+  <h3 id="trusted">Trusted senders</h3>
+  <form method="post" action="{{ base }}/screening/trusted">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field">
+      <label for="trusted-senders">Never withhold mail from</label>
+      <p class="muted" id="trusted-hint">One full address per line, not a whole domain; at most {{ max_trusted }}. It counts only when Microsoft verified the sender.
+        Agents still see what was found. Your own address is always trusted; an invitation's organizer never is.</p>
+      <textarea id="trusted-senders" name="trusted" rows="4" aria-describedby="trusted-hint" autocomplete="off" spellcheck="false">{{ trusted_text }}</textarea>
+    </div>
+    <button class="button">Save trusted senders</button>
+  </form>
+</section>
+{% endblock %}

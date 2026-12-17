@@ -1,0 +1,56 @@
+# Merged by lolloctl on top of upstream/docker/compose.yml for every stack.
+# The mail screen (mail-screen/): turns one email into a verdict, a level and
+# reason codes, never text from the email, on whether it tries to steer an AI
+# agent or trick the person. Detection, not a boundary: mail written to pass
+# its checks passes. On whenever a caller is: Gmail triggers or Outlook
+# (Compose starts a service when any of its profiles is on); it has no profile
+# of its own, no page and no tunnel route, and without a caller this file adds
+# nothing.
+#
+# A caller posts to /screen/v1/check over the stack network with its own token
+# (SCREEN_TOKEN_<SOURCE>, SCREEN_SOURCES in lib/common.sh), which only it and
+# this service get. The service calls the operator's model, any
+# OpenAI-compatible chat endpoint (MAIL_SCREEN_URL, MAIL_SCREEN_MODEL), directly
+# and never through pipelock: every email a caller screens goes there. lolloctl
+# passes those settings (config.env's, or a stack.env's own) and the key, read
+# from .secrets/mail-screen-api-key, in the environment of the Compose process,
+# which Compose prefers to stack.env; never in argv, never into stack.env. Only
+# this service gets the key. host.docker.internal reaches a model server on
+# the Docker host, on Linux too.
+#
+# It gets neither profile list (only landing does). It keeps nothing: no
+# volume, no host path; it runs as the image's non-root user, read-only, with
+# no capabilities, on the default network only. `lolloctl check` refuses a
+# stack where it loses any of that, where a caller's token reaches another
+# service, or where the key does (check_mail_screen, check_screen_secrets).
+# Relative paths resolve against --project-directory (upstream/docker).
+services:
+  lollo-mail-screen:
+    profiles: ["lollo-gmail-triggers", "lollo-outlook"]
+    build:
+      context: ${LOLLO_HOME:?LOLLO_HOME is not set}/mail-screen
+      additional_contexts:
+        lollo-common: ${LOLLO_HOME:?LOLLO_HOME is not set}/lollo-common
+    image: ${LOLLO_IMAGE_MAIL_SCREEN:-lollo-mail-screen:local}
+    environment:
+      # One token per caller; each caller gets only its own, as SCREEN_TOKEN.
+      SCREEN_TOKEN_GMAIL_TRIGGERS: ${SCREEN_TOKEN_GMAIL_TRIGGERS:-}
+      SCREEN_TOKEN_OUTLOOK: ${SCREEN_TOKEN_OUTLOOK:-}
+      # The operator's model: lolloctl's values, never stack.env's directly.
+      MAIL_SCREEN_URL: ${MAIL_SCREEN_URL:-}
+      MAIL_SCREEN_MODEL: ${MAIL_SCREEN_MODEL:-}
+      MAIL_SCREEN_DAILY_CAP: ${MAIL_SCREEN_DAILY_CAP:-500}
+      MAIL_SCREEN_API_KEY: ${MAIL_SCREEN_API_KEY:-}
+      TZ: ${TZ:-UTC}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 64
+    restart: unless-stopped

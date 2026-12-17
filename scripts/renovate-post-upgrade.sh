@@ -16,12 +16,15 @@
 # - pipelock: PIPELOCK_COMMIT in pipelock/Dockerfile
 # - doc-tools-lock: doc-tools/requirements.lock, compiled for doc-tools' Python
 #   with the uv doc-tools/Dockerfile pins
+# - mini-apps-libs: HTM_SHA512 and CHARTJS_SHA512 in mini-apps/Dockerfile, the
+#   npm registry's SHA-512 of each package's tarball (mini-apps/libs.py checks
+#   the download against it)
 #
 # Each kind reads the version already in the file and refuses one that is not a
 # plain version number, since it comes from upstream and ends up in URLs. It
 # looks everything up before it writes, so a failure leaves the files as they
 # were; a stale hash then fails the image build in CI and nothing merges.
-# Needs gh (logged in, or GH_TOKEN), curl, and docker for doc-tools-lock.
+# Needs gh (logged in, or GH_TOKEN), curl, jq, and docker for doc-tools-lock.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -163,11 +166,32 @@ kind_doc_tools_lock() {
   mv "$tmp" "$lock"
 }
 
+# npm_sha512 PACKAGE VERSION -> the SHA-512 the npm registry gives that
+# version's tarball (its dist.integrity), in hex
+npm_sha512() {
+  local integrity hex
+  integrity=$(curl -fsSL "https://registry.npmjs.org/$1/$2" | jq -r '.dist.integrity // empty') ||
+    die "cannot read $1 $2 from the npm registry"
+  [[ $integrity =~ ^sha512-[A-Za-z0-9+/]{86}==$ ]] || die "$1 $2 has no SHA-512 in the npm registry: '$integrity'"
+  hex=$(printf '%s' "${integrity#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')
+  [[ $hex =~ ^[0-9a-f]{128}$ ]] || die "$1 $2: not a SHA-512: '$integrity'"
+  printf '%s' "$hex"
+}
+
+kind_mini_apps_libs() {
+  local f=mini-apps/Dockerfile htm chart
+  htm=$(npm_sha512 htm "$(version "$f" HTM_VERSION)")
+  chart=$(npm_sha512 chart.js "$(version "$f" CHARTJS_VERSION)")
+  set_pin "$f" HTM_SHA512 "$htm"
+  set_pin "$f" CHARTJS_SHA512 "$chart"
+}
+
 case ${1:-} in
   shellcheck) kind_shellcheck ;;
   code-server) kind_code_server ;;
   officeagent) kind_officeagent ;;
   pipelock) kind_pipelock ;;
   doc-tools-lock) kind_doc_tools_lock ;;
-  *) die "usage: $0 shellcheck|code-server|officeagent|pipelock|doc-tools-lock" ;;
+  mini-apps-libs) kind_mini_apps_libs ;;
+  *) die "usage: $0 shellcheck|code-server|officeagent|pipelock|doc-tools-lock|mini-apps-libs" ;;
 esac

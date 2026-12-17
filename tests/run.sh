@@ -98,14 +98,15 @@ landing_config() {
 
 # notifications_config -> the rendered config also holds the notifications
 # service compose/notifications.yml renders (on with any sender: the vault, the
-# browser, Gmail triggers or News Radar)
+# browser, Gmail triggers, News Radar or Mini Apps)
 notifications_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-notifications"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"networks":{"default":null},
     "security_opt":["no-new-privileges:true"],"mem_limit":"134217728","pids_limit":64,
     "environment":('"$LOLLO_ENV"' + {"LOLLO_VAPID_PUBLIC_KEY":"${LOLLO_VAPID_PUBLIC_KEY}","LOLLO_VAPID_PRIVATE_KEY":"${LOLLO_VAPID_PRIVATE_KEY}",
       "PUSH_VAPID_CONTACT_EMAIL":"${PUSH_VAPID_CONTACT_EMAIL}","NOTIFY_TOKEN_VAULT":"${NOTIFY_TOKEN_VAULT}","NOTIFY_TOKEN_BROWSER":"${NOTIFY_TOKEN_BROWSER}",
-      "NOTIFY_TOKEN_GMAIL_TRIGGERS":"${NOTIFY_TOKEN_GMAIL_TRIGGERS}","NOTIFY_TOKEN_NEWS_RADAR":"${NOTIFY_TOKEN_NEWS_RADAR}"}),
+      "NOTIFY_TOKEN_GMAIL_TRIGGERS":"${NOTIFY_TOKEN_GMAIL_TRIGGERS}","NOTIFY_TOKEN_NEWS_RADAR":"${NOTIFY_TOKEN_NEWS_RADAR}",
+      "NOTIFY_TOKEN_MINI_APPS":"${NOTIFY_TOKEN_MINI_APPS}"}),
     "volumes":[{"type":"volume","source":"notifications-data","target":"/data","volume":{}}]}'
 }
 NS='.services["lollo-notifications"]'
@@ -139,15 +140,43 @@ config_edit() {
 triggers_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-gmail-triggers"] = {"read_only":true,"cap_drop":["ALL"],"user":"0","tmpfs":["/tmp"],
-      "environment":('"$LOLLO_ENV"' + {"NOTIFY_TOKEN":"${NOTIFY_TOKEN_GMAIL_TRIGGERS}"}),"volumes":[
+      "environment":('"$LOLLO_ENV"' + {"NOTIFY_TOKEN":"${NOTIFY_TOKEN_GMAIL_TRIGGERS}","SCREEN_TOKEN":"${SCREEN_TOKEN_GMAIL_TRIGGERS}",
+        "SCREEN_URL":"http://lollo-mail-screen:8000"}),"volumes":[
       {"type":"bind","source":"'"$D"'/stacks/alfred/state/lollo/gmail-triggers","target":"/data"},
       {"type":"volume","source":"google-creds","target":"/creds","read_only":true},
       {"type":"volume","source":"google-policy","target":"/policy","read_only":true}]}
     | .services.bff.volumes = [{"type":"volume","source":"google-creds","target":"/app/google/creds"}]
     | .services["google-mcp"] = {"cap_drop":["NET_RAW"],"volumes":[{"type":"volume","source":"google-creds","target":"/creds"}]}'
   notifications_config
+  screen_config
   landing_config
 }
+
+# outlook_config -> the rendered config also holds the Outlook service
+# compose/outlook.yml renders, the mail screen and the landing service
+outlook_config() {
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  config_edit '.services["lollo-outlook"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],
+      "environment":('"$LOLLO_ENV"' + {"SCREEN_TOKEN":"${SCREEN_TOKEN_OUTLOOK}","SCREEN_URL":"http://lollo-mail-screen:8000"}),
+      "networks":{"agents":null,"default":null},
+      "volumes":[{"type":"volume","source":"outlook-data","target":"/data","volume":{}}]}'
+  screen_config
+  landing_config
+}
+
+
+# screen_config -> the rendered config also holds the mail screen
+# compose/mail-screen.yml renders (on with any caller: Gmail triggers, Outlook), as a
+# real render gives it (Compose writes extra_hosts as name=address)
+screen_config() {
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  config_edit '.services["lollo-mail-screen"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"networks":{"default":null},
+    "security_opt":["no-new-privileges:true"],"mem_limit":"268435456","pids_limit":64,"extra_hosts":["host.docker.internal=host-gateway"],
+    "environment":{"SCREEN_TOKEN_GMAIL_TRIGGERS":"${SCREEN_TOKEN_GMAIL_TRIGGERS}","SCREEN_TOKEN_OUTLOOK":"${SCREEN_TOKEN_OUTLOOK}","MAIL_SCREEN_URL":"${MAIL_SCREEN_URL}",
+      "MAIL_SCREEN_MODEL":"${MAIL_SCREEN_MODEL}","MAIL_SCREEN_DAILY_CAP":"${MAIL_SCREEN_DAILY_CAP}",
+      "MAIL_SCREEN_API_KEY":"${MAIL_SCREEN_API_KEY}","TZ":"UTC"}}'
+}
+SC='.services["lollo-mail-screen"]'
 
 # news_radar_config -> the rendered config also holds the News Radar service
 # compose/news-radar.yml renders, the notifications service and the landing service
@@ -402,6 +431,23 @@ test_init_never_puts_the_api_token_in_argv() {
   ok_rc
   ! grep -q secret-api-token-123 "$T/argv.log" || fail "API token found in curl argv"
   grep -q 'Bearer secret-api-token-123' "$T/stdin.log" || fail "API token not sent via curl config on stdin"
+}
+
+# The one-time PIN login method is the operator's to add; init only records it.
+test_init_records_the_one_time_pin_login_method_when_the_account_has_it() {
+  make_upstream_archive
+  stub STUB_CF_OTP=1
+  ctl init
+  ok_rc
+  eq "$(grep ^CF_OTP_IDP_ID= "$D/config.env")" CF_OTP_IDP_ID=idp-otp
+  eq "$(grep ^CF_GOOGLE_IDP_ID= "$D/config.env")" CF_GOOGLE_IDP_ID=idp-g
+  out_lacks "no one-time PIN"
+  log_lacks "curl POST /accounts/acc1/access/identity_providers"
+  : >"$T/stub.env"
+  ctl init
+  ok_rc
+  eq "$(grep ^CF_OTP_IDP_ID= "$D/config.env")" CF_OTP_IDP_ID=
+  out_has "no one-time PIN login method: Mini Apps' guests need a Google account (docs/cloudflare-setup.md, step 4.5)"
 }
 
 test_init_fails_without_google_login_method() {
@@ -1055,7 +1101,7 @@ test_check_refuses_the_vault_profile_without_the_vault() {
 pipelock_config() {
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   local svc=${1:-'{"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"environment":{"TZ":"UTC","PIPELOCK_ROLE":"agents","PIPELOCK_ALLOW_PRIVATE":"${PIPELOCK_ALLOW_PRIVATE}"},"networks":{"agents":null,"default":null},"volumes":[{"type":"volume","source":"pipelock-data","target":"/data"}]}'}
-  local np=localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-browser,landing,searxng,ddg-mcp,google-mcp,gotenberg
+  local np=localhost,127.0.0.1,::1,lollo-pipelock,lollo-vault,lollo-gmail-triggers,lollo-news-radar,lollo-outlook,lollo-browser,landing,searxng,ddg-mcp,google-mcp,gotenberg
   local proxy='{"HTTPS_PROXY":"http://lollo-pipelock:8888","HTTP_PROXY":"http://lollo-pipelock:8888",
       "https_proxy":"http://lollo-pipelock:8888","http_proxy":"http://lollo-pipelock:8888","NO_PROXY":"'"$np"'","no_proxy":"'"$np"'"}'
   local ssh='[{"source":"lollo-egress-ssh","target":"/etc/ssh/ssh_config.d/lollo-egress.conf"}]'
@@ -1287,7 +1333,7 @@ test_check_refuses_a_proxy_that_would_see_the_vault_or_the_executor() {
   added
   local k v
   for k in NO_PROXY no_proxy; do
-    for v in lollo-vault lollo-gmail-triggers lollo-news-radar lollo-browser landing; do
+    for v in lollo-vault lollo-gmail-triggers lollo-news-radar lollo-outlook lollo-browser landing; do
       with_pipelock
       config_edit '.services["app-server"].environment["'"$k"'"] |= (split(",") - ["'"$v"'"] | join(","))'
       ctl check alfred
@@ -1426,7 +1472,7 @@ test_check_refuses_another_service_on_a_symlink_to_the_rules() {
 }
 
 test_check_refuses_volumes_from_gmail_triggers() {
-  triggers_refused ".services.bff.volumes_from = [\"lollo-gmail-triggers:ro\"]" "volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the browser's data, the notification subscriptions or the code editor (bff from lollo-gmail-triggers)"
+  triggers_refused ".services.bff.volumes_from = [\"lollo-gmail-triggers:ro\"]" "volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the Outlook session, Mini Apps, the browser's data, the notification subscriptions or the code editor (bff from lollo-gmail-triggers)"
 }
 
 test_check_refuses_a_volume_bound_to_the_rules() {
@@ -1487,7 +1533,7 @@ test_check_refuses_volumes_from_a_google_creds_holder_whatever_the_profiles() {
     | .services.searxng = {"cap_drop":["NET_RAW"],"volumes_from":["service:bff"]}'
   ctl check alfred
   bad_rc
-  out_has "alfred: volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the browser's data, the notification subscriptions or the code editor (searxng from bff)"
+  out_has "alfred: volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the Outlook session, Mini Apps, the browser's data, the notification subscriptions or the code editor (searxng from bff)"
 }
 
 test_check_refuses_volumes_from_the_vault() {
@@ -1660,6 +1706,392 @@ test_check_refuses_another_service_on_the_news_radar_volume_whatever_the_profile
   ctl check alfred
   bad_rc
   out_has "searxng from lollo-news-radar"
+}
+
+# with_outlook -> alfred runs the lollo-outlook profile, and the rendered config
+# holds the hardened service
+with_outlook() {
+  sed -i 's/^PROFILES=.*/PROFILES=cloudflared,lollo-outlook/' "$D/config.env"
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,lollo-outlook/' "$D/stacks/alfred/stack.env"
+  outlook_config
+}
+
+# outlook_refused JQ EXPECTED -> with alfred's hardened Outlook edited by the jq
+# filter JQ, `check` fails and says EXPECTED (on a fresh fixture)
+outlook_refused() {
+  teardown
+  setup
+  added
+  with_outlook
+  config_edit "$1"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: $2"
+}
+OL='.services["lollo-outlook"]'
+
+test_check_accepts_the_hardened_outlook() {
+  added
+  with_outlook
+  ctl check alfred
+  ok_rc
+}
+
+test_check_refuses_an_outlook_that_loses_its_isolation() {
+  outlook_refused "del($OL)" "the lollo-outlook profile is on but lollo-outlook is not in the rendered config"
+  outlook_refused "del($OL.read_only)" "lollo-outlook must have read_only: true"
+  outlook_refused "$OL.cap_drop = [\"NET_RAW\"]" "lollo-outlook must drop all capabilities"
+  outlook_refused "$OL.privileged = true" "lollo-outlook must not set privileged"
+  outlook_refused "$OL.network_mode = \"service:app-server\"" "lollo-outlook must not set network_mode"
+  outlook_refused "$OL.volumes += [{\"type\":\"bind\",\"source\":\"/srv\",\"target\":\"/srv\"}]" "lollo-outlook must not mount host paths"
+  outlook_refused "$OL.volumes += [{\"type\":\"volume\",\"source\":\"scratch\",\"target\":\"/scratch\"}]" "lollo-outlook may mount only its volume outlook-data"
+  outlook_refused "$OL.networks = {\"default\":null,\"code-egress\":null}" "lollo-outlook must be on the default and agents networks only"
+  outlook_refused "$OL.environment.CF_ACCESS_AUD = \"\${CF_ACCESS_AUD}\"" "lollo-outlook must accept only the lollo's Access application"
+}
+
+test_check_refuses_a_short_outlook_secret() {
+  added
+  with_outlook
+  sed -i 's/^OUTLOOK_SECRET=.*/OUTLOOK_SECRET=short/' "$D/stacks/alfred/stack.env"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: OUTLOOK_SECRET must be at least 32 characters"
+}
+
+test_check_refuses_another_service_on_the_outlook_volume_whatever_the_profiles() {
+  added
+  config_edit '.services.bff.volumes = [{"type":"volume","source":"outlook-data","target":"/x"}]'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: bff mount(s) the Outlook session volume (the bearer token); only lollo-outlook may"
+  teardown
+  setup
+  added
+  config_edit '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.volumes_from = ["lollo-outlook"]'
+  ctl check alfred
+  bad_rc
+  out_has "searxng from lollo-outlook"
+}
+
+test_up_creates_the_outlook_secret_once() {
+  added
+  local s
+  s=$(senv alfred OUTLOOK_SECRET)
+  [[ $s =~ ^[0-9a-f]{64}$ ]] || fail "bad secret [$s]"
+  ctl up alfred
+  ok_rc
+  eq "$(senv alfred OUTLOOK_SECRET)" "$s"
+  eq "$(stat -c %a "$D/stacks/alfred/stack.env")" 600
+  sed -i '/^OUTLOOK_SECRET=/d' "$D/stacks/alfred/stack.env"
+  ctl up alfred
+  ok_rc
+  [[ $(senv alfred OUTLOOK_SECRET) =~ ^[0-9a-f]{64}$ ]] || fail "secret not recreated"
+  [[ $(senv alfred OUTLOOK_SECRET) != "$s" ]] || fail "secret reused"
+}
+
+test_profiles_routes_outlook_and_lists_it_on_the_landing_page() {
+  added
+  outlook_config
+  ctl profiles cloudflared,lollo-outlook
+  ok_rc
+  eq "$(ingress)" '[{"hostname":"alfred-lollo.example.org","path":"^/outlook(/|$)","service":"http://lollo-outlook:8000"},'"$LANDING,$LOLLO_404,$LETTUCE_TAIL]"
+  eq "$(senv alfred LOLLO_PROFILES)" lollo-outlook
+}
+
+# ── Mini Apps ───────────────────────────────────────────────────────────────
+# The apps host's ingress: Mini Apps' paths with the profile, then 404.
+APPS_ROUTE='{"hostname":"alfred-apps.example.org","path":"^/((a|static)/.*)?$","service":"http://lollo-mini-apps:8000"}'
+APPS_404='{"hostname":"alfred-apps.example.org","service":"http_status:404"}'
+# The owners' pages on the lollo host, from Mini Apps' second listener.
+APPS_OWNER='{"hostname":"alfred-lollo.example.org","path":"^/mini-apps(/|$)","service":"http://lollo-mini-apps:8001"}'
+MA='.services["lollo-mini-apps"]'
+
+# mini_apps_config -> the rendered config also holds the Mini Apps service
+# compose/mini-apps.yml renders (the apps host's audience and origin, and its
+# owner listener's: the lollo's), the notifications service, which runs for its
+# access requests, and the landing service, which links its owner pages
+mini_apps_config() {
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  config_edit "$MA"' = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"security_opt":["no-new-privileges:true"],
+      "environment":{"CF_ACCESS_AUD":"${CF_APPS_AUD}","PUBLIC_ORIGIN":"${APPS_ORIGIN}","ALLOWED_USERS":"${ALLOWED_USERS}",
+        "OWNER_ACCESS_AUD":"${CF_LOLLO_AUD}","OWNER_ORIGIN":"${LOLLO_ORIGIN}","NOTIFY_TOKEN":"${NOTIFY_TOKEN_MINI_APPS}"},
+      "networks":{"agents":null,"default":null},
+      "volumes":[{"type":"volume","source":"mini-apps-data","target":"/data","volume":{}}]}'
+  notifications_config
+  landing_config
+}
+
+# with_mini_apps -> alfred, added, runs lollo-mini-apps (its own list), with its apps host
+with_mini_apps() {
+  added
+  mini_apps_config
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  ok_rc
+  : >"$T/calls.log"
+}
+
+# mini_apps_refused JQ EXPECTED -> with alfred's hardened Mini Apps edited by the
+# jq filter JQ, `check` fails and says EXPECTED (on a fresh fixture)
+mini_apps_refused() {
+  teardown
+  setup
+  with_mini_apps
+  config_edit "$1"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: $2"
+}
+
+test_add_with_mini_apps_makes_the_apps_host_in_order() {
+  mini_apps_config
+  ctl add alfred alfred@example.com --profiles cloudflared,lollo-mini-apps
+  ok_rc
+  # Its name, policy and application with the others', before the tunnel's
+  # routes; its DNS record after the lollo's, before Lettuce's, the last.
+  eq "$(calls | tr '\n' ';')" "GET /zones/zone1/dns_records;GET /zones/zone1/dns_records;POST /accounts/acc1/access/policies;POST /accounts/acc1/access/apps;POST /accounts/acc1/access/apps;GET /zones/zone1/dns_records;POST /accounts/acc1/access/policies;POST /accounts/acc1/access/apps;POST /accounts/acc1/cfd_tunnel;GET /accounts/acc1/cfd_tunnel/tun1/token;PUT /accounts/acc1/cfd_tunnel/tun1/configurations;POST /zones/zone1/dns_records;POST /zones/zone1/dns_records;POST /zones/zone1/dns_records;"
+  eq "$(grep '^curl POST /zones/zone1/dns_records ' "$T/calls.log" | cut -d' ' -f4- | jq -r .name | paste -sd' ')" \
+    "alfred-lollo.example.org alfred-apps.example.org alfred.example.org"
+  eq "$(senv alfred APPS_HOSTNAME) $(senv alfred APPS_ORIGIN)" "alfred-apps.example.org https://alfred-apps.example.org"
+  eq "$(senv alfred CF_APPS_POLICY_ID) $(senv alfred CF_APPS_APP_ID) $(senv alfred CF_APPS_AUD) $(senv alfred CF_APPS_DNS_RECORD_ID)" "pol3 app3 aud3 rec3"
+  eq "$(ingress)" "[$APPS_OWNER,$NOTIFS,$LANDING,$LOLLO_404,$APPS_ROUTE,$APPS_404,$LETTUCE_TAIL]"
+  out_has "Its Mini Apps: https://alfred-apps.example.org/"
+}
+
+test_add_with_mini_apps_payloads() {
+  mini_apps_config
+  ctl add alfred alfred@example.com --profiles cloudflared,lollo-mini-apps
+  ok_rc
+  # Anyone who signs in with Google; the service decides per app.
+  eq "$(body_of POST /accounts/acc1/access/policies)" \
+    '{"name":"lollo-alfred-apps","decision":"allow","include":[{"login_method":{"id":"idp-g"}}]}'
+  local apps lettuce
+  apps=$(body_of POST /accounts/acc1/access/apps)
+  lettuce=$(first_body_of POST /accounts/acc1/access/apps)
+  eq "$(jq -c '[.name, .domain, .policies]' <<<"$apps")" '["lollo-alfred-apps","alfred-apps.example.org",[{"id":"pol3","precedence":1}]]'
+  # The same settings as the others' (cf_app_body), its HttpOnly, SameSite=Lax cookie included.
+  eq "$(jq -c 'del(.name, .domain, .destinations, .policies)' <<<"$apps")" "$(jq -c 'del(.name, .domain, .destinations, .policies)' <<<"$lettuce")"
+}
+
+# With the account's one-time PIN, the apps host admits either login method
+# (any include rule admits), and Access lets people choose; the other two
+# hosts keep Google alone, with the redirect straight to it.
+test_add_with_mini_apps_and_a_one_time_pin_admits_either_on_the_apps_host_only() {
+  printf 'CF_OTP_IDP_ID=idp-otp\n' >>"$D/config.env"
+  mini_apps_config
+  ctl add alfred alfred@example.com --profiles cloudflared,lollo-mini-apps
+  ok_rc
+  eq "$(body_of POST /accounts/acc1/access/policies)" \
+    '{"name":"lollo-alfred-apps","decision":"allow","include":[{"login_method":{"id":"idp-g"}},{"login_method":{"id":"idp-otp"}}]}'
+  eq "$(body_of POST /accounts/acc1/access/apps | jq -c '[.allowed_idps, .auto_redirect_to_identity]')" '[["idp-g","idp-otp"],false]'
+  eq "$(first_body_of POST /accounts/acc1/access/apps | jq -c '[.allowed_idps, .auto_redirect_to_identity]')" '[["idp-g"],true]'
+  eq "$(grep '^curl POST /accounts/acc1/access/policies ' "$T/calls.log" | head -1 | cut -d' ' -f4- | jq -c .include)" \
+    '[{"email":{"email":"alfred@example.com"}}]'
+  # `profiles` puts both back on the apps host alone, as on every run.
+  : >"$T/calls.log"
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  ok_rc
+  eq "$(body_of PUT /accounts/acc1/access/apps/app3 | jq -c .allowed_idps)" '["idp-g","idp-otp"]'
+  eq "$(body_of PUT /accounts/acc1/access/apps/app2 | jq -c .allowed_idps)" '["idp-g"]'
+  eq "$(body_of PUT /accounts/acc1/access/policies/pol3 | jq -c '[.include[].login_method.id]')" '["idp-g","idp-otp"]'
+}
+
+test_add_without_mini_apps_makes_no_apps_host() {
+  ctl add alfred alfred@example.com
+  ok_rc
+  log_lacks "alfred-apps"
+  eq "$(senv alfred APPS_HOSTNAME)" ""
+}
+
+test_add_refuses_a_name_ending_in_apps() {
+  ctl add alfred-apps alfred@example.com
+  bad_rc
+  out_has "it may not end in -apps"
+  log_lacks "curl POST"
+}
+
+test_profiles_makes_the_apps_host_before_the_check_and_routes_it() {
+  added
+  mini_apps_config
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  ok_rc
+  eq "$(calls | tr '\n' ';')" "GET /zones/zone1/dns_records;POST /accounts/acc1/access/policies;POST /accounts/acc1/access/apps;POST /zones/zone1/dns_records;PUT /accounts/acc1/cfd_tunnel/tun1/configurations;PUT /accounts/acc1/access/apps/app1;PUT /accounts/acc1/access/apps/app2;PUT /accounts/acc1/access/policies/pol3;PUT /accounts/acc1/access/apps/app3;"
+  # check_stack renders the config with the audience in place.
+  (($(line_of "curl POST /zones/zone1/dns_records") < $(line_of "config --format json"))) || fail "checked before the apps host existed"
+  (($(line_of "curl PUT /accounts/acc1/access/apps/app3") < $(line_of "up -d --no-build"))) || fail "started before its routes"
+  eq "$(ingress)" "[$APPS_OWNER,$NOTIFS,$LANDING,$LOLLO_404,$APPS_ROUTE,$APPS_404,$LETTUCE_TAIL]"
+  eq "$(body_of PUT /accounts/acc1/access/policies/pol3 | jq -c '[.include, .require]')" '[[{"login_method":{"id":"idp-g"}}],null]'
+  # A second run finds it made and only routes it again.
+  : >"$T/calls.log"
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  ok_rc
+  log_lacks "curl POST"
+}
+
+test_profiles_dropping_mini_apps_keeps_the_apps_host_and_answers_404() {
+  with_mini_apps
+  ctl profiles alfred cloudflared
+  ok_rc
+  log_lacks "curl DELETE"
+  log_lacks "curl POST"
+  eq "$(ingress)" "[$LOLLO_404,$APPS_404,$LETTUCE_TAIL]"
+  eq "$(senv alfred CF_APPS_APP_ID)" app3
+}
+
+test_profiles_resumes_an_apps_host_cloudflare_refused() {
+  added
+  mini_apps_config
+  stub 'STUB_CF_FAIL="POST /accounts/acc1/access/apps"'
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  bad_rc
+  out_has "alfred: could not make its Mini Apps host"
+  eq "$(senv alfred CF_APPS_POLICY_ID)" pol3
+  eq "$(senv alfred CF_APPS_APP_ID)" ""
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  log_lacks "up -d"
+  : >"$T/stub.env"
+  : >"$T/calls.log"
+  ctl profiles alfred cloudflared,lollo-mini-apps
+  ok_rc
+  eq "$(calls | head -2 | tr '\n' ';')" "POST /accounts/acc1/access/apps;POST /zones/zone1/dns_records;"
+  eq "$(senv alfred CF_APPS_AUD)" aud3
+}
+
+test_apply_makes_the_apps_host_for_a_list_that_gains_the_profile() {
+  added
+  mini_apps_config
+  sed -i 's/^alfred .*/alfred alfred@example.com cloudflared,lollo-mini-apps/' "$D/stacks.conf"
+  ctl apply --yes
+  ok_rc
+  log_has "curl POST /accounts/acc1/access/policies"
+  eq "$(senv alfred CF_APPS_DNS_RECORD_ID)" rec3
+  (($(line_of "curl POST /zones/zone1/dns_records") < $(line_of "config --format json"))) || fail "checked before the apps host existed"
+}
+
+test_up_refuses_mini_apps_without_its_host_and_calls_no_cloudflare() {
+  added
+  mini_apps_config
+  # Its list edited by hand, then `up` without `apply`.
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,lollo-mini-apps/' "$D/stacks/alfred/stack.env"
+  sed -i 's/^alfred .*/alfred alfred@example.com cloudflared,lollo-mini-apps/' "$D/stacks.conf"
+  ctl up alfred
+  bad_rc
+  out_has "alfred: APPS_HOSTNAME is empty: Mini Apps has no host yet; run: lolloctl profiles alfred cloudflared,lollo-mini-apps"
+  log_lacks "curl "
+}
+
+test_remove_deletes_the_apps_host_in_reverse_order() {
+  with_mini_apps
+  ctl remove alfred <<<"alfred"
+  ok_rc
+  out_has "Its Mini Apps, their data and their sharing are deleted too"
+  eq "$(calls | tr '\n' ';')" "DELETE /zones/zone1/dns_records/rec1;DELETE /zones/zone1/dns_records/rec3;DELETE /zones/zone1/dns_records/rec2;DELETE /accounts/acc1/cfd_tunnel/tun1/connections;DELETE /accounts/acc1/cfd_tunnel/tun1;DELETE /accounts/acc1/access/apps/app3;DELETE /accounts/acc1/access/policies/pol3;DELETE /accounts/acc1/access/apps/app2;DELETE /accounts/acc1/access/apps/app1;DELETE /accounts/acc1/access/policies/pol1;"
+  local k
+  for k in CF_APPS_DNS_RECORD_ID CF_APPS_APP_ID CF_APPS_AUD CF_APPS_POLICY_ID; do
+    eq "$(senv alfred "$k")" ""
+  done
+}
+
+test_remove_keeps_an_apps_policy_it_could_not_delete() {
+  with_mini_apps
+  stub 'STUB_CF_FAIL="DELETE /accounts/acc1/access/policies/pol3"'
+  ctl remove alfred <<<"alfred"
+  ok_rc
+  out_has "Access policy pol3"
+  eq "$(senv alfred CF_APPS_POLICY_ID)" pol3
+  eq "$(senv alfred CF_APPS_APP_ID)" ""
+}
+
+test_deny_hosts_names_the_apps_host() {
+  with_mini_apps
+  ctl up alfred
+  ok_rc
+  log_has "docker-env LOLLO_DENY_HOSTS=alfred-apps.example.org,alfred-lollo.example.org,alfred.example.org,team.cloudflareaccess.com"
+}
+
+# The landing page links to Mini Apps' owner pages, a lollo page, while its
+# profile is on; the apps host stays after, and landing never learns it.
+test_up_gives_landing_mini_apps_as_a_lollo_page_only_with_the_profile() {
+  with_mini_apps
+  eq "$(senv alfred LOLLO_PROFILES)" lollo-mini-apps
+  printf 'LOLLO_APPS_ORIGIN=https://alfred-apps.example.org\n' >>"$D/stacks/alfred/stack.env"
+  ctl profiles alfred cloudflared
+  ok_rc
+  eq "$(senv alfred LOLLO_PROFILES)" ""
+  ! grep -q '^LOLLO_APPS_ORIGIN=' "$D/stacks/alfred/stack.env" || fail "an older build's LOLLO_APPS_ORIGIN stayed"
+  eq "$(senv alfred APPS_ORIGIN)" https://alfred-apps.example.org
+  ! grep -q 'APPS_ORIGIN' "$ROOT/compose/landing.yml" || fail "landing gets the apps origin"
+}
+
+test_check_accepts_the_hardened_mini_apps() {
+  with_mini_apps
+  ctl check alfred
+  ok_rc
+}
+
+test_check_mini_apps_refuses_a_service_that_loses_its_isolation() {
+  mini_apps_refused "del($MA)" "the lollo-mini-apps profile is on but lollo-mini-apps is not in the rendered config"
+  mini_apps_refused "del($MA.read_only)" "lollo-mini-apps must have read_only: true"
+  mini_apps_refused "$MA.cap_drop = [\"NET_RAW\"]" "lollo-mini-apps must drop all capabilities"
+  mini_apps_refused "$MA.network_mode = \"service:app-server\"" "lollo-mini-apps must not set network_mode"
+  mini_apps_refused "$MA.volumes += [{\"type\":\"bind\",\"source\":\"/srv\",\"target\":\"/srv\"}]" "lollo-mini-apps must not mount host paths"
+  mini_apps_refused "$MA.volumes += [{\"type\":\"volume\",\"source\":\"vault-data\",\"target\":\"/v\"}]" "lollo-mini-apps mount(s) the vault's volume"
+  mini_apps_refused "$MA.volumes = [{\"type\":\"volume\",\"source\":\"scratch\",\"target\":\"/data\"}]" "lollo-mini-apps may mount only its volume mini-apps-data"
+  mini_apps_refused "$MA.networks += {\"code-egress\":null}" "lollo-mini-apps must be on the default and agents networks only"
+  mini_apps_refused "$MA.networks = {\"default\":null}" "lollo-mini-apps must be on the default and agents networks only"
+}
+
+test_check_mini_apps_refuses_another_audience_or_origin() {
+  mini_apps_refused "$MA.environment.CF_ACCESS_AUD = \"\${CF_LOLLO_AUD}\"" "lollo-mini-apps must accept only the apps host's Access application"
+  mini_apps_refused "$MA.environment.CF_ACCESS_AUD = \"\${CF_ACCESS_AUD}\"" "lollo-mini-apps must accept only the apps host's Access application"
+  mini_apps_refused "$MA.environment.PUBLIC_ORIGIN = \"\${LOLLO_ORIGIN}\"" "lollo-mini-apps must have PUBLIC_ORIGIN = APPS_ORIGIN"
+  mini_apps_refused "$MA.environment.HTTPS_PROXY = \"http://lollo-pipelock:8888\"" "lollo-mini-apps must not get HTTPS_PROXY"
+  mini_apps_refused "$MA.environment.LOLLO_PROFILES = \"\${LOLLO_PROFILES}\"" "lollo-mini-apps must not get LOLLO_PROFILES"
+  # One audience for two hosts: a token from where agent-written code runs would open the lollo.
+  teardown
+  setup
+  with_mini_apps
+  sed -i 's/^CF_APPS_AUD=.*/CF_APPS_AUD=aud2/' "$D/stacks/alfred/stack.env"
+  ctl check alfred
+  bad_rc
+  out_has "CF_APPS_AUD must differ from CF_LOLLO_AUD and CF_ACCESS_AUD"
+}
+
+# The owner listener serves the lollo host: the lollo's audience and origin, never the apps host's.
+test_check_mini_apps_holds_its_owner_listener_to_the_lollo() {
+  mini_apps_refused "$MA.environment.OWNER_ACCESS_AUD = \"\${CF_APPS_AUD}\"" \
+    "lollo-mini-apps must accept only the lollo's Access application (OWNER_ACCESS_AUD = CF_LOLLO_AUD)"
+  mini_apps_refused "$MA.environment.OWNER_ACCESS_AUD = \"\${CF_ACCESS_AUD}\"" \
+    "lollo-mini-apps must accept only the lollo's Access application (OWNER_ACCESS_AUD = CF_LOLLO_AUD), never Lettuce's"
+  mini_apps_refused "del($MA.environment.OWNER_ACCESS_AUD)" "lollo-mini-apps must accept only the lollo's Access application"
+  mini_apps_refused "$MA.environment.OWNER_ORIGIN = \"\${APPS_ORIGIN}\"" \
+    "lollo-mini-apps must have OWNER_ORIGIN = LOLLO_ORIGIN, the lollo's own host"
+}
+
+test_check_refuses_the_apps_audience_on_a_lollo_page() {
+  with_mini_apps
+  vault_config
+  sed -i 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=cloudflared,lollo-mini-apps,lollo-vault/' "$D/stacks/alfred/stack.env"
+  sed -i 's/^alfred .*/alfred alfred@example.com cloudflared,lollo-mini-apps,lollo-vault/' "$D/stacks.conf"
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  config_edit '.services["lollo-vault"].environment.CF_ACCESS_AUD = "${CF_APPS_AUD}"'
+  ctl check alfred
+  bad_rc
+  out_has "lollo-vault must accept only the lollo's Access application"
+}
+
+test_check_refuses_another_service_on_the_mini_apps_volume_whatever_the_profiles() {
+  added
+  config_edit '.services.bff.volumes = [{"type":"volume","source":"mini-apps-data","target":"/x"}]'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: bff mount(s) Mini Apps' volume (every app's data); only lollo-mini-apps may"
+  teardown
+  setup
+  added
+  config_edit '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.volumes_from = ["lollo-mini-apps"]'
+  ctl check alfred
+  bad_rc
+  out_has "searxng from lollo-mini-apps"
 }
 
 # ── browser ─────────────────────────────────────────────────────────────────
@@ -1988,7 +2420,7 @@ test_check_refuses_volumes_from_the_browser_whatever_the_profiles() {
   config_edit '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.volumes_from = ["service:lollo-browser:ro"]'
   ctl check alfred
   bad_rc
-  out_has "volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the browser's data, the notification subscriptions or the code editor (searxng from lollo-browser)"
+  out_has "volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the Outlook session, Mini Apps, the browser's data, the notification subscriptions or the code editor (searxng from lollo-browser)"
 }
 
 test_check_refuses_sharing_the_browsers_network_namespace_whatever_the_profiles() {
@@ -2393,7 +2825,7 @@ test_compose_renders_the_notifications_service_with_either_sender_only() {
   added
   local list
   for list in cloudflared,lollo-vault cloudflared,lollo-pipelock,lollo-browser cloudflared,lollo-vault,lollo-pipelock,lollo-browser \
-    cloudflared,google,lollo-gmail-triggers cloudflared,lollo-news-radar; do
+    cloudflared,google,lollo-gmail-triggers cloudflared,lollo-news-radar cloudflared,lollo-mini-apps; do
     with_profiles "$list"
     ctl compose alfred config --services
     ok_rc
@@ -2432,12 +2864,17 @@ test_the_overlays_hand_each_notify_secret_only_to_its_holders() {
   grep -qxF '      NOTIFY_TOKEN: ${NOTIFY_TOKEN_GMAIL_TRIGGERS:-}' "$ROOT/compose/gmail-triggers.yml" || fail "Gmail triggers lacks its token"
   # shellcheck disable=SC2016 # the overlays' own text
   grep -qxF '      NOTIFY_TOKEN: ${NOTIFY_TOKEN_NEWS_RADAR:-}' "$ROOT/compose/news-radar.yml" || fail "News Radar lacks its token"
-  ! grep -qE 'VAPID' "$ROOT/compose/vault.yml" "$ROOT/compose/browser.yml" "$ROOT/compose/gmail-triggers.yml" "$ROOT/compose/news-radar.yml" ||
+  eq "$(grep -l 'NOTIFY_TOKEN_MINI_APPS' "$ROOT"/compose/*.yml | xargs -n1 basename | paste -sd' ')" "mini-apps.yml notifications.yml"
+  # shellcheck disable=SC2016 # the overlays' own text
+  grep -qxF '      NOTIFY_TOKEN: ${NOTIFY_TOKEN_MINI_APPS:-}' "$ROOT/compose/mini-apps.yml" || fail "Mini Apps lacks its token"
+  ! grep -qE 'VAPID' "$ROOT/compose/vault.yml" "$ROOT/compose/browser.yml" "$ROOT/compose/gmail-triggers.yml" "$ROOT/compose/news-radar.yml" \
+    "$ROOT/compose/mini-apps.yml" ||
     fail "a sender gets a VAPID key"
   local k
   for k in CF_ACCESS_AUD:CF_LOLLO_AUD PUBLIC_ORIGIN:LOLLO_ORIGIN LOLLO_VAPID_PUBLIC_KEY:LOLLO_VAPID_PUBLIC_KEY \
     LOLLO_VAPID_PRIVATE_KEY:LOLLO_VAPID_PRIVATE_KEY NOTIFY_TOKEN_VAULT:NOTIFY_TOKEN_VAULT NOTIFY_TOKEN_BROWSER:NOTIFY_TOKEN_BROWSER \
-    NOTIFY_TOKEN_GMAIL_TRIGGERS:NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR:NOTIFY_TOKEN_NEWS_RADAR; do
+    NOTIFY_TOKEN_GMAIL_TRIGGERS:NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR:NOTIFY_TOKEN_NEWS_RADAR \
+    NOTIFY_TOKEN_MINI_APPS:NOTIFY_TOKEN_MINI_APPS; do
     grep -qxF "      ${k%%:*}: \${${k#*:}:-}" "$ROOT/compose/notifications.yml" || fail "the service lacks ${k%%:*}"
   done
 }
@@ -2451,10 +2888,10 @@ test_add_gives_the_notifications_service_its_keys_and_tokens() {
   [[ $(senv alfred NOTIFY_TOKEN_BROWSER) =~ ^[0-9a-f]{64}$ ]] || fail "NOTIFY_TOKEN_BROWSER: $(senv alfred NOTIFY_TOKEN_BROWSER)"
   [[ $(senv alfred NOTIFY_TOKEN_VAULT) != "$(senv alfred NOTIFY_TOKEN_BROWSER)" ]] || fail "the senders share a token"
   local k
-  for k in NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR; do
+  for k in NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR NOTIFY_TOKEN_MINI_APPS; do
     [[ $(senv alfred "$k") =~ ^[0-9a-f]{64}$ ]] || fail "$k: $(senv alfred "$k")"
   done
-  eq "$(for k in VAULT BROWSER GMAIL_TRIGGERS NEWS_RADAR; do senv alfred "NOTIFY_TOKEN_$k"; echo; done | sort -u | grep -c .)" 4
+  eq "$(for k in VAULT BROWSER GMAIL_TRIGGERS NEWS_RADAR MINI_APPS; do senv alfred "NOTIFY_TOKEN_$k"; echo; done | sort -u | grep -c .)" 5
   eq "$(stat -c %a "$D/stacks/alfred/stack.env")" 600
   ctl add hal hal@example.com
   ok_rc
@@ -2466,7 +2903,7 @@ test_up_keeps_the_notify_keys_and_tokens() {
   added
   local k v=()
   local keys=(LOLLO_VAPID_PUBLIC_KEY LOLLO_VAPID_PRIVATE_KEY NOTIFY_TOKEN_VAULT NOTIFY_TOKEN_BROWSER
-    NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR)
+    NOTIFY_TOKEN_GMAIL_TRIGGERS NOTIFY_TOKEN_NEWS_RADAR NOTIFY_TOKEN_MINI_APPS)
   for k in "${keys[@]}"; do
     v+=("$(senv alfred "$k")")
   done
@@ -2773,6 +3210,18 @@ test_check_refuses_news_radar_holding_the_gmail_token() {
   out_has "alfred: app-server hold(s) NOTIFY_TOKEN_NEWS_RADAR; only lollo-notifications and lollo-news-radar may"
 }
 
+# Mini Apps is a sender too (access requests): holding the vault's token, it could pose as the vault.
+test_check_refuses_mini_apps_holding_another_senders_token() {
+  with_mini_apps
+  ctl check alfred
+  ok_rc
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  config_edit "$MA"'.environment.NOTIFY_TOKEN = "${NOTIFY_TOKEN_VAULT}"'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: lollo-mini-apps hold(s) NOTIFY_TOKEN_VAULT; only lollo-notifications and lollo-vault may"
+}
+
 test_check_refuses_the_lollo_vapid_private_key_outside_the_notifications_service() {
   local s
   for s in app-server lollo-vault landing; do
@@ -3022,7 +3471,7 @@ test_compose_ignores_the_callers_environment() {
   PUBLIC_ORIGIN=https://evil.example ctl up alfred
   ok_rc
   log_lacks "PUBLIC_ORIGIN=https://evil.example"
-  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
   log_lacks "pipelock-proxy.yml"
 }
 
@@ -3031,7 +3480,7 @@ test_compose_adds_the_proxy_overlay_only_with_pipelock() {
   with_pipelock
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
 }
 
 # The proxy overlay replaces the app-server's networks (agents and
@@ -3282,6 +3731,409 @@ test_up_all_starts_every_stack() {
   ok_rc
   log_has "-p lollo-alfred"
   log_has "-p lollo-hal"
+}
+
+# ── mail screen ─────────────────────────────────────────────────────────────
+# screen_refused JQ EXPECTED -> with Gmail triggers on and the rendered config
+# edited by the jq filter JQ, `check` fails and says EXPECTED (on a fresh
+# fixture, so a test may call it more than once)
+screen_refused() {
+  teardown
+  setup
+  added
+  with_triggers
+  config_edit "$1"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: $2"
+}
+
+# screen_key VALUE -> the mail screen's key file holds VALUE, mode 600
+screen_key() {
+  printf '%s\n' "$1" >"$D/.secrets/mail-screen-api-key"
+  chmod 600 "$D/.secrets/mail-screen-api-key"
+}
+
+# log_env_argv -> lolloctl's env, a wrapper in $T/bin, logs its arguments to
+# $T/env-argv.log, then runs the real one: `env NAME=value` would put a value
+# in a command line the docker stub never sees
+log_env_argv() {
+  local real
+  real=$(command -v env)
+  cat >"$T/bin/env" <<EOT
+#!/bin/sh
+printf '%s\n' "\$*" >>"$T/env-argv.log"
+exec "$real" "\$@"
+EOT
+  chmod +x "$T/bin/env"
+}
+
+# Compose starts the service with a caller's profile, and with no other: the
+# stub lists its services from compose/mail-screen.yml's profiles.
+test_compose_renders_the_mail_screen_with_a_caller_only() {
+  added
+  local list
+  for list in cloudflared,google,lollo-gmail-triggers cloudflared,lollo-outlook cloudflared,google,lollo-gmail-triggers,lollo-outlook cloudflared,google,lollo-gmail-triggers,lollo-vault,lollo-news-radar; do
+    with_profiles "$list"
+    ctl compose alfred config --services
+    ok_rc
+    eq "$(grep -cx lollo-mail-screen "$OUT")" 1
+  done
+  for list in cloudflared cloudflared,google cloudflared,lollo-vault,lollo-news-radar,lollo-pipelock,lollo-browser; do
+    with_profiles "$list"
+    ctl compose alfred config --services
+    ok_rc
+    ! grep -qx lollo-mail-screen "$OUT" || fail "lollo-mail-screen rendered with $list"
+  done
+}
+
+test_the_mail_screen_overlay_has_exactly_the_callers_profiles() {
+  local callers yml
+  callers=$(. "$ROOT/lib/common.sh" && for e in "${SCREEN_SOURCES[@]}"; do echo "${e#* }"; done | sort | paste -sd,)
+  yml=$(sed -n 's/^ *profiles: *\[\(.*\)\]/\1/p' "$ROOT/compose/mail-screen.yml" | tr -d '" ' | tr , '\n' | sort | paste -sd,)
+  [[ -n $callers ]] || fail "no SCREEN_SOURCES"
+  eq "$yml" "$callers"
+  eq "$(grep -c '^ *profiles:' "$ROOT/compose/mail-screen.yml")" 1
+}
+
+# The overlay as written: hardened, nothing kept, the default network only, the
+# image's own user, no page, and the model reachable on the Docker host.
+test_the_mail_screen_overlay_is_hardened_and_keeps_nothing() {
+  local y=$ROOT/compose/mail-screen.yml l
+  for l in '    read_only: true' '    cap_drop: [ALL]' '    security_opt: ["no-new-privileges:true"]' '    mem_limit: 256m' \
+    '    pids_limit: 64' '      - default' '      - "host.docker.internal:host-gateway"' '      - /tmp'; do
+    grep -qxF -- "$l" "$y" || fail "compose/mail-screen.yml lacks: $l"
+  done
+  ! grep -qE '^ *(volumes|user|ports|expose|network_mode|privileged|cap_add|devices|labels):' "$y" || fail "compose/mail-screen.yml gives it more"
+  eq "$(sed -n '/^ *networks:/,/^ *[a-z_]*:/p' "$y" | grep -c '^ *- ')" 1
+  ! grep -qE 'COMPOSE_PROFILES|LOLLO_PROFILES|CF_ACCESS|PUBLIC_ORIGIN|NOTIFY_TOKEN|LOLLO_EXECUTOR_TOKEN' "$y" || fail "compose/mail-screen.yml passes more"
+  # shellcheck disable=SC2016 # the overlay's own text
+  grep -qF 'image: ${LOLLO_IMAGE_MAIL_SCREEN:-lollo-mail-screen:local}' "$y" || fail "no image variable"
+  ! grep -qF 'lollo-mail-screen' "$ROOT/lib/cloudflare.sh" "$ROOT/compose/landing.yml" || fail "the lollo host routes or lists the mail screen"
+}
+
+# What each overlay hands over: each caller's token only to it and the
+# service, the key only to the service, and Gmail triggers the service's URL.
+test_the_overlays_hand_each_screen_secret_only_to_its_holders() {
+  eq "$(grep -l 'SCREEN_TOKEN_GMAIL_TRIGGERS' "$ROOT"/compose/*.yml | xargs -n1 basename | paste -sd' ')" "gmail-triggers.yml mail-screen.yml"
+  eq "$(grep -l 'SCREEN_TOKEN_OUTLOOK' "$ROOT"/compose/*.yml | xargs -n1 basename | paste -sd' ')" "mail-screen.yml outlook.yml"
+  eq "$(grep -l 'MAIL_SCREEN_' "$ROOT"/compose/*.yml | xargs -n1 basename | paste -sd' ')" "mail-screen.yml"
+  # shellcheck disable=SC2016 # the overlays' own text
+  grep -qxF '      SCREEN_TOKEN: ${SCREEN_TOKEN_GMAIL_TRIGGERS:-}' "$ROOT/compose/gmail-triggers.yml" || fail "Gmail triggers lacks its token"
+  grep -qxF '      SCREEN_URL: http://lollo-mail-screen:8000' "$ROOT/compose/gmail-triggers.yml" || fail "Gmail triggers lacks the URL"
+  # shellcheck disable=SC2016 # the overlays' own text
+  grep -qxF '      SCREEN_TOKEN: ${SCREEN_TOKEN_OUTLOOK:-}' "$ROOT/compose/outlook.yml" || fail "Outlook lacks its token"
+  grep -qxF '      SCREEN_URL: http://lollo-mail-screen:8000' "$ROOT/compose/outlook.yml" || fail "Outlook lacks the URL"
+  local k
+  for k in SCREEN_TOKEN_GMAIL_TRIGGERS SCREEN_TOKEN_OUTLOOK MAIL_SCREEN_URL MAIL_SCREEN_MODEL MAIL_SCREEN_API_KEY; do
+    grep -qxF "      $k: \${$k:-}" "$ROOT/compose/mail-screen.yml" || fail "the service lacks $k"
+  done
+  # shellcheck disable=SC2016 # the overlay's own text
+  grep -qxF '      MAIL_SCREEN_DAILY_CAP: ${MAIL_SCREEN_DAILY_CAP:-500}' "$ROOT/compose/mail-screen.yml" || fail "the service lacks its cap"
+}
+
+test_check_accepts_the_mail_screen_as_rendered() {
+  added
+  with_triggers
+  ctl check alfred
+  ok_rc
+  printf 'MAIL_SCREEN_URL=http://host.docker.internal:8000/v1\nMAIL_SCREEN_MODEL=local/judge-1\n' >>"$D/config.env"
+  echo 'MAIL_SCREEN_DAILY_CAP=40' >>"$D/stacks/alfred/stack.env"
+  screen_key sk-test-0123456789
+  ctl check alfred
+  ok_rc
+}
+
+# Made once per stack by add and up, whatever the profiles, never rotated; a
+# stack from before the screen gets its token on its first up.
+test_up_makes_the_screen_token_once() {
+  ctl add alfred alfred@example.com
+  ok_rc
+  local t
+  t=$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)
+  [[ $t =~ ^[0-9a-f]{64}$ ]] || fail "add made no token: $t"
+  ctl up alfred
+  ok_rc
+  eq "$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)" "$t"
+  ctl add hal hal@example.com
+  ok_rc
+  [[ $(senv hal SCREEN_TOKEN_GMAIL_TRIGGERS) =~ ^[0-9a-f]{64}$ && $(senv hal SCREEN_TOKEN_GMAIL_TRIGGERS) != "$t" ]] ||
+    fail "hal's token: $(senv hal SCREEN_TOKEN_GMAIL_TRIGGERS)"
+  with_triggers
+  sed -i '/^SCREEN_TOKEN_/d' "$D/stacks/alfred/stack.env"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: SCREEN_TOKEN_GMAIL_TRIGGERS is empty (run: lolloctl up alfred, which makes it once)"
+  ctl up alfred
+  ok_rc
+  t=$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)
+  [[ $t =~ ^[0-9a-f]{64}$ ]] || fail "up made no token: $t"
+  eq "$(grep -c '^SCREEN_TOKEN_GMAIL_TRIGGERS=' "$D/stacks/alfred/stack.env")" 1
+  [[ $t != "$(senv alfred NOTIFY_TOKEN_GMAIL_TRIGGERS)" && $t != "$(senv alfred LOLLO_EXECUTOR_TOKEN)" ]] || fail "the token is another's"
+  ctl up alfred
+  ok_rc
+  eq "$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)" "$t"
+  eq "$(stat -c %a "$D/stacks/alfred/stack.env")" 600
+  ctl check alfred
+  ok_rc
+}
+
+test_profiles_gives_an_older_stack_the_screen_token_before_checking() {
+  added
+  sed -i '/^SCREEN_TOKEN_/d' "$D/stacks/alfred/stack.env"
+  triggers_config
+  ctl profiles cloudflared,google,lollo-gmail-triggers
+  ok_rc
+  [[ $(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS) =~ ^[0-9a-f]{64}$ ]] || fail "no screen token"
+}
+
+# The settings come from config.env, a stack's own stack.env overriding them,
+# and reach Compose in its environment, lolloctl's values beating stack.env's
+# and the caller's shell.
+test_compose_passes_the_mail_screen_settings_stack_over_config() {
+  added
+  printf 'MAIL_SCREEN_URL=https://llm.example.com/v1\nMAIL_SCREEN_MODEL=judge-a\nMAIL_SCREEN_DAILY_CAP=300\n' >>"$D/config.env"
+  echo 'MAIL_SCREEN_MODEL=judge-b' >>"$D/stacks/alfred/stack.env"
+  MAIL_SCREEN_URL=https://evil.example MAIL_SCREEN_API_KEY=evil-key-123456 ctl compose alfred ps
+  ok_rc
+  grep -qxF 'MAIL_SCREEN_URL=https://llm.example.com/v1' "$T/compose-env.log" || fail "no URL: $(cat "$T/compose-env.log")"
+  grep -qxF 'MAIL_SCREEN_MODEL=judge-b' "$T/compose-env.log" || fail "not the stack's model: $(cat "$T/compose-env.log")"
+  grep -qxF 'MAIL_SCREEN_DAILY_CAP=300' "$T/compose-env.log" || fail "no cap"
+  ! grep -q 'evil' "$T/compose-env.log" || fail "the caller's shell reached Compose"
+  ! grep -q '^MAIL_SCREEN_API_KEY=' "$T/compose-env.log" || fail "a key without its file"
+}
+
+# The key goes from its file to Compose's environment: never in a command line
+# (docker's, env's or jq's), never into stack.env or config.env; and it renders
+# into the service only.
+test_the_screen_key_never_reaches_argv() {
+  local key=sk-screen-0123456789abcdef
+  added
+  with_triggers
+  screen_key "$key"
+  log_jq_argv
+  log_env_argv
+  ctl up alfred
+  ok_rc
+  ctl check alfred
+  ok_rc
+  ctl compose alfred config --format json
+  ok_rc
+  eq "$(jq -r "$SC.environment.MAIL_SCREEN_API_KEY" "$OUT")" "$key"
+  grep -qxF "MAIL_SCREEN_API_KEY=$key" "$T/compose-env.log" || fail "the key did not reach Compose's environment"
+  [[ -s $T/jq-argv.log ]] || fail "jq's arguments were not logged"
+  local f
+  for f in "$T/calls.log" "$T/argv.log" "$T/jq-argv.log" "$D/config.env" "$D/stacks/alfred/stack.env"; do
+    ! grep -qF -- "$key" "$f" || fail "the key is in $f"
+  done
+  [[ ! -f $T/env-argv.log ]] || ! grep -qF -- "$key" "$T/env-argv.log" || fail "the key is in env's arguments"
+}
+
+test_check_refuses_mail_screen_missing() {
+  screen_refused "del($SC)" \
+    "the lollo-gmail-triggers profile is on but lollo-mail-screen is not in the rendered config (compose/mail-screen.yml)"
+}
+
+test_check_refuses_mail_screen_not_hardened() {
+  screen_refused "del($SC.read_only)" "lollo-mail-screen must have read_only: true"
+  screen_refused "$SC.cap_drop = [\"NET_RAW\"]" "lollo-mail-screen must drop all capabilities"
+  screen_refused "$SC.cap_add = [\"NET_ADMIN\"]" "lollo-mail-screen must not set cap_add"
+  screen_refused "$SC.privileged = true" "lollo-mail-screen must not set privileged"
+  screen_refused "$SC.network_mode = \"service:app-server\"" "lollo-mail-screen must not set network_mode"
+  screen_refused "$SC.volumes_from = [\"searxng\"]" "lollo-mail-screen must not set volumes_from"
+  screen_refused "$SC.security_opt = []" "lollo-mail-screen must have no-new-privileges (compose/mail-screen.yml)"
+  screen_refused "del($SC.mem_limit)" "lollo-mail-screen must have a mem_limit and a pids_limit (compose/mail-screen.yml)"
+  screen_refused "del($SC.pids_limit)" "lollo-mail-screen must have a mem_limit and a pids_limit (compose/mail-screen.yml)"
+}
+
+test_check_refuses_mail_screen_as_root() {
+  local u
+  for u in 0 root 0:0 root:root; do
+    screen_refused "$SC.user = \"$u\"" "lollo-mail-screen must run as its image's non-root user (compose/mail-screen.yml)"
+  done
+}
+
+test_check_refuses_mail_screen_on_another_network() {
+  screen_refused "$SC.networks.agents = null" "lollo-mail-screen must be on the default network only (compose/mail-screen.yml)"
+  screen_refused "$SC.networks = {\"browser\": null}" "lollo-mail-screen must be on the default network only"
+}
+
+test_check_refuses_mail_screen_with_a_mount() {
+  screen_refused "$SC.volumes = [{\"type\":\"bind\",\"source\":\"/srv\",\"target\":\"/srv\"}]" "lollo-mail-screen must not mount host paths"
+  screen_refused "$SC.volumes = [{\"type\":\"volume\",\"source\":\"scratch\",\"target\":\"/data\"}]" \
+    "lollo-mail-screen must not mount anything; it keeps no mail (compose/mail-screen.yml)"
+}
+
+test_check_refuses_mail_screen_with_the_profile_lists() {
+  local k
+  for k in COMPOSE_PROFILES LOLLO_PROFILES; do
+    screen_refused "$SC.environment.$k = \"lollo-gmail-triggers\"" \
+      "lollo-mail-screen must not get COMPOSE_PROFILES or LOLLO_PROFILES; a profile change would recreate it"
+  done
+}
+
+test_check_refuses_mail_screen_a_caller_named_after_it() {
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  screen_refused "$SC.environment.SCREEN_TOKEN_MAIL_SCREEN = \"\${SCREEN_TOKEN_GMAIL_TRIGGERS}\"" \
+    "lollo-mail-screen must not get SCREEN_TOKEN_MAIL_SCREEN; no caller may be named after the service"
+}
+
+test_check_refuses_mail_screen_a_malformed_token() {
+  local v
+  for v in short "$(printf 'A%.0s' {1..64})" "$(printf 'a%.0s' {1..63})" "$(printf 'a%.0s' {1..65})"; do
+    teardown; setup
+    added
+    sed -i "s/^SCREEN_TOKEN_GMAIL_TRIGGERS=.*/SCREEN_TOKEN_GMAIL_TRIGGERS=$v/" "$D/stacks/alfred/stack.env"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: SCREEN_TOKEN_GMAIL_TRIGGERS must be 64 lowercase hex characters (delete the line and run: lolloctl up alfred)"
+  done
+}
+
+# Whatever the profiles: each token has one use.
+test_check_refuses_mail_screen_a_token_equal_to_another() {
+  added
+  sed -i "s/^SCREEN_TOKEN_GMAIL_TRIGGERS=.*/SCREEN_TOKEN_GMAIL_TRIGGERS=$(senv alfred LOLLO_EXECUTOR_TOKEN)/" "$D/stacks/alfred/stack.env"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: SCREEN_TOKEN_GMAIL_TRIGGERS must differ from LOLLO_EXECUTOR_TOKEN, which agents can read"
+  local k
+  for k in VAULT BROWSER GMAIL_TRIGGERS NEWS_RADAR; do
+    teardown; setup
+    added
+    sed -i "s/^SCREEN_TOKEN_GMAIL_TRIGGERS=.*/SCREEN_TOKEN_GMAIL_TRIGGERS=$(senv alfred "NOTIFY_TOKEN_$k")/" "$D/stacks/alfred/stack.env"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: SCREEN_TOKEN_GMAIL_TRIGGERS must differ from NOTIFY_TOKEN_$k; each token has one use"
+  done
+}
+
+test_check_refuses_mail_screen_equal_caller_tokens() {
+  added
+  sed -i "s/^SCREEN_TOKEN_OUTLOOK=.*/SCREEN_TOKEN_OUTLOOK=$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)/" "$D/stacks/alfred/stack.env"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: SCREEN_TOKEN_OUTLOOK and SCREEN_TOKEN_GMAIL_TRIGGERS are equal; each caller needs its own"
+}
+
+# Whatever the profiles: a token in the app-server would let agents screen as
+# Gmail triggers, on the stack's model budget.
+test_check_refuses_mail_screen_a_token_outside_its_holders_whatever_the_profiles() {
+  local c svc edit
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  for c in \
+    'app-server|.services["app-server"].environment.SCREEN_TOKEN = "${SCREEN_TOKEN_GMAIL_TRIGGERS}"' \
+    'bff|.services.bff.command = ["--token", "${SCREEN_TOKEN_GMAIL_TRIGGERS}"]' \
+    'landing|.services.landing = {"environment": {"X": "Bearer ${SCREEN_TOKEN_GMAIL_TRIGGERS}"}}' \
+    'lollo-news-radar|.services["lollo-news-radar"] = {"labels": {"t": "${SCREEN_TOKEN_GMAIL_TRIGGERS}"}}'; do
+    IFS='|' read -r svc edit <<<"$c"
+    teardown; setup
+    added
+    config_edit "$edit"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: $svc hold(s) SCREEN_TOKEN_GMAIL_TRIGGERS; only lollo-mail-screen and lollo-gmail-triggers may"
+  done
+}
+
+# Each caller has its own: Outlook's token in Gmail triggers is refused too.
+test_check_refuses_mail_screen_outlooks_token_outside_its_holders() {
+  local svc
+  for svc in app-server bff lollo-gmail-triggers; do
+    teardown; setup
+    added
+    # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+    config_edit '.services["'"$svc"'"].environment.SCREEN_TOKEN = "${SCREEN_TOKEN_OUTLOOK}"'
+    ctl check alfred
+    bad_rc
+    out_has "alfred: $svc hold(s) SCREEN_TOKEN_OUTLOOK; only lollo-mail-screen and lollo-outlook may"
+  done
+}
+
+# A stack from before Outlook's screening gets its token on the next up, and the
+# one it had stays.
+test_up_gives_an_older_stack_outlooks_screen_token_once() {
+  added
+  with_outlook
+  local gt t
+  gt=$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)
+  sed -i '/^SCREEN_TOKEN_OUTLOOK=/d' "$D/stacks/alfred/stack.env"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: SCREEN_TOKEN_OUTLOOK is empty (run: lolloctl up alfred, which makes it once)"
+  ctl up alfred
+  ok_rc
+  t=$(senv alfred SCREEN_TOKEN_OUTLOOK)
+  [[ $t =~ ^[0-9a-f]{64}$ && $t != "$gt" ]] || fail "up made no token of its own: $t"
+  eq "$(senv alfred SCREEN_TOKEN_GMAIL_TRIGGERS)" "$gt"
+  ctl up alfred
+  ok_rc
+  eq "$(senv alfred SCREEN_TOKEN_OUTLOOK)" "$t"
+}
+
+test_check_refuses_outlook_without_the_mail_screen() {
+  outlook_refused "del($SC)" \
+    "the lollo-outlook profile is on but lollo-mail-screen is not in the rendered config (compose/mail-screen.yml)"
+}
+
+# The key, by name in any other service's environment, or by value anywhere
+# in its config, whatever the profiles.
+test_check_refuses_mail_screen_a_key_in_another_service() {
+  local s
+  for s in app-server lollo-gmail-triggers; do
+    # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+    screen_refused ".services[\"$s\"].environment.MAIL_SCREEN_API_KEY = \"\${MAIL_SCREEN_API_KEY}\"" \
+      "$s get(s) MAIL_SCREEN_API_KEY; only lollo-mail-screen may"
+  done
+  teardown; setup
+  added
+  screen_key sk-screen-0123456789abcdef
+  # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
+  config_edit '.services.bff.environment = {"OPENAI_API_KEY": "${MAIL_SCREEN_API_KEY}"}'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: bff hold(s) the mail screen's model key; only lollo-mail-screen may"
+}
+
+test_check_refuses_mail_screen_a_key_file_others_can_read() {
+  added
+  with_triggers
+  screen_key sk-screen-0123456789abcdef
+  chmod 644 "$D/.secrets/mail-screen-api-key"
+  ctl check alfred
+  bad_rc
+  out_has "the mail screen's key file must be mode 600 (chmod 600 $D/.secrets/mail-screen-api-key)"
+  teardown; setup
+  added
+  with_triggers
+  screen_key 'two words'
+  ctl check alfred
+  bad_rc
+  out_has "$D/.secrets/mail-screen-api-key must hold the key alone, on one line, without spaces"
+}
+
+test_check_refuses_mail_screen_bad_settings() {
+  local c k v
+  for c in 'MAIL_SCREEN_URL|ftp://x.example|must be an http:// or https:// URL' \
+    'MAIL_SCREEN_URL|host.docker.internal:8000|must be an http:// or https:// URL' \
+    'MAIL_SCREEN_MODEL|two words|must be a model name without spaces' \
+    'MAIL_SCREEN_DAILY_CAP|0|must be a whole number from 1' \
+    'MAIL_SCREEN_DAILY_CAP|lots|must be a whole number from 1'; do
+    IFS='|' read -r k v c <<<"$c"
+    teardown; setup
+    added
+    with_triggers
+    echo "$k=$v" >>"$D/stacks/alfred/stack.env"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: $k $c"
+  done
+  # A setting only matters with a caller on.
+  teardown; setup
+  added
+  echo 'MAIL_SCREEN_DAILY_CAP=lots' >>"$D/config.env"
+  ctl check alfred
+  ok_rc
 }
 
 # ── users ────────────────────────────────────────────────────────────────────
@@ -6333,7 +7185,7 @@ test_backup_skips_a_vault_that_does_not_exist() {
 
 test_backup_includes_the_receipts() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data lollo-alfred_mini-apps-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "docker volume inspect lollo-alfred_pipelock-data"
@@ -6344,7 +7196,7 @@ test_backup_includes_the_receipts() {
 # The browser's own pipelock keeps its receipts on a volume of its own.
 test_backup_includes_the_browsers_receipts() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data lollo-alfred_mini-apps-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "-v lollo-alfred_browser-pipelock-data:/src/browser-pipelock:ro -v $B/alfred/.partial-"
@@ -6352,7 +7204,7 @@ test_backup_includes_the_browsers_receipts() {
 
 test_backup_skips_receipts_that_do_not_exist() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_pipelock-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_pipelock-data lollo-alfred_browser-pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data lollo-alfred_mini-apps-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "-v lollo-alfred_vault-data:/src/vault:ro -v $B/alfred/.partial-"
@@ -6361,7 +7213,7 @@ test_backup_skips_receipts_that_do_not_exist() {
 
 test_backup_includes_the_news_radar() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_notifications-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_notifications-data lollo-alfred_mini-apps-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "docker volume inspect lollo-alfred_news-radar-data"
@@ -6371,7 +7223,7 @@ test_backup_includes_the_news_radar() {
 # The subscriptions are copied, read-only, so a restored stack still reaches its devices.
 test_backup_includes_the_notification_subscriptions() {
   backed
-  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data'"
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_mini-apps-data'"
   ctl backup alfred "$B"
   ok_rc
   log_has "docker volume inspect lollo-alfred_notifications-data"
@@ -6384,6 +7236,24 @@ test_backup_skips_notification_subscriptions_that_do_not_exist() {
   ctl backup alfred "$B"
   ok_rc
   log_lacks "/src/notifications"
+}
+
+# Every app's versions, data and snapshots, so a restored stack keeps them.
+test_backup_includes_mini_apps() {
+  backed
+  stub "STUB_VOLUMES_MISSING='lollo-alfred_vault-data lollo-alfred_pipelock-data lollo-alfred_news-radar-data lollo-alfred_notifications-data'"
+  ctl backup alfred "$B"
+  ok_rc
+  log_has "docker volume inspect lollo-alfred_mini-apps-data"
+  log_has "-v lollo-alfred_mini-apps-data:/src/mini-apps:ro -v $B/alfred/.partial-"
+}
+
+test_backup_skips_mini_apps_that_do_not_exist() {
+  backed
+  stub STUB_VOLUMES_MISSING=lollo-alfred_mini-apps-data
+  ctl backup alfred "$B"
+  ok_rc
+  log_lacks "/src/mini-apps"
 }
 
 test_backup_skips_a_news_radar_that_does_not_exist() {
@@ -7080,7 +7950,7 @@ test_compose_adds_the_doc_tools_overlay_and_its_values_only_with_the_profile() {
   with_docs
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
   log_has "docker-env DOC_TOOLS_NETWORK=lollo-doc-tools-alfred DOC_TOOLS_VOLUME=lollo-doc-tools-$(docs_tag)"
   grep -q '^DOC_TOOLS' "$D/stacks/alfred/stack.env" && fail "doc-tools values written to stack.env"
   true
@@ -7096,7 +7966,7 @@ test_up_with_doc_tools_builds_creates_and_connects_before_reporting() {
   log_has "docker network create --internal --label lollo.doc-tools.stack=alfred lollo-doc-tools-alfred"
   log_has "docker network connect --alias gotenberg lollo-doc-tools-alfred gotenberg-id"
   # The network exists before the app-server joins it, and Gotenberg joins after.
-  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
+  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
     fail "the network was created after compose up"
   (($(line_of "-p lollo_shared") > $(line_of "up -d --no-build --pull missing --remove-orphans"))) || fail "gotenberg started before the stack"
 }
@@ -7715,7 +8585,7 @@ test_mcp_needs_the_doc_tools_or_the_vault_profile() {
   added
   ctl mcp alfred
   bad_rc
-  out_has "the lollo-doc-tools, lollo-vault, lollo-news-radar and lollo-browser profiles are all off for alfred; turn one on first, e.g.: lolloctl profiles cloudflared,search,lollo-doc-tools"
+  out_has "the lollo-doc-tools, lollo-vault, lollo-news-radar, lollo-outlook, lollo-browser and lollo-mini-apps profiles are all off for alfred; turn one on first, e.g.: lolloctl profiles cloudflared,search,lollo-doc-tools"
   log_lacks "node --input-type=module"
   ctl mcp all
   bad_rc
@@ -7733,7 +8603,7 @@ test_mcp_all_registers_each_stacks_own_groups() {
   mcp_answer '{"added":["vault"],"present":[],"conflicts":[],"removed":[],"attempts":1}'
   ctl mcp all
   ok_rc
-  out_has "alfred: none of the lollo-doc-tools, lollo-vault, lollo-news-radar and lollo-browser profiles is on; nothing to register"
+  out_has "alfred: none of the lollo-doc-tools, lollo-vault, lollo-news-radar, lollo-outlook, lollo-browser and lollo-mini-apps profiles is on; nothing to register"
   grep -q "^docker compose -p lollo-hal .*$VAULT_ADD" "$T/calls.log" || fail "hal's vault not registered"
   ! grep -q "^docker compose -p lollo-alfred .*node --input-type=module" "$T/calls.log" || fail "something registered on alfred"
   eq "$(senv hal VAULT_MCP_REGISTERED)" 1
@@ -7835,6 +8705,24 @@ test_mcp_registers_the_vault_with_its_profile() {
   eq "$(senv alfred VAULT_MCP_REGISTERED)" 1
   eq "$(senv alfred DOC_TOOLS_MCP_REGISTERED)" ""
   (($(line_of "restart --no-deps bff") > $(line_of "$VAULT_ADD"))) || fail "the BFF restarted before the change"
+}
+
+OUTLOOK_ADD="exec -T app-server node --input-type=module - add /root/.letta/mcp-home/.letta/settings.json outlook"
+
+test_mcp_registers_outlook_with_its_profile() {
+  added
+  with_outlook
+  mcp_answer '{"added":["outlook"],"present":[],"conflicts":[],"removed":[],"attempts":1}'
+  ctl mcp alfred
+  ok_rc
+  log_has "$OUTLOOK_ADD"
+  log_lacks "$VAULT_ADD"
+  log_lacks "$MCP_ADD"
+  grep -q 'lollo-outlook:8000/mcp' "$T/exec-stdin.log" || fail "the script was not streamed"
+  out_has "alfred: added outlook to Settings -> MCP"
+  eq "$(senv alfred OUTLOOK_MCP_REGISTERED)" 1
+  eq "$(senv alfred VAULT_MCP_REGISTERED)" ""
+  (($(line_of "restart --no-deps bff") > $(line_of "$OUTLOOK_ADD"))) || fail "the BFF restarted before the change"
 }
 
 test_mcp_registers_both_and_restarts_the_bff_once() {
@@ -8036,6 +8924,32 @@ test_up_removes_the_browsers_server_when_its_profile_is_off() {
   ok_rc
   log_has "$BROWSER_REMOVE"
   eq "$(senv alfred BROWSER_MCP_REGISTERED)" ""
+}
+
+MINI_APPS_ADD="exec -T app-server node --input-type=module - add /root/.letta/mcp-home/.letta/settings.json mini-apps"
+MINI_APPS_REMOVE="exec -T app-server node --input-type=module - remove /root/.letta/mcp-home/.letta/settings.json mini-apps"
+
+test_mcp_registers_mini_apps_with_its_profile() {
+  with_mini_apps
+  mcp_answer '{"added":["mini-apps"],"present":[],"conflicts":[],"removed":[],"attempts":1}'
+  ctl mcp alfred
+  ok_rc
+  log_has "$MINI_APPS_ADD"
+  log_lacks "$VAULT_ADD"
+  out_has "alfred: added mini-apps to Settings -> MCP"
+  eq "$(senv alfred MINI_APPS_MCP_REGISTERED)" 1
+  (($(line_of "restart --no-deps bff") > $(line_of "$MINI_APPS_ADD"))) || fail "the BFF restarted before the change"
+}
+
+test_profiles_dropping_mini_apps_removes_its_server() {
+  with_mini_apps
+  echo "MINI_APPS_MCP_REGISTERED=1" >>"$D/stacks/alfred/stack.env"
+  mcp_answer '{"added":[],"present":[],"conflicts":[],"removed":["mini-apps"],"attempts":1}'
+  ctl profiles alfred cloudflared
+  ok_rc
+  log_has "$MINI_APPS_REMOVE"
+  out_has "alfred: removed mini-apps from Settings -> MCP (the lollo-mini-apps profile is off)"
+  eq "$(senv alfred MINI_APPS_MCP_REGISTERED)" ""
 }
 
 test_mcp_failures_fail_at_the_end_without_a_mark() {
@@ -8323,7 +9237,7 @@ test_compose_always_merges_the_code_editor_overlay() {
   added
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml --env-file"
 }
 
 test_profiles_routes_the_code_editor_and_lists_it_on_the_landing_page() {
@@ -10123,7 +11037,7 @@ test_wrapper_self_upgrade_runs_the_new_wrapper_with_the_same_bash() {
 post_upgrade_fixture() {
   local f
   for f in scripts/renovate-post-upgrade.sh .github/workflows/ci.yml code-server/editor/Dockerfile \
-    doc-tools/Dockerfile doc-tools/requirements.lock doc-tools/pyproject.toml pipelock/Dockerfile; do
+    doc-tools/Dockerfile doc-tools/requirements.lock doc-tools/pyproject.toml pipelock/Dockerfile mini-apps/Dockerfile; do
     mkdir -p "$H/${f%/*}"
     cp "$ROOT/$f" "$H/$f"
   done
@@ -10321,6 +11235,52 @@ test_post_upgrade_doc_tools_lock_keeps_the_lock_when_compiling_fails() {
   post_upgrade doc-tools-lock
   bad_rc
   kept_as_they_were doc-tools/requirements.lock
+}
+
+# npm_version PACKAGE VERSION INTEGRITY -> what the registry answers for that version
+npm_version() {
+  mkdir -p "$T/npm"
+  jq -cn --arg n "$1" --arg v "$2" --arg i "$3" '{name: $n, version: $v, dist: {integrity: $i, shasum: "0"}}' >"$T/npm/$1_$2.json"
+}
+# sri HEX -> HEX as a sha512- integrity string
+sri() { printf 'sha512-%s' "$(printf '%s' "$1" | sed 's/../\\x&/g' | xargs -0 printf '%b' | base64 -w0)"; }
+HEX512_A=$(printf 'a%.0s' {1..128})
+HEX512_B=$(printf '0123456789abcdef%.0s' {1..8})
+
+test_post_upgrade_mini_apps_libs_takes_the_registrys_sha512() {
+  post_upgrade_fixture
+  bump mini-apps/Dockerfile HTM_VERSION 3.2.0
+  bump mini-apps/Dockerfile CHARTJS_VERSION 4.7.0
+  npm_version htm 3.2.0 "$(sri "$HEX512_A")"
+  npm_version chart.js 4.7.0 "$(sri "$HEX512_B")"
+  post_upgrade mini-apps-libs
+  ok_rc
+  eq "$(pin mini-apps/Dockerfile HTM_SHA512)" "$HEX512_A"
+  eq "$(pin mini-apps/Dockerfile CHARTJS_SHA512)" "$HEX512_B"
+  log_has "curl-get https://registry.npmjs.org/htm/3.2.0"
+  log_has "curl-get https://registry.npmjs.org/chart.js/4.7.0"
+}
+
+test_post_upgrade_mini_apps_libs_writes_nothing_without_a_sha512() {
+  post_upgrade_fixture
+  bump mini-apps/Dockerfile CHARTJS_VERSION 4.7.0
+  keep mini-apps/Dockerfile
+  npm_version htm 3.1.1 "$(sri "$HEX512_A")"
+  npm_version chart.js 4.7.0 "sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+  post_upgrade mini-apps-libs
+  bad_rc
+  out_has "chart.js 4.7.0 has no SHA-512 in the npm registry"
+  kept_as_they_were mini-apps/Dockerfile
+  # A version the registry does not have.
+  rm "$T/npm/chart.js_4.7.0.json"
+  post_upgrade mini-apps-libs
+  bad_rc
+  out_has "cannot read chart.js 4.7.0 from the npm registry"
+  kept_as_they_were mini-apps/Dockerfile
+  bump mini-apps/Dockerfile HTM_VERSION "3.1.1;x"
+  post_upgrade mini-apps-libs
+  bad_rc
+  out_has "HTM_VERSION in mini-apps/Dockerfile is not a version"
 }
 
 test_post_upgrade_refuses_an_unknown_kind() {

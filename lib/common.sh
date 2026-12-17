@@ -156,6 +156,8 @@ config_file() { printf '%s/config.env' "$LOLLO_DATA"; }
 upstream_root() { printf '%s/upstream' "$LOLLO_DATA"; }
 upstream_dir() { printf '%s/%s' "$(upstream_root)" "$(cfg LETTUCE_REF)"; }
 token_file() { printf '%s/.secrets/cloudflare-api-token' "$LOLLO_DATA"; }
+# The mail screen's model key, beside the Cloudflare token (mail_screen_key).
+mail_screen_key_file() { printf '%s/.secrets/mail-screen-api-key' "$LOLLO_DATA"; }
 stack_dir() { printf '%s/stacks/%s' "$LOLLO_DATA" "$1"; }
 stack_env() { printf '%s/stacks/%s/stack.env' "$LOLLO_DATA" "$1"; }
 stacks_conf() { printf '%s/stacks.conf' "$LOLLO_DATA"; }
@@ -658,8 +660,9 @@ expand_targets() {
 }
 
 # ── compose ──────────────────────────────────────────────────────────────────
-# compose NAME ARGS... -> docker compose for one stack. `env -i` keeps variables
-# exported in the caller's shell from overriding stack.env, and the explicit
+# compose NAME ARGS... -> docker compose for one stack. An environment of
+# compose_env's own (like `env -i`) keeps variables exported in the caller's
+# shell from overriding stack.env, and the explicit
 # --env-file stops Compose from reading any upstream/docker/.env.
 compose() { compose_env "$(stack_env "$1")" "$@"; }
 
@@ -745,8 +748,9 @@ DENY_HOST_RE='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
 DENY_HOSTS_MAX=500
 
 # stack_hosts ENV_FILE -> the stack's Lettuce host (PUBLIC_ORIGIN's), its lollo
-# host (LOLLO_HOSTNAME) and its Access team domain (<CF_ACCESS_TEAM_DOMAIN>
-# .cloudflareaccess.com), lower case, one per line; a value it lacks is left out
+# host (LOLLO_HOSTNAME), its Mini Apps host (APPS_HOSTNAME) and its Access team
+# domain (<CF_ACCESS_TEAM_DOMAIN>.cloudflareaccess.com), lower case, one per
+# line; a value it lacks is left out
 stack_hosts() {
   local h
   h=$(env_get "$1" PUBLIC_ORIGIN)
@@ -755,6 +759,8 @@ stack_hosts() {
   h=${h%%:*}
   [[ -z $h ]] || printf '%s\n' "${h,,}"
   h=$(env_get "$1" LOLLO_HOSTNAME)
+  [[ -z $h ]] || printf '%s\n' "${h,,}"
+  h=$(env_get "$1" APPS_HOSTNAME)
   [[ -z $h ]] || printf '%s\n' "${h,,}"
   h=$(env_get "$1" CF_ACCESS_TEAM_DOMAIN)
   [[ -z $h ]] || printf '%s.cloudflareaccess.com\n' "${h,,}"
@@ -795,7 +801,7 @@ deny_hosts() {
 # compose_env ENV_FILE NAME ARGS... -> `compose`, reading ENV_FILE in place of
 # the stack's stack.env (check_stack renders a profile list before it is written)
 compose_env() {
-  local env_file=$1 name=$2 up profiles img direct deny extra=() vars=()
+  local env_file=$1 name=$2 up profiles img direct deny key k extra=() vars=()
   shift 2
   up=$(upstream_dir)
   profiles=$(env_get "$env_file" COMPOSE_PROFILES)
@@ -830,24 +836,44 @@ compose_env() {
     extra+=(-f "$LOLLO_HOME/compose/doc-tools.yml")
     vars+=(DOC_TOOLS_NETWORK="$(doc_tools_network "$name")" DOC_TOOLS_VOLUME="$(doc_tools_volume)")
   fi
-  env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} "${vars[@]}" \
-    docker compose -p "lollo-$name" \
-    --project-directory "$up/docker" \
-    -f "$up/docker/compose.yml" \
-    -f "$LOLLO_HOME/compose/hardening.yml" \
-    -f "$LOLLO_HOME/compose/multi.yml" \
-    -f "$LOLLO_HOME/compose/networks.yml" \
-    -f "$LOLLO_HOME/compose/vault.yml" \
-    -f "$LOLLO_HOME/compose/gmail-triggers.yml" \
-    -f "$LOLLO_HOME/compose/news-radar.yml" \
-    -f "$LOLLO_HOME/compose/pipelock.yml" \
-    -f "$LOLLO_HOME/compose/code-server.yml" \
-    -f "$LOLLO_HOME/compose/browser.yml" \
-    -f "$LOLLO_HOME/compose/notifications.yml" \
-    -f "$LOLLO_HOME/compose/landing.yml" \
-    "${extra[@]}" \
-    --env-file "$env_file" \
-    "$@"
+  # The mail screen's model (compose/mail-screen.yml): the stack's own setting,
+  # else config.env's, and the key from its file, on every call, whatever the
+  # profiles, so no call renders the service differently and recreates it.
+  for k in "${MAIL_SCREEN_SETTINGS[@]}"; do
+    vars+=("$k=$(mail_screen_setting "$env_file" "$k")")
+  done
+  key=$(mail_screen_key) || exit 1
+  # Like `env -i`: Compose gets only these variables, so the caller's shell
+  # cannot override stack.env. Exported by the subshell, not passed as `env`'s
+  # arguments, so the model key never shows in a command line.
+  (
+    while IFS= read -r k; do export -n "${k?}"; done < <(compgen -e)
+    while read -r _ _ k; do export -nf "${k?}"; done < <(declare -Fx)
+    export PATH HOME
+    [[ -z ${DOCKER_HOST:-} ]] || export DOCKER_HOST
+    for k in "${vars[@]}"; do export "${k?}"; done
+    [[ -z $key ]] || export MAIL_SCREEN_API_KEY="$key"
+    exec docker compose -p "lollo-$name" \
+      --project-directory "$up/docker" \
+      -f "$up/docker/compose.yml" \
+      -f "$LOLLO_HOME/compose/hardening.yml" \
+      -f "$LOLLO_HOME/compose/multi.yml" \
+      -f "$LOLLO_HOME/compose/networks.yml" \
+      -f "$LOLLO_HOME/compose/vault.yml" \
+      -f "$LOLLO_HOME/compose/gmail-triggers.yml" \
+      -f "$LOLLO_HOME/compose/news-radar.yml" \
+      -f "$LOLLO_HOME/compose/mini-apps.yml" \
+      -f "$LOLLO_HOME/compose/pipelock.yml" \
+      -f "$LOLLO_HOME/compose/code-server.yml" \
+      -f "$LOLLO_HOME/compose/outlook.yml" \
+      -f "$LOLLO_HOME/compose/browser.yml" \
+      -f "$LOLLO_HOME/compose/notifications.yml" \
+      -f "$LOLLO_HOME/compose/mail-screen.yml" \
+      -f "$LOLLO_HOME/compose/landing.yml" \
+      "${extra[@]}" \
+      --env-file "$env_file" \
+      "$@"
+  )
 }
 
 # compose_shared ARGS... -> docker compose for the host's shared services
@@ -924,6 +950,7 @@ has_browser_receipts() { has_volume "$1" browser-pipelock-data; }
 # news_radar_volume NAME -> the Docker volume holding the stack's monitors, sources and items
 news_radar_volume() { stack_volume "$1" news-radar-data; }
 has_news_radar() { has_volume "$1" news-radar-data; }
+has_mini_apps() { has_volume "$1" mini-apps-data; }
 
 # compose_label_mask CONFIG -> `--label KEY=` for each Compose label of an
 # image's config (`image inspect`'s .Config, as JSON). A container inherits its
@@ -1018,10 +1045,22 @@ ensure_executor_token() {
     env_set "$f" LOLLO_EXECUTOR_TOKEN "$(openssl rand -hex 32)"
 }
 
+# ensure_outlook_secret NAME -> gives the stack, once, the key that encrypts the
+# Outlook sidecar's stored session at rest. Kept only in stack.env (the sidecar's
+# environment), never on the data volume. Nothing rotates it; replacing it makes
+# the stored session unreadable, so the person reconnects with the bookmarklet.
+ensure_outlook_secret() {
+  local f
+  f=$(stack_env "$1")
+  [[ -n $(env_get "$f" OUTLOOK_SECRET) ]] ||
+    env_set "$f" OUTLOOK_SECRET "$(openssl rand -hex 32)"
+}
+
 # NOTIFY_SOURCES: the senders of the notifications service, "<SOURCE> <service>":
 # each has its own token, stack.env's NOTIFY_TOKEN_<SOURCE>, which only that
 # Compose service and NOTIFY_SERVICE get.
-NOTIFY_SOURCES=('VAULT lollo-vault' 'BROWSER lollo-browser' 'GMAIL_TRIGGERS lollo-gmail-triggers' 'NEWS_RADAR lollo-news-radar')
+NOTIFY_SOURCES=('VAULT lollo-vault' 'BROWSER lollo-browser' 'GMAIL_TRIGGERS lollo-gmail-triggers' 'NEWS_RADAR lollo-news-radar'
+  'MINI_APPS lollo-mini-apps')
 # The notifications service: the only one with the lollo's VAPID private key and
 # every sender's token. Compose runs it whenever a sender's profile is on.
 NOTIFY_SERVICE='lollo-notifications'
@@ -1070,6 +1109,59 @@ ensure_notify_secrets() {
     [[ -n $(env_get "$f" "NOTIFY_TOKEN_$src") ]] ||
       env_set "$f" "NOTIFY_TOKEN_$src" "$(openssl rand -hex 32)"
   done
+}
+
+# SCREEN_SOURCES: the callers of the mail screen, "<SOURCE> <service>": each has
+# its own token, stack.env's SCREEN_TOKEN_<SOURCE>, which only that Compose
+# service and SCREEN_SERVICE get. compose/mail-screen.yml's profiles are the
+# callers' (a test keeps the two in step).
+SCREEN_SOURCES=('GMAIL_TRIGGERS lollo-gmail-triggers' 'OUTLOOK lollo-outlook')
+# The mail screen: the only service with every caller's token and the model key.
+# Compose runs it whenever a caller's profile is on.
+SCREEN_SERVICE='lollo-mail-screen'
+# The operator's model for the mail screen: config.env's for every stack, a
+# stack.env's own for that stack (mail_screen_setting). compose_env passes them.
+MAIL_SCREEN_SETTINGS=(MAIL_SCREEN_URL MAIL_SCREEN_MODEL MAIL_SCREEN_DAILY_CAP)
+
+# ensure_screen_tokens NAME -> gives the stack, once, a token per caller of the
+# mail screen (SCREEN_TOKEN_<SOURCE>, which only that service and the caller
+# get), whatever the profiles, so a caller turned on later finds its own. Made
+# only when missing, into stack.env, never argv, and never rotated by lolloctl;
+# to replace one, delete its line and run `lolloctl up`.
+ensure_screen_tokens() {
+  local f e src
+  f=$(stack_env "$1")
+  for e in "${SCREEN_SOURCES[@]}"; do
+    src=${e%% *}
+    [[ -n $(env_get "$f" "SCREEN_TOKEN_$src") ]] ||
+      env_set "$f" "SCREEN_TOKEN_$src" "$(openssl rand -hex 32)"
+  done
+}
+
+# mail_screen_setting ENV_FILE KEY -> one of MAIL_SCREEN_SETTINGS: ENV_FILE's
+# own value when it has one, else config.env's, maybe empty
+mail_screen_setting() {
+  local v
+  v=$(env_get "$1" "$2")
+  [[ -n $v ]] || v=$(cfg "$2")
+  printf '%s' "$v"
+}
+
+# mail_screen_key -> the mail screen's model key, from mail_screen_key_file,
+# without its trailing newline; nothing when the file is missing or empty (a
+# model server without a key). Dies when the file is readable by others or is
+# not one line of printable characters. compose_env exports it as
+# MAIL_SCREEN_API_KEY to Compose, never in argv or stack.env; only
+# compose/mail-screen.yml uses it.
+mail_screen_key() {
+  local f key
+  f=$(mail_screen_key_file)
+  [[ -f $f ]] || return 0
+  [[ $(file_mode "$f") == 600 ]] || die "the mail screen's key file must be mode 600 (chmod 600 $f)"
+  key=$(<"$f")
+  key=${key%$'\r'}
+  [[ $key =~ ^[[:graph:]]*$ ]] || die "$f must hold the key alone, on one line, without spaces"
+  printf '%s' "$key"
 }
 
 # BROWSER_SECRET_RE: the engine's secret, base64url. It is the path of the
@@ -1128,14 +1220,16 @@ sync_news_radar_settings() {
 }
 
 # sync_lollo_profiles NAME -> LOLLO_PROFILES, the lollo pages the landing page
-# links to, follows COMPOSE_PROFILES. Only the landing service gets it (not the
-# vault, which a recreate would relock), and only this list, so a profile
-# without a lollo page changes nothing in its config.
+# links to (Mini Apps' owner pages, /mini-apps/, among them), follows
+# COMPOSE_PROFILES. Only the landing service gets it (not the vault, which a
+# recreate would relock), so another profile changes nothing in its config.
+# LOLLO_APPS_ORIGIN, from a build that linked the apps host instead, goes.
 sync_lollo_profiles() {
   local f lollo
   f=$(stack_env "$1")
   lollo=$(lollo_profiles "$(env_get "$f" COMPOSE_PROFILES)")
   [[ $(env_get "$f" LOLLO_PROFILES) == "$lollo" ]] || env_set "$f" LOLLO_PROFILES "$lollo"
+  ! env_has "$f" LOLLO_APPS_ORIGIN || env_unset "$f" LOLLO_APPS_ORIGIN
 }
 
 # The config check_stack last rendered from a stack's own stack.env, and its name.
@@ -1220,13 +1314,13 @@ check_stack() {
   k=$(jq -r '([.services | to_entries[]
       | select([(.value.volumes // [])[] | select(.source == "google-creds" or .source == "vault-data"
         or .source == "pipelock-data" or .source == "browser-pipelock-data" or .source == "code-server-data" or .source == "code-exec-keys"
-        or .source == "code-server-sock" or .source == "news-radar-data" or .source == "browser-data"
-        or .source == "notifications-data")] | length > 0)
-      | .key] + ["lollo-gmail-triggers", "lollo-vault", "lollo-pipelock", "lollo-browser-pipelock", "lollo-news-radar", "lollo-code-server", "lollo-code-server-editor", "lollo-code-server-exec", "lollo-browser", "lollo-notifications"]) as $held
+        or .source == "code-server-sock" or .source == "news-radar-data" or .source == "outlook-data" or .source == "browser-data"
+        or .source == "notifications-data" or .source == "mini-apps-data")] | length > 0)
+      | .key] + ["lollo-gmail-triggers", "lollo-vault", "lollo-pipelock", "lollo-browser-pipelock", "lollo-news-radar", "lollo-outlook", "lollo-code-server", "lollo-code-server-editor", "lollo-code-server-exec", "lollo-browser", "lollo-notifications", "lollo-mini-apps"]) as $held
     | [.services | to_entries[] | .key as $k | (.value.volumes_from // [])[]
       | sub("^service:"; "") | sub(":(ro|rw)$"; "") | select(. as $t | $held | index($t)) | "\($k) from \(.)"]
     | join(", ")' <<<"$rendered")
-  [[ -z $k ]] || die "$name: volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the browser's data, the notification subscriptions or the code editor ($k)"
+  [[ -z $k ]] || die "$name: volumes_from reaches the Google token, the vault, the gmail-triggers rules, the pipelock receipts, News Radar, the Outlook session, Mini Apps, the browser's data, the notification subscriptions or the code editor ($k)"
   # Both volumes outlive their profile, so these hold whatever the profiles.
   k=$(volume_users "$rendered" vault-data lollo-vault)
   [[ -z $k ]] || die "$name: $k mount(s) the vault's volume; only the vault service may"
@@ -1236,6 +1330,10 @@ check_stack() {
   [[ -z $k ]] || die "$name: $k mount(s) the browser's pipelock's volume (its signing key and receipts); only lollo-browser-pipelock may"
   k=$(volume_users "$rendered" news-radar-data lollo-news-radar)
   [[ -z $k ]] || die "$name: $k mount(s) News Radar's volume; only lollo-news-radar may"
+  k=$(volume_users "$rendered" outlook-data lollo-outlook)
+  [[ -z $k ]] || die "$name: $k mount(s) the Outlook session volume (the bearer token); only lollo-outlook may"
+  k=$(volume_users "$rendered" mini-apps-data lollo-mini-apps)
+  [[ -z $k ]] || die "$name: $k mount(s) Mini Apps' volume (every app's data); only lollo-mini-apps may"
   k=$(volume_users "$rendered" browser-data lollo-browser)
   [[ -z $k ]] || die "$name: $k mount(s) the browser's volume (its kept sign-ins, settings and audit log); only lollo-browser may"
   k=$(volume_users "$rendered" notifications-data "$NOTIFY_SERVICE")
@@ -1269,6 +1367,7 @@ check_stack() {
   # Whatever the profiles: the tokens are made either way, and a sender turned
   # on later must find its own the only one it holds.
   check_notify_secrets "$name" "$rendered" "$f"
+  check_screen_secrets "$name" "$rendered" "$f"
   if has_profile "$profiles" lollo-vault; then
     check_sidecar "$name" "$rendered" lollo-vault lollo-vault compose/vault.yml
   fi
@@ -1284,6 +1383,12 @@ check_stack() {
   if has_profile "$profiles" lollo-news-radar; then
     check_news_radar "$name" "$rendered"
   fi
+  if has_profile "$profiles" lollo-outlook; then
+    check_outlook "$name" "$rendered" "$f"
+  fi
+  if has_profile "$profiles" lollo-mini-apps; then
+    check_mini_apps "$name" "$rendered" "$f"
+  fi
   if has_profile "$profiles" lollo-browser; then
     [[ $(env_get "$f" BROWSER_ENGINE_SECRET) =~ $BROWSER_SECRET_RE ]] ||
       die "$name: BROWSER_ENGINE_SECRET must be at least 43 base64url characters (delete the line and run: lolloctl up $name)"
@@ -1292,6 +1397,10 @@ check_stack() {
   k=$(notify_profiles "$profiles")
   if [[ -n $k ]]; then
     check_notifications "$name" "$rendered" "${k%%,*}"
+  fi
+  k=$(screen_profiles "$profiles")
+  if [[ -n $k ]]; then
+    check_mail_screen "$name" "$rendered" "${k%%,*}" "$f"
   fi
   k=$(lollo_profiles "$profiles")
   if [[ -n $k ]]; then
@@ -1460,7 +1569,7 @@ check_sidecar() {
 # The services agents, the BFF and the lollo executor call inside the stack,
 # which compose/networks.yml puts on the internal `agents` network beside the
 # app-server; with lollo-pipelock the agents' pipelock joins them.
-AGENTS_NETWORK_MEMBERS=" app-server lollo-pipelock lollo-vault lollo-gmail-triggers lollo-news-radar lollo-browser landing searxng ddg-mcp google-mcp "
+AGENTS_NETWORK_MEMBERS=" app-server lollo-pipelock lollo-vault lollo-gmail-triggers lollo-news-radar lollo-outlook lollo-browser lollo-mini-apps landing searxng ddg-mcp google-mcp "
 # The SSH drop-in compose/pipelock-proxy.yml copies into the app-server and the
 # BFF: every SSH connection through a CONNECT tunnel to lollo-pipelock.
 SSH_DROPIN_TARGET=/etc/ssh/ssh_config.d/lollo-egress.conf
@@ -1478,8 +1587,9 @@ SSH_DROPIN_LINES=$'Host *\n  ProxyCommand nc -X connect -x lollo-pipelock:8888 %
 # - the app-server, the BFF and channel-gateway (when rendered) have the proxy
 #   variables, the BFF and channel-gateway the app-server's very values, and
 #   `NO_PROXY` keeps the services that must never pass pipelock: the vault's
-#   values, the executor's token (gmail-triggers, news-radar, landing), the
-#   vault values agents type through the browser (lollo-browser);
+#   values, the executor's token (gmail-triggers, news-radar, landing),
+#   Outlook's mail (lollo-outlook), the vault values agents type through the
+#   browser (lollo-browser);
 # - the app-server and the BFF carry the SSH drop-in, routing to pipelock.
 check_pipelock() {
   local name=$1 rendered=$2 profiles=${3:-} k v s want got
@@ -1513,7 +1623,7 @@ check_pipelock() {
       die "$name: the app-server's $k must be http://lollo-pipelock:8888 with the lollo-pipelock profile (compose/pipelock-proxy.yml)"
   done
   for k in NO_PROXY no_proxy; do
-    for v in lollo-vault lollo-gmail-triggers lollo-news-radar lollo-browser landing; do
+    for v in lollo-vault lollo-gmail-triggers lollo-news-radar lollo-outlook lollo-browser landing; do
       jq -e --arg k "$k" --arg v "$v" '.services["app-server"].environment[$k] // "" | split(",") | index($v)' <<<"$rendered" >/dev/null ||
         die "$name: the app-server's $k must list $v; pipelock must not see its traffic (compose/pipelock-proxy.yml)"
     done
@@ -1559,15 +1669,19 @@ check_landing() {
 # and PUBLIC_ORIGIN is its LOLLO_ORIGIN. Lettuce's token reaches the BFF in
 # plain HTTP inside the namespace agents share; the lollo must refuse it.
 check_lollo_audience() {
-  local name=$1 rendered=$2 f=$3 s aud origin
+  local name=$1 rendered=$2 f=$3 s aud origin aud_key origin_key
   for s in $(lollo_services); do
     jq -e --arg s "$s" '.services | has($s)' <<<"$rendered" >/dev/null || continue
-    aud=$(jq -r --arg s "$s" '.services[$s].environment.CF_ACCESS_AUD // ""' <<<"$rendered")
-    origin=$(jq -r --arg s "$s" '.services[$s].environment.PUBLIC_ORIGIN // ""' <<<"$rendered")
+    # Mini Apps serves the lollo host from its owner listener, which has
+    # variables of its own; check_mini_apps holds its apps listener.
+    aud_key=CF_ACCESS_AUD origin_key=PUBLIC_ORIGIN
+    [[ $s != lollo-mini-apps ]] || aud_key=OWNER_ACCESS_AUD origin_key=OWNER_ORIGIN
+    aud=$(jq -r --arg s "$s" --arg k "$aud_key" '.services[$s].environment[$k] // ""' <<<"$rendered")
+    origin=$(jq -r --arg s "$s" --arg k "$origin_key" '.services[$s].environment[$k] // ""' <<<"$rendered")
     [[ -n $aud && $aud == "$(env_get "$f" CF_LOLLO_AUD)" && $aud != "$(env_get "$f" CF_ACCESS_AUD)" ]] ||
-      die "$name: $s must accept only the lollo's Access application (CF_ACCESS_AUD = CF_LOLLO_AUD), never Lettuce's, whose token agents could catch"
+      die "$name: $s must accept only the lollo's Access application ($aud_key = CF_LOLLO_AUD), never Lettuce's, whose token agents could catch"
     [[ $origin == "$(env_get "$f" LOLLO_ORIGIN)" ]] ||
-      die "$name: $s must have PUBLIC_ORIGIN = LOLLO_ORIGIN, the lollo's own host"
+      die "$name: $s must have $origin_key = LOLLO_ORIGIN, the lollo's own host"
   done
 }
 
@@ -1653,6 +1767,99 @@ check_notifications() {
     die "$name: $s must not get NOTIFY_TOKEN_NOTIFICATIONS; no sender may be named after the service (compose/notifications.yml)"
 }
 
+# screen_profiles PROFILES -> the mail screen's callers' profiles in PROFILES,
+# comma-separated: with any of them on, Compose runs the mail screen
+screen_profiles() {
+  local e list=''
+  for e in "${SCREEN_SOURCES[@]}"; do
+    has_profile "$1" "${e#* }" && list+=${list:+,}${e#* }
+  done
+  printf '%s\n' "$list"
+}
+
+# check_screen_secrets NAME RENDERED ENV_FILE -> whatever the profiles, each
+# caller's token (SCREEN_TOKEN_<SOURCE>) is 64 lowercase hex characters, unlike
+# every other caller's, LOLLO_EXECUTOR_TOKEN (which agents can read) and every
+# NOTIFY_TOKEN_<SOURCE>; no service but SCREEN_SERVICE and that caller holds a
+# token's value anywhere in its rendered config; and no service but
+# SCREEN_SERVICE gets the model key, by name in its environment or, for a key
+# of 8 characters or more, by value anywhere in its config. A token in the
+# app-server would let agents spend the stack's model budget as that caller;
+# the key, call the model on the operator's account.
+check_screen_secrets() {
+  local name=$1 rendered=$2 f=$3 e src svc v k seen=()
+  for e in "${SCREEN_SOURCES[@]}"; do
+    src=${e%% *}
+    v=$(env_get "$f" "SCREEN_TOKEN_$src")
+    [[ -n $v ]] || die "$name: SCREEN_TOKEN_$src is empty (run: lolloctl up $name, which makes it once)"
+    [[ $v =~ ^[0-9a-f]{64}$ ]] ||
+      die "$name: SCREEN_TOKEN_$src must be 64 lowercase hex characters (delete the line and run: lolloctl up $name)"
+    [[ $v != "$(env_get "$f" LOLLO_EXECUTOR_TOKEN)" ]] ||
+      die "$name: SCREEN_TOKEN_$src must differ from LOLLO_EXECUTOR_TOKEN, which agents can read (delete the line and run: lolloctl up $name)"
+    for k in "${NOTIFY_SOURCES[@]}"; do
+      [[ $v != "$(env_get "$f" "NOTIFY_TOKEN_${k%% *}")" ]] ||
+        die "$name: SCREEN_TOKEN_$src must differ from NOTIFY_TOKEN_${k%% *}; each token has one use (delete the line and run: lolloctl up $name)"
+    done
+    for k in "${seen[@]}"; do
+      [[ $v != "${k#* }" ]] ||
+        die "$name: SCREEN_TOKEN_$src and SCREEN_TOKEN_${k%% *} are equal; each caller needs its own (delete one line and run: lolloctl up $name)"
+    done
+    seen+=("$src $v")
+  done
+  for e in "${seen[@]}"; do
+    src=${e%% *} v=${e#* }
+    svc=$(printf '%s\n' "${SCREEN_SOURCES[@]}" | awk -v s="$src" '$1 == s { print $2 }')
+    k=$(holders "$rendered" "$v" "$SCREEN_SERVICE" "$svc")
+    [[ -z $k ]] || die "$name: $k hold(s) SCREEN_TOKEN_$src; only $SCREEN_SERVICE and $svc may (compose/mail-screen.yml)"
+  done
+  k=$(jq -r --arg s "$SCREEN_SERVICE" '[.services | to_entries[] | select(.key != $s)
+    | select((.value.environment // {}) | has("MAIL_SCREEN_API_KEY")) | .key] | join(", ")' <<<"$rendered")
+  [[ -z $k ]] || die "$name: $k get(s) MAIL_SCREEN_API_KEY; only $SCREEN_SERVICE may (compose/mail-screen.yml)"
+  v=$(mail_screen_key) || exit 1
+  if ((${#v} >= 8)); then
+    k=$(holders "$rendered" "$v" "$SCREEN_SERVICE")
+    [[ -z $k ]] || die "$name: $k hold(s) the mail screen's model key; only $SCREEN_SERVICE may (compose/mail-screen.yml)"
+  fi
+}
+
+# check_mail_screen NAME RENDERED PROFILE ENV_FILE -> the mail screen, on while
+# PROFILE (or another caller's) is, keeps what compose/mail-screen.yml gives it:
+# a hardened sidecar (check_sidecar) with no-new-privileges and memory and
+# process limits, the image's non-root user, on the default network only, with
+# no volume or host path at all, never given the profile lists (a profile change
+# would recreate it) nor a token for a caller named after itself; and the
+# stack's model settings (mail_screen_setting) are well formed: an http(s) URL
+# and a model name without spaces, or none, and a positive daily cap.
+check_mail_screen() {
+  local name=$1 rendered=$2 f=$4 s=$SCREEN_SERVICE svc v
+  check_sidecar "$name" "$rendered" "$3" "$s" compose/mail-screen.yml
+  svc=$(jq -c --arg s "$s" '.services[$s]' <<<"$rendered")
+  jq -e '(.security_opt // []) | any(. == "no-new-privileges:true" or . == "no-new-privileges" or . == "no-new-privileges=true")' <<<"$svc" >/dev/null ||
+    die "$name: $s must have no-new-privileges (compose/mail-screen.yml)"
+  jq -e '((.mem_limit // "0") | tostring | . != "0" and . != "") and ((.pids_limit // 0) | tonumber > 0)' <<<"$svc" >/dev/null ||
+    die "$name: $s must have a mem_limit and a pids_limit (compose/mail-screen.yml)"
+  jq -e '(.user // "") | tostring | test("^(0|root)(:.*)?$") | not' <<<"$svc" >/dev/null ||
+    die "$name: $s must run as its image's non-root user (compose/mail-screen.yml)"
+  jq -e '(.networks // {"default": null} | keys) == ["default"]' <<<"$svc" >/dev/null ||
+    die "$name: $s must be on the default network only (compose/mail-screen.yml)"
+  jq -e '[(.volumes // [])[] | select(.type != "tmpfs")] | length == 0' <<<"$svc" >/dev/null ||
+    die "$name: $s must not mount anything; it keeps no mail (compose/mail-screen.yml)"
+  jq -e '(.environment // {}) | has("COMPOSE_PROFILES") or has("LOLLO_PROFILES") | not' <<<"$svc" >/dev/null ||
+    die "$name: $s must not get COMPOSE_PROFILES or LOLLO_PROFILES; a profile change would recreate it (compose/mail-screen.yml)"
+  # The service takes each SCREEN_TOKEN_<SOURCE> as a caller; its own name is reserved.
+  jq -e '(.environment // {}) | has("SCREEN_TOKEN_MAIL_SCREEN") | not' <<<"$svc" >/dev/null ||
+    die "$name: $s must not get SCREEN_TOKEN_MAIL_SCREEN; no caller may be named after the service (compose/mail-screen.yml)"
+  v=$(mail_screen_setting "$f" MAIL_SCREEN_URL)
+  [[ -z $v || $v =~ ^https?://[^[:space:]]+$ ]] ||
+    die "$name: MAIL_SCREEN_URL must be an http:// or https:// URL, not '$(printable "$v")' (config.env, or the stack's stack.env)"
+  v=$(mail_screen_setting "$f" MAIL_SCREEN_MODEL)
+  [[ $v =~ ^[[:graph:]]*$ ]] ||
+    die "$name: MAIL_SCREEN_MODEL must be a model name without spaces, not '$(printable "$v")' (config.env, or the stack's stack.env)"
+  v=$(mail_screen_setting "$f" MAIL_SCREEN_DAILY_CAP)
+  [[ -z $v || $v =~ ^[1-9][0-9]{0,6}$ ]] ||
+    die "$name: MAIL_SCREEN_DAILY_CAP must be a whole number from 1, not '$(printable "$v")' (config.env, or the stack's stack.env)"
+}
+
 # check_news_radar NAME RENDERED -> the News Radar service keeps what
 # compose/news-radar.yml gives it: a hardened sidecar (check_sidecar) on the default
 # network only, mounting only its own volume, news-radar-data, at /data.
@@ -1666,6 +1873,56 @@ check_news_radar() {
   jq -e '[(.volumes // [])[] | select(.type != "tmpfs") | {type, source, target}]
     == [{"type": "volume", "source": "news-radar-data", "target": "/data"}]' <<<"$svc" >/dev/null ||
     die "$name: lollo-news-radar may mount only its volume news-radar-data, at /data (compose/news-radar.yml)"
+}
+
+# check_outlook NAME RENDERED ENV_FILE -> the Outlook service keeps what
+# compose/outlook.yml gives it: a hardened sidecar (check_sidecar) on the default
+# and agents networks only, mounting only its own volume, outlook-data, at /data; and the key
+# that seals the session there (OUTLOOK_SECRET) is at least 32 characters.
+check_outlook() {
+  local name=$1 rendered=$2 k svc
+  check_sidecar "$name" "$rendered" lollo-outlook lollo-outlook compose/outlook.yml
+  svc=$(jq -c '.services["lollo-outlook"]' <<<"$rendered")
+  # default: Microsoft Graph and cloudflared; agents (compose/networks.yml): the app-server.
+  jq -e '(.networks // {"default": null} | keys) == ["agents", "default"]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-outlook must be on the default and agents networks only (compose/networks.yml)"
+  jq -e '[(.volumes // [])[] | select(.type != "tmpfs") | {type, source, target}]
+    == [{"type": "volume", "source": "outlook-data", "target": "/data"}]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-outlook may mount only its volume outlook-data, at /data (compose/outlook.yml)"
+  k=$(env_get "$3" OUTLOOK_SECRET)
+  ((${#k} >= 32)) || die "$name: OUTLOOK_SECRET must be at least 32 characters (delete the line and run: lolloctl up $name)"
+}
+
+# check_mini_apps NAME RENDERED ENV_FILE -> the Mini Apps service keeps what
+# compose/mini-apps.yml gives it (mini-apps/README.md, "Rules"): a hardened
+# sidecar on the default and agents networks only, mounting only its own
+# volume, mini-apps-data, at /data; the apps host's own audience and origin,
+# set and distinct from the lollo's and Lettuce's, so a token from the apps
+# host, where agent-written code runs, opens nothing else; and no profile list
+# or proxy setting.
+check_mini_apps() {
+  local name=$1 rendered=$2 f=$3 svc aud k
+  check_sidecar "$name" "$rendered" lollo-mini-apps lollo-mini-apps compose/mini-apps.yml
+  svc=$(jq -c '.services["lollo-mini-apps"]' <<<"$rendered")
+  # default: cloudflared; agents (compose/networks.yml): the app-server, for /mcp.
+  jq -e '(.networks // {"default": null} | keys) == ["agents", "default"]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-mini-apps must be on the default and agents networks only (compose/networks.yml)"
+  jq -e '[(.volumes // [])[] | select(.type != "tmpfs") | {type, source, target}]
+    == [{"type": "volume", "source": "mini-apps-data", "target": "/data"}]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-mini-apps may mount only its volume mini-apps-data, at /data (compose/mini-apps.yml)"
+  for k in APPS_HOSTNAME APPS_ORIGIN CF_APPS_AUD; do
+    [[ -n $(env_get "$f" "$k") ]] ||
+      die "$name: $k is empty: Mini Apps has no host yet; run: lolloctl profiles $name $(env_get "$f" COMPOSE_PROFILES) (or apply), which makes it"
+  done
+  aud=$(jq -r '.environment.CF_ACCESS_AUD // ""' <<<"$svc")
+  [[ $aud == "$(env_get "$f" CF_APPS_AUD)" ]] ||
+    die "$name: lollo-mini-apps must accept only the apps host's Access application (CF_ACCESS_AUD = CF_APPS_AUD)"
+  [[ $aud != "$(env_get "$f" CF_LOLLO_AUD)" && $aud != "$(env_get "$f" CF_ACCESS_AUD)" ]] ||
+    die "$name: CF_APPS_AUD must differ from CF_LOLLO_AUD and CF_ACCESS_AUD: agent-written apps run on the apps host, and its token must open nothing else"
+  [[ $(jq -r '.environment.PUBLIC_ORIGIN // ""' <<<"$svc") == "$(env_get "$f" APPS_ORIGIN)" ]] ||
+    die "$name: lollo-mini-apps must have PUBLIC_ORIGIN = APPS_ORIGIN, the apps host"
+  k=$(jq -r '[.environment // {} | keys[] | select(test("^(COMPOSE_PROFILES|LOLLO_PROFILES|HTTPS?_PROXY|https?_proxy|NO_PROXY|no_proxy|ALL_PROXY|all_proxy)$"))] | join(", ")' <<<"$svc")
+  [[ -z $k ]] || die "$name: lollo-mini-apps must not get $k (compose/mini-apps.yml)"
 }
 
 # browser_network_members NAME RENDERED -> the services on the browser's

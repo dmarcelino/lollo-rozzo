@@ -1,0 +1,346 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mail screen: one email in, a verdict out",
+    "output": "docs/diagrams/mail-screen-flow.html",
+    "quality_profile": "showcase",
+    "locale": "en"
+  },
+  "components": [
+    {
+      "id": "gmail",
+      "type": "external",
+      "label": "Gmail",
+      "sublabel": "the person's inbox",
+      "pos": [
+        410,
+        40
+      ],
+      "size": [
+        300,
+        60
+      ]
+    },
+    {
+      "id": "triggers",
+      "type": "backend",
+      "label": "lollo-gmail-triggers",
+      "sublabel": "Google token, SCREEN_TOKEN",
+      "pos": [
+        460,
+        220
+      ],
+      "size": [
+        200,
+        64
+      ],
+      "explanation": "Reads each new inbox email with the person's Google token and posts a neutral email to the mail screen: sender, reply-to, whether Gmail verified the sender, subject, text, HTML and attachment names, each capped. It holds its own SCREEN_TOKEN_GMAIL_TRIGGERS, as SCREEN_TOKEN, and nothing else of the screen's."
+    },
+    {
+      "id": "extract",
+      "type": "backend",
+      "label": "visible text, part split",
+      "sublabel": "own, quoted, forwarded",
+      "pos": [
+        460,
+        400
+      ],
+      "size": [
+        200,
+        64
+      ],
+      "explanation": "The standard library's HTML parser finds the visible text, the hidden text and HTML comments, and splits the email at quote containers and forward headers into own, quoted and forwarded parts. A part never goes back: once quoted, the rest is quoted or forwarded."
+    },
+    {
+      "id": "fixed",
+      "type": "security",
+      "label": "fixed checks",
+      "sublabel": "always, no model",
+      "pos": [
+        330,
+        560
+      ],
+      "size": [
+        160,
+        60
+      ],
+      "explanation": "hidden_text, invisible_chars, plain_html_mismatch, addresses_assistant, reply_to_differs, sender_unverified. Each code is tagged with the part it concerns."
+    },
+    {
+      "id": "judge",
+      "type": "backend",
+      "label": "model judge",
+      "sublabel": "policy.md, no tools",
+      "pos": [
+        630,
+        560
+      ],
+      "size": [
+        160,
+        60
+      ],
+      "explanation": "One chat/completions call per email: the policy as the system message, the email's parts as quoted data. No tools; the answer must be exactly an intent (none, suspect, malicious) and codes from a fixed set, or the call counts as failed. At most 4 at once, 20 seconds, MAIL_SCREEN_DAILY_CAP calls a day."
+    },
+    {
+      "id": "level",
+      "type": "security",
+      "label": "level rules",
+      "sublabel": "high = fixed signal + judge",
+      "pos": [
+        460,
+        720
+      ],
+      "size": [
+        200,
+        64
+      ],
+      "explanation": "high needs a strong fixed signal (hidden_text, invisible_chars, or addresses_assistant outside a trusted sender's own part) and the judge's malicious. Either alone gives at most suspect. Without the judge's answer the verdict is incomplete and never high."
+    },
+    {
+      "id": "model",
+      "type": "external",
+      "label": "operator's model",
+      "sublabel": "MAIL_SCREEN_URL, local or hosted",
+      "pos": [
+        960,
+        560
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "notifications",
+      "type": "backend",
+      "label": "lollo-notifications",
+      "sublabel": "notices to the person",
+      "pos": [
+        900,
+        220
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "agents",
+      "type": "backend",
+      "label": "Agents",
+      "sublabel": "trigger runs, Outlook tools",
+      "pos": [
+        40,
+        220
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "outlook",
+      "type": "backend",
+      "label": "lollo-outlook",
+      "sublabel": "Graph token, SCREEN_TOKEN",
+      "pos": [
+        40,
+        400
+      ],
+      "size": [
+        180,
+        64
+      ],
+      "explanation": "With the person's switch on, posts each email and invitation an agent lists or reads, before the agent gets it, with its own SCREEN_TOKEN_OUTLOOK as SCREEN_TOKEN. A stranger's flagged item is withheld until the person releases it on /outlook/. Agents get the visible text of the same request, through lollo_common.mailtext."
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "security-group",
+      "label": "lollo-mail-screen: default network, no page, route or volume; the model key",
+      "wraps": [
+        "extract",
+        "fixed",
+        "judge",
+        "level"
+      ]
+    },
+    {
+      "kind": "security-group",
+      "label": "app-server: no screen token",
+      "wraps": [
+        "agents"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "new-mail",
+      "from": "gmail",
+      "to": "triggers",
+      "label": "new inbox mail",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "check",
+      "from": "triggers",
+      "to": "extract",
+      "label": "POST /screen/v1/check, own token",
+      "variant": "security"
+    },
+    {
+      "id": "to-fixed",
+      "from": "extract",
+      "to": "fixed",
+      "label": "parts, hidden text",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "to-judge",
+      "from": "extract",
+      "to": "judge",
+      "label": "parts as quoted data",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "ask-model",
+      "from": "judge",
+      "to": "model",
+      "label": "direct, not pipelock",
+      "variant": "dashed"
+    },
+    {
+      "id": "fixed-codes",
+      "from": "fixed",
+      "to": "level",
+      "label": "fixed codes",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "judge-answer",
+      "from": "judge",
+      "to": "level",
+      "label": "intent, codes, or failed",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "verdict",
+      "from": "level",
+      "to": "triggers",
+      "label": "level, codes@part, complete (error: unscreened)",
+      "variant": "emphasis",
+      "fromSide": "left",
+      "toSide": "left"
+    },
+    {
+      "id": "gmail-action",
+      "from": "triggers",
+      "to": "gmail",
+      "label": "label or quarantine",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "runs",
+      "from": "triggers",
+      "to": "agents",
+      "label": "unless held: request + verdict",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "notices",
+      "from": "triggers",
+      "to": "notifications",
+      "label": "held, quarantined, screen down",
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "outlook-check",
+      "from": "outlook",
+      "to": "extract",
+      "label": "POST check, own token",
+      "variant": "security",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "outlook-verdict",
+      "from": "level",
+      "to": "outlook",
+      "label": "level, codes@part",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "bottom"
+    },
+    {
+      "id": "outlook-answer",
+      "from": "outlook",
+      "to": "agents",
+      "label": "text, or withheld",
+      "fromSide": "top",
+      "toSide": "bottom"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "The level",
+      "items": [
+        "high: a strong fixed signal (hidden_text, invisible_chars, or addresses_assistant outside a trusted sender's own part) and the judge says malicious",
+        "suspect: the judge says suspect or malicious, or any fixed finding; clean otherwise",
+        "A verdict is a level, codes tagged own, quoted or forwarded, and whether the judge answered: never text from the email"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "What Gmail triggers does with it",
+      "items": [
+        "Clean or unscreened: nothing changes, runs start as before",
+        "Trusted sender above clean: label Lollo/Suspect; never held or quarantined",
+        "Stranger, suspect: label Lollo/Suspect and hold its runs for the person",
+        "Stranger, high, with the Spam move on: quarantine (Spam plus Lollo/Quarantined), no run",
+        "No Gmail write scope: no write, and a quarantine becomes a hold",
+        "A run's request carries screen=<level> and its codes@part"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "What Outlook does with it",
+      "items": [
+        "Clean: the agent gets the visible text; unscreened: the same, marked unscreened",
+        "Trusted sender above clean: the text with its codes",
+        "Stranger, suspect or high: withheld from every tool until the person releases it on /outlook/",
+        "A list says pending for what is not judged in time"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "When something fails",
+      "items": [
+        "No model, model down, over 20 s, over MAIL_SCREEN_DAILY_CAP or out of shape: the fixed checks' verdict, marked incomplete, never high",
+        "Screen unreachable, an error or a timeout: the email is unscreened and runs as before; screening never stops mail",
+        "After an hour of failures one notice, and one when it works again"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Trust",
+      "items": [
+        "Agents never hold a screen token: with lollo-pipelock they are not on the screen's network, without it they get 401",
+        "The model key is in lollo-mail-screen alone; every screened email goes to the operator's chosen model",
+        "The judge has no tools: it can only answer, and only its intent and codes are kept",
+        "Detection, never a boundary: pipelock, the sender lists and the person's review stay the controls"
+      ]
+    }
+  ]
+}
