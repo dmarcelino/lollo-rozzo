@@ -7,7 +7,7 @@ Bounds what any caller on the stack network, signed in or not, can make a lollo 
 ## Requirements
 
 ### Requirement: Request bodies have a size cap
-Every lollo service (landing, the vault, Gmail triggers, News Radar, the code editor's gate, the browser, notifications and Mini Apps) SHALL refuse with 413 an HTTP request whose body exceeds its route's cap, before the handler reads it. The default cap is 1 MiB, and MCP endpoints and internal APIs are included.
+Every lollo service (landing, the vault, Gmail triggers, News Radar, the code editor's gate, the browser, notifications, Mini Apps and the mail screen) SHALL refuse with 413 an HTTP request whose body exceeds its route's cap, before the handler reads it. The default cap is 1 MiB, and MCP endpoints and internal APIs are included.
 
 #### Scenario: Oversized declared body to the vault's redeem
 - **WHEN** a caller posts to the vault's `/redeem` with `Content-Length` of 2 MiB
@@ -20,6 +20,10 @@ Every lollo service (landing, the vault, Gmail triggers, News Radar, the code ed
 #### Scenario: A normal request
 - **WHEN** an agent's MCP call or a person's form post is under the cap
 - **THEN** it is handled as before
+
+#### Scenario: Oversized request to the mail screen
+- **WHEN** Gmail triggers, or any container on the stack network, posts more than the mail screen's cap to `/screen/v1/check`
+- **THEN** the mail screen answers 413 without reading the body and calls no model
 
 ### Requirement: A route can declare a larger cap
 A lollo service SHALL be able to give a route a cap of its own. The vault's Bitwarden import SHALL accept a file up to its import limit (5 MiB) plus form overhead, and refuse anything larger with 413.
