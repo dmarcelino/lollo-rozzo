@@ -480,6 +480,23 @@ def test_the_shells_manage_link_opens_the_apps_page_on_the_lollo_host(people, se
     assert f'href="{OWNER_ORIGIN}/mini-apps/a/{a}"' in people[OWNER].page(f"/a/{a}/").text
 
 
+def test_only_the_owner_pages_link_to_the_lollo_page(people, lollo, service):
+    link = '<a class="topbar-note" href="/">Lollo Rozzo</a>'
+    a = new_app(service)
+    for path, status in (("", 200), (f"a/{a}", 200), ("requests", 200), ("a/zzzzzzzzzzzz", 404)):
+        r = lollo[OWNER].page(f"/mini-apps/{path}")
+        assert r.status_code == status and r.text.count(link) == 1, path
+    # On the apps host "/" is the list of apps, and most people there can't open the lollo host.
+    for who, path, status in (
+        (OWNER, "/", 200),
+        (OWNER, f"/a/{a}/", 200),
+        (STRANGER, "/", 200),
+        (STRANGER, f"/a/{a}/", 403),
+    ):
+        r = people[who].page(path)
+        assert r.status_code == status and "topbar-note" not in r.text, (who, path)
+
+
 def test_settings_refuse_one_audience_or_origin_for_both_listeners():
     env = {
         "CF_ACCESS_TEAM_DOMAIN": "team1",
