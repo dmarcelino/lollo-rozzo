@@ -124,6 +124,54 @@ def test_an_unreadable_sender_keeps_what_else_was_found_and_a_draft_stays_own(to
     assert tools("read_message", message_id=unaddressed)["subject"] == "Mine"
 
 
+ODD = '"pay me"@evil.example'
+
+
+@pytest.mark.parametrize("addresses", [[ODD], [STRANGER, ODD]])
+@pytest.mark.parametrize("complete", [True, False])
+def test_a_reply_to_that_cannot_be_read_counts_as_another_domain(
+    screened, tools, fake_outlook, fake_screen, addresses, complete
+):
+    """The screen is not told of it then, so it can't say so itself."""
+    fake_screen.rules = {"": verdict(complete=complete)}
+    mid = fake_outlook.put(mail.outside(subject="KNOWN", replyTo=[mail.person(a) for a in addresses]))
+    for out in (tools("read_message", message_id=mid), tools("list_messages")["messages"][0]):
+        assert withheld(out) and out["codes"] == ["reply_to_differs@own"] and out["screen"] == "suspect"
+        assert "evil" not in json.dumps(out)
+
+
+def test_a_release_covers_only_the_reply_to_the_person_saw(screened, tools, fake_outlook):
+    def put(*addresses):
+        return fake_outlook.put(mail.outside(subject="KNOWN", replyTo=[mail.person(a) for a in addresses]))
+
+    plain, odd, other = put(), put(ODD), put('"pay me"@other.example')
+    assert tools("read_message", message_id=plain)["subject"] == "KNOWN"
+    assert withheld(tools("read_message", message_id=odd))
+    [item] = screened.screening.withheld()
+    screened.screening.release(item.key)
+    assert tools("read_message", message_id=odd)["subject"] == "KNOWN"
+    assert withheld(tools("read_message", message_id=other))
+
+
+def test_an_unreadable_reply_to_keeps_what_else_was_found_and_trusted_mail_is_told(tools, fake_outlook, fake_screen):
+    fake_screen.rules = {"flagged": STEERS}
+    strange = fake_outlook.put(mail.failed('"a b"@example.com', body=BAD, replyTo=[mail.person(ODD)]))
+    out = tools("read_message", message_id=strange)
+    assert out["screen"] == "high" and set(out["codes"]) == {
+        "hidden_text@own", "steers_assistant@own", "sender_unverified@own", "reply_to_differs@own"
+    }
+    own = fake_outlook.put(mail.outside(mail.ME, subject="Mine", replyTo=[mail.person(ODD)]))
+    out = tools("read_message", message_id=own)
+    assert out["subject"] == "Mine" and out["screen"] == "suspect" and out["codes"] == ["reply_to_differs@own"]
+
+
+def test_an_unreadable_reply_to_is_delivered_when_the_screen_gives_no_answer(tools, fake_outlook, fake_screen):
+    fake_screen.down = True
+    mid = fake_outlook.put(mail.outside(subject="KNOWN", replyTo=[mail.person(ODD)]))
+    out = tools("read_message", message_id=mid)
+    assert out["subject"] == "KNOWN" and out["screen"] == "unscreened"
+
+
 def test_a_message_in_any_folder_or_shared_mailbox_is_screened(screened, tools, fake_outlook):
     screened.update_policy({"levels": {"mail": "readonly"}, "sharedMailboxes": ["team@example.com"]})
     for folder in ("archive", "sentitems", "drafts", "junkemail"):

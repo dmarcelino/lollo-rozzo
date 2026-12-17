@@ -77,6 +77,7 @@ Attachment names need a call of their own for each message that has attachments,
 - **Inside mail:** `X-MS-Exchange-Organization-AuthAs`, when every one of them says `Internal` and the topmost result, if there is one, does not say that DMARC or `compauth` failed. `X-MS-Exchange-CrossTenant-AuthAs` never counts: it speaks of the sender's organization, which can be a stranger's.
 - Otherwise, or when anything contradicts: not verified.
 - An address that is missing or can't be read: the screen is told of no sender and can't report one, so the gate adds `sender_unverified` itself and the message is at least `suspect`. The person decided this on 2026-12-17.
+- A reply-to address that can't be read: the screen is not told of it either, so the gate adds `reply_to_differs`, as Gmail triggers does. One refused only because its name is too long is judged by its domain. The content key (D4) then also holds the unread addresses, so a release covers only those.
 
 *Where this comes from.* Microsoft's pages on message headers in Microsoft 365 give the result words, their formats and `compauth`. Removing `X-MS-Exchange-Organization-*` from untrusted mail is documented for Exchange Server 2013. I found no page that says it of Exchange Online, nor one that says what happens there to an `Authentication-Results` header that came with the message.
 

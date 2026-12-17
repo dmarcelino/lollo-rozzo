@@ -13,6 +13,7 @@ logs or stores text.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -38,6 +39,10 @@ PREVIEW_CHARS = 255
 MAX_LOCATION = 300
 LOCATION_MARK = "\nLocation: "
 
+# An address ADDRESS refuses only because the name before the "@" is too long. Nothing in
+# it could hide another address, so its domain is certain.
+_PLAIN_NAME = re.compile(r"[^@\s\"<>(),;:\\\[\]]+@([^@]+)")
+
 NO_TEXT = "The markup shows no text to a reader."
 UNREADABLE = "The text could not be read."
 
@@ -48,10 +53,13 @@ UNREADABLE = "The text could not be read."
 def address(recipient: Any) -> str:
     """The address of a Graph recipient, lowercase, or "" when there is none or it
     is not shaped like an address."""
-    email = recipient.get("emailAddress") if isinstance(recipient, dict) else None
-    value = email.get("address") if isinstance(email, dict) else None
-    value = value.strip().lower() if isinstance(value, str) else ""
+    value = _raw_address(recipient).lower()
     return value if ADDRESS.fullmatch(value) else ""
+
+
+def _raw_address(recipient: Any) -> str:
+    email = recipient.get("emailAddress") if isinstance(recipient, dict) else None
+    return _text(email.get("address")).strip() if isinstance(email, dict) else ""
 
 
 def location(event: dict[str, Any]) -> str:
@@ -78,7 +86,7 @@ def message_request(
         subject=_text(message.get("subject")),
         body=message.get("body"),
         sender=sender,
-        reply_to=_reply_to(message.get("replyTo"), sender),
+        reply_to=read_reply_to(message.get("replyTo"), sender)[0],
         # Sorted, so that the same message makes the same request each time.
         attachments=tuple(sorted(attachment(a) for a in attachments))[:MAX_ATTACHMENTS],
         verified=verified,
@@ -86,16 +94,53 @@ def message_request(
     )
 
 
-def _reply_to(recipients: Any, sender: str) -> str:
-    """The one reply-to address the screen is told of: of several, the one whose domain
-    is furthest from the sender's, so that a second address can't hide the first."""
-    given = [a for r in (recipients if isinstance(recipients, list) else []) if (a := address(r))]
+def read_reply_to(recipients: Any, sender: str) -> tuple[str, tuple[str, ...]]:
+    """The one reply-to address the screen is told of, and those it can't be told of
+    because they can't be read, as Graph gave them. Of several, it is the one sharing the
+    fewest domain labels with the sender, from the right: if any is at another registrable
+    domain, so is this one. gmail_triggers.screening.read_reply_to picks the same way."""
+    found, unread = [], []
+    for recipient in recipients if isinstance(recipients, list) else []:
+        if read := _reply_address(recipient):
+            found.append(read)
+        elif (given := _given(recipient)) is not None:
+            unread.append(given)
+    ours = _labels(sender)
 
-    def shared_labels(to: str) -> int:
-        ours, theirs = (a.rpartition("@")[2].split(".")[::-1] for a in (sender, to))
-        return next((i for i, (a, b) in enumerate(zip(ours, theirs, strict=False)) if a != b), min(len(ours), len(theirs)))
+    def nearness(to: str) -> tuple[int, int]:
+        theirs, shared = _labels(to), 0
+        for a, b in zip(ours, theirs, strict=False):
+            if a != b:
+                break
+            shared += 1
+        # On a tie the longer domain: "b.co.uk" is another domain than "co.uk".
+        return shared, -len(theirs)
 
-    return min(given, key=shared_labels, default="")
+    return min(found, key=nearness, default=""), tuple(unread)
+
+
+def _labels(of: str) -> list[str]:
+    """An address's domain labels, from the right. Empty ones are left out, as the
+    screen does: "a..com" is no further from "b.a.com" than "a.com"."""
+    return [label for label in reversed(of.rpartition("@")[2].split(".")) if label]
+
+
+def _reply_address(recipient: Any) -> str:
+    """Like address(), but one whose name is too long for a request keeps its domain,
+    which is all the screen compares."""
+    if (read := address(recipient)) or not (plain := _PLAIN_NAME.fullmatch(_raw_address(recipient))):
+        return read
+    stand_in = f"reply-to@{plain[1]}".lower()
+    return stand_in if ADDRESS.fullmatch(stand_in) else ""
+
+
+def _given(recipient: Any) -> str | None:
+    """What Graph gave for a recipient: its address, else its name. None when both are
+    blank: nobody is named, so there is nothing to read."""
+    email = recipient.get("emailAddress") if isinstance(recipient, dict) else None
+    if not isinstance(email, dict):
+        return ""
+    return _raw_address(recipient) or _text(email.get("name")).strip() or None
 
 
 def event_request(event: dict[str, Any]) -> ScreenRequest | None:

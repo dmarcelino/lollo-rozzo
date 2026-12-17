@@ -106,6 +106,21 @@ The sidecar SHALL treat a sender as verified only on a result that Exchange itse
 - **WHEN** a stranger's message has an address such as `"accounts payable"@example.com`, and the screen finds nothing in its text
 - **THEN** it is withheld, with `sender_unverified` as its reason
 
+### Requirement: Every reply-to address counts
+A screened message SHALL count as at least `suspect`, with the code `reply_to_differs`, when any of its reply-to addresses belongs to another domain than the sender's, or can't be read. An address that can't be used only because the name before its `@` is too long SHALL be judged by its domain. A release of a message whose reply-to address can't be read SHALL NOT cover the same content with a different one that can't be read.
+
+#### Scenario: A second address
+- **WHEN** a stranger's message asks for replies at the sender's own address and at one of another domain
+- **THEN** it is withheld, with `reply_to_differs` as its reason
+
+#### Scenario: A reply-to address that can't be read
+- **WHEN** a stranger's message has the reply-to address `"pay me"@evil.example`, and the screen finds nothing in its text
+- **THEN** it is withheld, with `reply_to_differs` as its reason
+
+#### Scenario: The same text with another unreadable reply-to
+- **WHEN** the person released a message whose reply-to address can't be read, and the same text arrives with a different one that can't be read
+- **THEN** the second message is withheld
+
 ### Requirement: The person's own drafts and sent mail are trusted
 A draft in the mailbox, and a message the connected account sent that shows no sign of having been delivered to it, SHALL be screened and handled as a trusted sender's. The folder a message is in SHALL NOT make it trusted.
 

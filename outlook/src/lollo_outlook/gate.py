@@ -47,7 +47,16 @@ from lollo_common.screenclient import SCREEN_TIMEOUT_SECONDS, ScreenClient
 from lollo_common.text import one_line
 
 from .outlook_client import OutlookClient, OutlookError
-from .screening import Readable, address, event_request, location, message_request, readable, task_request
+from .screening import (
+    Readable,
+    address,
+    event_request,
+    location,
+    message_request,
+    read_reply_to,
+    readable,
+    task_request,
+)
 from .screenstore import ScreenStore, Withheld
 from .senders import is_own, is_trusted, is_verified
 from .tokens import LostAccess
@@ -119,6 +128,8 @@ class _Item:
     trusted: bool
     request: ScreenRequest | None
     account: str | None
+    # Reply-to addresses that can't be read, so the request doesn't hold them.
+    unread: tuple[str, ...] = ()
 
     @property
     def verdict_key(self) -> str:
@@ -239,7 +250,8 @@ class Gate:
             request = message_request(message, files, verified=own or is_verified(message), trusted=trusted)
             date = message.get("receivedDateTime")
             sender = _message_sender(message)
-            return _item("message", message, request, mailbox or "", sender, date, trusted, account)
+            _, unread = read_reply_to(message.get("replyTo"), sender)
+            return _item("message", message, request, mailbox or "", sender, date, trusted, account, unread=unread)
 
         return await self._judge(await to_thread.run_sync(prepare), until)
 
@@ -328,8 +340,8 @@ class Gate:
         if item.account != self._account():
             raise LostAccess("another account was connected")
         released = self._store.released(item.key)
-        if item.kind == "message" and not item.sender and not item.trusted and verdict is not None:
-            verdict = _unverified(verdict)
+        if verdict is not None:
+            verdict = _with_unreadable(verdict, item)
         got = reading(verdict, item.trusted, released)
         if got.level == UNSCREENED and not item.trusted and not released:
             # No answer now takes nothing back: what was withheld waits for the person.
@@ -466,11 +478,19 @@ class Gate:
 # ── helpers ──────────────────────────────────────────────────────────────────
 
 
-def _unverified(verdict: Verdict) -> Verdict:
-    """The verdict on a message whose sender's address can't be read. The screen was told
-    of no sender, so it said nothing of one; a sender nobody can check is unverified."""
+def _with_unreadable(verdict: Verdict, item: _Item) -> Verdict:
+    """The screen's verdict, with the codes it can't give because it was not told of an
+    address that can't be read. They are weak codes, so they make a clean verdict suspect
+    and never high, as the screen's own would."""
+    codes = []
+    if item.unread:
+        codes.append(Finding("reply_to_differs", Part.OWN))
+    if item.kind == "message" and not item.sender and not item.trusted:
+        codes.append(Finding("sender_unverified", Part.OWN))
+    if not codes:
+        return verdict
     level = Level.SUSPECT if verdict.level is Level.CLEAN else verdict.level
-    return replace(verdict, level=level, findings=(*verdict.findings, Finding("sender_unverified", Part.OWN)))
+    return replace(verdict, level=level, findings=(*verdict.findings, *codes))
 
 
 def _left(until: float) -> float:
@@ -509,8 +529,9 @@ def _item(
     trusted: bool,
     account: str | None,
     place: str = "",
+    unread: tuple[str, ...] = (),
 ) -> _Item:
-    key = content_key(request, raw)
+    key = content_key(request, raw, unread)
     if request is not None:
         request = replace(request, caller_ref=key[:32])
     return _Item(
@@ -524,16 +545,20 @@ def _item(
         trusted=trusted,
         request=request,
         account=account,
+        unread=unread,
     )
 
 
-def content_key(request: ScreenRequest | None, raw: dict[str, Any]) -> str:
+def content_key(request: ScreenRequest | None, raw: dict[str, Any], unread: tuple[str, ...] = ()) -> str:
     """The SHA-256 of what the screen is asked about, whoever asks and whatever the
     item's id: sender, its check, subject, bodies, attachments. Of the raw fields when
-    no request could be made."""
+    no request could be made. With the reply-to addresses that can't be read, so that a
+    release covers only those the message had."""
     if request is None:
         content: Any = [raw.get(name) for name in ("from", "organizer", "subject", "body")]
     else:
         content = request.to_json()
         del content["caller_ref"], content["own_part_trusted"]
+    if unread:
+        content = [content, unread]
     return hashlib.sha256(json.dumps(content, sort_keys=True, default=str).encode()).hexdigest()
