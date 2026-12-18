@@ -4,6 +4,7 @@ per-tool level and recipient rules; this module holds state and persists it."""
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -11,15 +12,28 @@ from typing import Any
 
 from lollo_common.screenclient import ScreenClient
 
-from .config import PREFIX, Settings
+from .config import PREFIX, SIGNIN_HOST, Settings
 from .gate import Gate
+from .guard import SigninNetwork
 from .levels import Policy, apply_update, parse_policy, policy_to_json, serving
 from .outlook_client import OutlookClient
 from .recipients import AllowedRecipients
 from .screenstore import ScreenStore
-from .tokens import SessionStore, session_from_payload
+from .signin import SIGN_IN_AGAIN, Signin
+from .signinhosts import SigninHosts
+from .signinproxy import SigninProxy
+from .tokens import Session, SessionStore
 
 log = logging.getLogger("lollo_outlook.service")
+
+# How the last sign-in ended, as the page says it. Another outcome is the sign-in's
+# own message (signin.py), shown as it is.
+OUTCOMES = {
+    "": "",
+    "connected": "",
+    "cancelled": "",
+    "timeout": "The sign-in ended after 10 minutes without reaching Outlook. Sign in again to try once more.",
+}
 
 
 class Service:
@@ -40,6 +54,18 @@ class Service:
         )
         if self.store.account:
             self.gate.use_account(self.store.account)
+        # The sign-in browser: its network, its proxy, the hosts it may reach, and
+        # the sign-in and renewal that drive it.
+        explicit = ipaddress.ip_network(settings.signin_network, strict=False) if settings.signin_network else None
+        self.signin_network = SigninNetwork(explicit, SIGNIN_HOST)
+        self.hosts = SigninHosts(settings.hosts_path)
+        self.proxy = SigninProxy(self.signin_network, self.hosts)
+        self.signin = Signin(settings.signin_url, settings.signin_secret, self.store, self.hosts, self.connect)
+        self.client.use_renewer(self.signin.renew)
+
+    async def start(self) -> None:
+        """What runs beside the app: the sign-in browser's proxy."""
+        await self.proxy.start(port=self._settings.proxy_port)
 
     # -- policy -----------------------------------------------------------
 
@@ -74,17 +100,14 @@ class Service:
 
     # -- session ----------------------------------------------------------
 
-    async def connect(self, payload: Any) -> None:
-        """Validate the handover and immediately redeem the refresh token for a
-        Graph token, so a tenant that refuses (Conditional Access, token
-        protection, restricted first-party apps) fails here, not on the first
-        tool call. Raises ConnectError (bad payload) or LostAccess (refused)."""
-        session = session_from_payload(payload)
-        stored = await self.client.redeem_for_session(session)
-        self.store.set(stored)
-        self.gate.use_account(stored.account)
+    def connect(self, session: Session) -> None:
+        """Keep the session a sign-in on the page ended with (signin.py)."""
+        self.store.set(session)
+        self.gate.use_account(session.account)
 
-    def disconnect(self) -> None:
+    async def disconnect(self) -> None:
+        """Delete the sign-in, and end a sign-in or renewal under way."""
+        await self.signin.stop()
         self.store.disconnect()
         self.gate.disconnect()
 
@@ -101,12 +124,26 @@ class Service:
         return {
             "connected": session is not None,
             "account": session.account if session else None,
-            "can_refresh": bool(session and session.refresh_token),
             "serving": session is not None and serving(self._policy),
+            "signin": {
+                "available": self.signin.available,
+                "signing_in": self.signin.signing_in,
+                "message": self._signin_message(),
+                "refused": self.hosts.refused(),
+                "allowed": self.hosts.allowed(),
+            },
             "policy": policy_to_json(self._policy),
         }
 
+    def _signin_message(self) -> str:
+        """How the last sign-in ended, or that the kept sign-in can't renew the token."""
+        if self.store.session is not None and self.signin.expired == self.store.connection:
+            return SIGN_IN_AGAIN
+        return OUTCOMES.get(self.signin.outcome, self.signin.outcome)
+
     async def aclose(self) -> None:
+        await self.signin.stop()
+        await self.proxy.close()
         await self.gate.aclose()
         await self.client.aclose()
         self.screening.close()

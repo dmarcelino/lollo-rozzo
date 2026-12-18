@@ -3,7 +3,7 @@ from datetime import timedelta
 from lollo_outlook.freebusy import free_gaps, parse_dt
 
 
-def test_parse_graph_fractional_seconds():
+def test_parse_fractional_seconds():
     assert parse_dt("2026-01-20T09:00:00.0000000").hour == 9
 
 

@@ -5,7 +5,8 @@ Only what Exchange wrote when it delivered the message counts, and every doubt r
 as "not verified". The rules come from Microsoft's documentation and have not been
 checked on a real mailbox yet (task 8.1); outlook/README.md says what that means.
 
-Pure: no I/O. `message` is a Graph message fetched with internetMessageHeaders.
+Pure: no I/O. `message` is a message fetched with its transport headers, which outlook_client
+hands on as internetMessageHeaders.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ _PROPERTY = re.compile(r"[a-z.]+=[^\s;]*")
 
 
 def _headers(message: dict[str, Any]) -> list[tuple[str, str]]:
-    """(lowercase name, value) of each header, newest first, as Graph lists them."""
+    """(lowercase name, value) of each header, newest first, as they were written."""
     raw = message.get("internetMessageHeaders")
     out = []
     for header in raw if isinstance(raw, list) else []:

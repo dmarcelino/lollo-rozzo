@@ -1045,15 +1045,30 @@ ensure_executor_token() {
     env_set "$f" LOLLO_EXECUTOR_TOKEN "$(openssl rand -hex 32)"
 }
 
-# ensure_outlook_secret NAME -> gives the stack, once, the key that encrypts the
+# ensure_outlook_secret NAME -> gives the stack, once, the key that seals the
 # Outlook sidecar's stored session at rest. Kept only in stack.env (the sidecar's
 # environment), never on the data volume. Nothing rotates it; replacing it makes
-# the stored session unreadable, so the person reconnects with the bookmarklet.
+# the stored session unreadable, so the person signs in again on the page.
 ensure_outlook_secret() {
   local f
   f=$(stack_env "$1")
   [[ -n $(env_get "$f" OUTLOOK_SECRET) ]] ||
     env_set "$f" OUTLOOK_SECRET "$(openssl rand -hex 32)"
+}
+
+# ensure_outlook_signin_secret NAME -> gives the stack, once, the secret only
+# lollo-outlook and its sign-in browser know (OUTLOOK_SIGNIN_SECRET, the path of
+# the browser's DevTools WebSocket), whatever the profiles. Made only when missing
+# and never rotated by lolloctl; to replace it, delete its line from stack.env and
+# run `lolloctl up`.
+ensure_outlook_signin_secret() {
+  local f secret
+  f=$(stack_env "$1")
+  if [[ -z $(env_get "$f" OUTLOOK_SIGNIN_SECRET) ]]; then
+    secret=$(openssl rand 32 | base64url) || die "openssl could not generate the Outlook sign-in secret"
+    [[ $secret =~ $BROWSER_SECRET_RE ]] || die "openssl produced a malformed Outlook sign-in secret"
+    env_set "$f" OUTLOOK_SIGNIN_SECRET "$secret"
+  fi
 }
 
 # NOTIFY_SOURCES: the senders of the notifications service, "<SOURCE> <service>":
@@ -1363,6 +1378,16 @@ check_stack() {
   [[ -z $k ]] || die "$name: $k"
   k=$(browser_network_members "$name" "$rendered" | awk '!/^lollo-browser(-engine|-pipelock)?$/' | paste -sd, - | sed 's/,/, /g')
   [[ -z $k ]] || die "$name: $k join(s) the browser's network; only lollo-browser-engine, lollo-browser and lollo-browser-pipelock may (compose/browser.yml)"
+  # Outlook's sign-in browser runs Microsoft's pages with the person's password
+  # typed in, and its network leads only to lollo-outlook's proxy; lollo-outlook
+  # holds the mail token. Sharing either namespace, or joining that network,
+  # would reach them.
+  k=$(jq -r '[.services | to_entries[] | (.value.network_mode // "") as $m
+      | select($m | test("^service:lollo-outlook(-signin)?$") or (startswith("container:") and contains("lollo-outlook")))
+      | "\(.key) shares the network namespace of Outlook (\($m))"] | join("; ")' <<<"$rendered")
+  [[ -z $k ]] || die "$name: $k"
+  k=$(outlook_signin_members "$name" "$rendered" | awk '!/^lollo-outlook(-signin)?$/' | paste -sd, - | sed 's/,/, /g')
+  [[ -z $k ]] || die "$name: $k join(s) Outlook's sign-in network; only lollo-outlook and lollo-outlook-signin may (compose/outlook.yml)"
   check_images "$name" "$rendered"
   # Whatever the profiles: the tokens are made either way, and a sender turned
   # on later must find its own the only one it holds.
@@ -1875,22 +1900,66 @@ check_news_radar() {
     die "$name: lollo-news-radar may mount only its volume news-radar-data, at /data (compose/news-radar.yml)"
 }
 
-# check_outlook NAME RENDERED ENV_FILE -> the Outlook service keeps what
-# compose/outlook.yml gives it: a hardened sidecar (check_sidecar) on the default
-# and agents networks only, mounting only its own volume, outlook-data, at /data; and the key
-# that seals the session there (OUTLOOK_SECRET) is at least 32 characters.
+# outlook_signin_members NAME RENDERED -> the services on the Outlook sign-in
+# network, one per line, sorted: those naming `outlook-signin`, or any network
+# Compose names lollo-NAME_outlook-signin, the network's own name
+outlook_signin_members() {
+  jq -r --arg n "lollo-$1_outlook-signin" '[.networks // {} | to_entries[] | select(.key == "outlook-signin" or .value.name == $n) | .key] as $nets
+    | .services | to_entries[] | select(.value.networks // {} | keys | any(. as $k | $nets | index($k))) | .key' <<<"$2" | sort
+}
+
+# check_outlook NAME RENDERED ENV_FILE -> the Outlook services keep what
+# compose/outlook.yml gives them (outlook/README.md, "Rules"):
+# - lollo-outlook: a hardened sidecar on the default, agents and outlook-signin
+#   networks only, mounting only its volume at /data; the key that seals the
+#   session there (OUTLOOK_SECRET) at least 32 characters;
+# - lollo-outlook-signin, the sign-in browser: hardened, no-new-privileges and
+#   memory and process limits, no volume at all, the outlook-signin network only,
+#   the browser engine's seccomp profile and no other, nothing unconfined, not
+#   root, and no switch that turns Chromium's sandbox off;
+# - OUTLOOK_SIGNIN_SECRET at least 43 base64url characters;
+# - the outlook-signin network internal, with exactly those two on it.
 check_outlook() {
-  local name=$1 rendered=$2 k svc
+  local name=$1 rendered=$2 k svc members
   check_sidecar "$name" "$rendered" lollo-outlook lollo-outlook compose/outlook.yml
   svc=$(jq -c '.services["lollo-outlook"]' <<<"$rendered")
-  # default: Microsoft Graph and cloudflared; agents (compose/networks.yml): the app-server.
-  jq -e '(.networks // {"default": null} | keys) == ["agents", "default"]' <<<"$svc" >/dev/null ||
-    die "$name: lollo-outlook must be on the default and agents networks only (compose/networks.yml)"
+  # default: Outlook's API and cloudflared; agents (compose/networks.yml): the
+  # app-server; outlook-signin: the sign-in browser, which it drives and proxies.
+  jq -e '(.networks // {"default": null} | keys) == ["agents", "default", "outlook-signin"]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-outlook must be on the default, agents and outlook-signin networks only (compose/outlook.yml, compose/networks.yml)"
   jq -e '[(.volumes // [])[] | select(.type != "tmpfs") | {type, source, target}]
     == [{"type": "volume", "source": "outlook-data", "target": "/data"}]' <<<"$svc" >/dev/null ||
     die "$name: lollo-outlook may mount only its volume outlook-data, at /data (compose/outlook.yml)"
   k=$(env_get "$3" OUTLOOK_SECRET)
   ((${#k} >= 32)) || die "$name: OUTLOOK_SECRET must be at least 32 characters (delete the line and run: lolloctl up $name)"
+  [[ $(env_get "$3" OUTLOOK_SIGNIN_SECRET) =~ $BROWSER_SECRET_RE ]] ||
+    die "$name: OUTLOOK_SIGNIN_SECRET must be at least 43 base64url characters (delete the line and run: lolloctl up $name)"
+  check_sidecar "$name" "$rendered" lollo-outlook lollo-outlook-signin compose/outlook.yml
+  svc=$(jq -c '.services["lollo-outlook-signin"]' <<<"$rendered")
+  jq -e '(.security_opt // []) | any(. == "no-new-privileges:true" or . == "no-new-privileges" or . == "no-new-privileges=true")' <<<"$svc" >/dev/null ||
+    die "$name: lollo-outlook-signin must have no-new-privileges (compose/outlook.yml)"
+  jq -e '((.mem_limit // "0") | tostring | . != "0" and . != "") and ((.pids_limit // 0) | tonumber > 0)' <<<"$svc" >/dev/null ||
+    die "$name: lollo-outlook-signin must have a mem_limit and a pids_limit (compose/outlook.yml)"
+  jq -e '[(.volumes // [])[] | select(.type != "tmpfs")] | length == 0' <<<"$svc" >/dev/null ||
+    die "$name: lollo-outlook-signin must not mount anything; Microsoft's pages run there, and the session is lollo-outlook's (compose/outlook.yml)"
+  jq -e '(.networks // {"default": null} | keys) == ["outlook-signin"]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-outlook-signin must be on the outlook-signin network only; its only way out is lollo-outlook's proxy (compose/outlook.yml)"
+  jq -e --arg p "seccomp=$LOLLO_HOME/$BROWSER_SECCOMP" '[(.security_opt // [])[] | select(test("^seccomp[=:]"))] == [$p]' <<<"$svc" >/dev/null ||
+    die "$name: lollo-outlook-signin must run with seccomp=$LOLLO_HOME/$BROWSER_SECCOMP and no other seccomp profile; Chromium's sandbox needs it (compose/outlook.yml)"
+  [[ -f $LOLLO_HOME/$BROWSER_SECCOMP ]] || die "$name: the sign-in browser's seccomp profile $LOLLO_HOME/$BROWSER_SECCOMP is missing"
+  k=$(jq -r '[(.security_opt // [])[] | select(test("unconfined|disable"; "i"))] | join(", ")' <<<"$svc")
+  [[ -z $k ]] || die "$name: lollo-outlook-signin must not set $k; it weakens Chromium's sandbox or its container (compose/outlook.yml)"
+  jq -e '(.user // "") | test("^(0|root)(:|$)") | not' <<<"$svc" >/dev/null ||
+    die "$name: lollo-outlook-signin must not run as root; Chromium's sandbox runs as its image's user (compose/outlook.yml)"
+  k=$(jq -r '[((.command // []), (.entrypoint // []) | if type == "array" then .[] else . end),
+      ((.environment // {}) | to_entries[] | select(.key != "OUTLOOK_SIGNIN_SECRET") | "\(.key)=\(.value // "")")
+    | select(test("no[-_]?sandbox|disable[-_][a-z_-]*sandbox|no-zygote|chromium_?sandbox"; "i"))] | join(", ")' <<<"$svc")
+  [[ -z $k ]] || die "$name: lollo-outlook-signin must not turn Chromium's sandbox off ($k); see outlook/signin/README.md"
+  members=$(outlook_signin_members "$name" "$rendered" | paste -sd, -)
+  [[ $members == lollo-outlook,lollo-outlook-signin ]] ||
+    die "$name: only lollo-outlook and lollo-outlook-signin may join the outlook-signin network, and both must (found: ${members:-none})"
+  jq -e '.networks["outlook-signin"].internal == true' <<<"$rendered" >/dev/null ||
+    die "$name: the outlook-signin network must be internal; the sign-in browser's only way out is lollo-outlook's proxy (compose/outlook.yml)"
 }
 
 # check_mini_apps NAME RENDERED ENV_FILE -> the Mini Apps service keeps what

@@ -518,6 +518,7 @@ up_stack() {
   sync_push_contact "$1"
   ensure_executor_token "$1"
   ensure_outlook_secret "$1"
+  ensure_outlook_signin_secret "$1"
   # No keypair yet: a stack from before the notifications service, whose tunnel
   # has no /notifications/ route. `up` makes no Cloudflare call; `profiles`
   # applies the routes (`add` and `profiles` make the keypair first themselves).
@@ -1221,6 +1222,8 @@ apply_report() {
 # it; its `up` follows
 apply_profiles() {
   ensure_executor_token "$1"
+  ensure_outlook_secret "$1"
+  ensure_outlook_signin_secret "$1"
   ensure_notify_secrets "$1"
   ensure_screen_tokens "$1"
   ensure_browser_secrets "$1"
@@ -1583,6 +1586,7 @@ set_profiles() {
   for n in "${scope[@]}"; do
     ensure_executor_token "$n"
     ensure_outlook_secret "$n"
+    ensure_outlook_signin_secret "$n"
     ensure_notify_secrets "$n"
     ensure_screen_tokens "$n"
     ensure_browser_secrets "$n"

@@ -9,13 +9,13 @@ from starlette.testclient import TestClient
 from lollo_outlook.app import CODE_WORDS, PART_WORDS, create_app, reasons
 from lollo_outlook.screenstore import Withheld
 
-from .conftest import NAVIGATE, ORIGIN, connect, make_jwt, verdict
+from .conftest import PEER, NAVIGATE, ORIGIN, connect, make_jwt, verdict
 
 
 @pytest.fixture
 def page(service, authenticator, signing_key):
     connect(service)
-    with TestClient(create_app(service, authenticator, ORIGIN), base_url=ORIGIN, follow_redirects=False) as client:
+    with TestClient(create_app(service, authenticator, ORIGIN), base_url=ORIGIN, follow_redirects=False, client=PEER) as client:
         client.headers["cf-access-jwt-assertion"] = make_jwt(signing_key)
         yield client
 
@@ -121,13 +121,16 @@ def test_a_form_without_its_token_or_from_elsewhere_is_refused(page, service, pa
     assert not service.screening.enabled and service.screening.trusted() == [] and service.screening.withheld()
 
 
-def test_saving_the_access_policy_leaves_screening_alone(page, service):
+def test_saving_the_access_policy_leaves_screening_and_sign_in_hosts_alone(page, service, settings):
     service.screening.set_enabled(True)
     service.screening.set_trusted("hal@example.com")
+    service.hosts.allow("sso.example.com")
+    kept = open(settings.hosts_path, "rb").read()
     csrf = re.search(r'name="csrf" value="([^"]+)"', show(page))[1]
     r = page.post("/outlook/policy", data={"csrf": csrf, "level_mail": "readonly"}, headers={**NAVIGATE, "origin": ORIGIN})
     assert r.status_code == 303 and service.policy.level("mail") == "readonly"
     assert service.screening.enabled and service.screening.trusted() == ["hal@example.com"]
+    assert open(settings.hosts_path, "rb").read() == kept and service.hosts.allowed() == ["sso.example.com"]
 
 
 def test_every_code_has_words():

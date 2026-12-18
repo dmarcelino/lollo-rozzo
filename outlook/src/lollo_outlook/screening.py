@@ -1,11 +1,12 @@
-"""From a Microsoft Graph message, event or task to the text an agent may have
+"""From an Outlook message, event or task (in the field names outlook_client.py
+gives it) to the text an agent may have
 (openspec: outlook/readable-text; design D1, D8).
 
 Each item becomes the mail screen's request (lollo_common.mailscreen), and the text
 for the agent is read from that request, after its bodies were cut to what a request
 may hold, with lollo_common.mailtext: what a reader would see, within the limits of
 the screen's judge. So an agent never gets hidden text, nor text the screen would not
-be given. Graph's own `bodyPreview` is never used: it can hold hidden text.
+be given. Outlook's own `bodyPreview` is never used: it can hold hidden text.
 
 Everything here comes from strangers. Nothing raises on an odd value, and nothing
 logs or stores text.
@@ -33,7 +34,7 @@ from lollo_common.mailscreen import (
 from lollo_common.mailtext import analyse, shown_blocks
 from lollo_common.text import encodable, one_line, visible
 
-# A preview in a list, as long as Graph's own.
+# A preview in a list, as long as Outlook's own.
 PREVIEW_CHARS = 255
 # An event's location follows its subject in the request's one subject field.
 MAX_LOCATION = 300
@@ -47,11 +48,11 @@ NO_TEXT = "The markup shows no text to a reader."
 UNREADABLE = "The text could not be read."
 
 
-# ── from Graph to a request ──────────────────────────────────────────────────
+# ── from Outlook to a request ────────────────────────────────────────────────
 
 
 def address(recipient: Any) -> str:
-    """The address of a Graph recipient, lowercase, or "" when there is none or it
+    """The address of a recipient, lowercase, or "" when there is none or it
     is not shaped like an address."""
     value = _raw_address(recipient).lower()
     return value if ADDRESS.fullmatch(value) else ""
@@ -68,7 +69,7 @@ def location(event: dict[str, Any]) -> str:
 
 
 def attachment(item: dict[str, Any]) -> Attachment:
-    """A Graph attachment's name and type, as the screen gets them."""
+    """An attachment's name and type, as the screen gets them."""
     return Attachment(
         _text(item.get("name"))[:MAX_ATTACHMENT_NAME], _text(item.get("contentType"))[:MAX_ATTACHMENT_TYPE]
     )
@@ -96,7 +97,7 @@ def message_request(
 
 def read_reply_to(recipients: Any, sender: str) -> tuple[str, tuple[str, ...]]:
     """The one reply-to address the screen is told of, and those it can't be told of
-    because they can't be read, as Graph gave them. Of several, it is the one sharing the
+    because they can't be read, as Outlook gave them. Of several, it is the one sharing the
     fewest domain labels with the sender, from the right: if any is at another registrable
     domain, so is this one. gmail_triggers.screening.read_reply_to picks the same way."""
     found, unread = [], []
@@ -135,7 +136,7 @@ def _reply_address(recipient: Any) -> str:
 
 
 def _given(recipient: Any) -> str | None:
-    """What Graph gave for a recipient: its address, else its name. None when both are
+    """What Outlook gave for a recipient: its address, else its name. None when both are
     blank: nobody is named, so there is nothing to read."""
     email = recipient.get("emailAddress") if isinstance(recipient, dict) else None
     if not isinstance(email, dict):
@@ -144,7 +145,7 @@ def _given(recipient: Any) -> str | None:
 
 
 def event_request(event: dict[str, Any]) -> ScreenRequest | None:
-    """The request for an event: no sender, since nothing in Graph's answer says
+    """The request for an event: no sender, since nothing in Outlook's answer says
     whether the organizer is who it claims to be."""
     subject, place = _text(event.get("subject")), location(event)
     if place:

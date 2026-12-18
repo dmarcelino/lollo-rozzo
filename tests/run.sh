@@ -152,14 +152,24 @@ triggers_config() {
   landing_config
 }
 
-# outlook_config -> the rendered config also holds the Outlook service
-# compose/outlook.yml renders, the mail screen and the landing service
+# outlook_config -> the rendered config also holds the Outlook services
+# compose/outlook.yml renders (the sidecar, its sign-in browser and their
+# network), the mail screen and the landing service; the test's copy of the code
+# has the browser engine's seccomp profile, which the sign-in browser uses
 outlook_config() {
+  mkdir -p "$H/browser/engine"
+  printf '{"defaultAction":"SCMP_ACT_ERRNO"}\n' >"$H/browser/engine/seccomp.json"
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-outlook"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],
-      "environment":('"$LOLLO_ENV"' + {"SCREEN_TOKEN":"${SCREEN_TOKEN_OUTLOOK}","SCREEN_URL":"http://lollo-mail-screen:8000"}),
-      "networks":{"agents":null,"default":null},
-      "volumes":[{"type":"volume","source":"outlook-data","target":"/data","volume":{}}]}'
+      "environment":('"$LOLLO_ENV"' + {"OUTLOOK_SIGNIN_SECRET":"${OUTLOOK_SIGNIN_SECRET}","SCREEN_TOKEN":"${SCREEN_TOKEN_OUTLOOK}","SCREEN_URL":"http://lollo-mail-screen:8000"}),
+      "networks":{"agents":null,"default":null,"outlook-signin":null},
+      "volumes":[{"type":"volume","source":"outlook-data","target":"/data","volume":{}}]}
+    | .services["lollo-outlook-signin"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"shm_size":"268435456",
+      "command":null,"entrypoint":null,
+      "environment":{"OUTLOOK_SIGNIN_SECRET":"${OUTLOOK_SIGNIN_SECRET}","OUTLOOK_SIGNIN_PROXY":"http://lollo-outlook:8888","TZ":"UTC"},
+      "networks":{"outlook-signin":null},"mem_limit":"1073741824","pids_limit":256,
+      "security_opt":["no-new-privileges:true","seccomp='"$H"'/browser/engine/seccomp.json"]}
+    | .networks["outlook-signin"] = {"name":"lollo-alfred_outlook-signin","ipam":{},"internal":true}'
   screen_config
   landing_config
 }
@@ -1745,8 +1755,98 @@ test_check_refuses_an_outlook_that_loses_its_isolation() {
   outlook_refused "$OL.network_mode = \"service:app-server\"" "lollo-outlook must not set network_mode"
   outlook_refused "$OL.volumes += [{\"type\":\"bind\",\"source\":\"/srv\",\"target\":\"/srv\"}]" "lollo-outlook must not mount host paths"
   outlook_refused "$OL.volumes += [{\"type\":\"volume\",\"source\":\"scratch\",\"target\":\"/scratch\"}]" "lollo-outlook may mount only its volume outlook-data"
-  outlook_refused "$OL.networks = {\"default\":null,\"code-egress\":null}" "lollo-outlook must be on the default and agents networks only"
+  outlook_refused "$OL.networks = {\"default\":null,\"code-egress\":null}" "lollo-outlook must be on the default, agents and outlook-signin networks only"
+  outlook_refused "$OL.networks = {\"default\":null,\"agents\":null}" "lollo-outlook must be on the default, agents and outlook-signin networks only"
   outlook_refused "$OL.environment.CF_ACCESS_AUD = \"\${CF_ACCESS_AUD}\"" "lollo-outlook must accept only the lollo's Access application"
+}
+
+OS='.services["lollo-outlook-signin"]'
+
+test_check_refuses_a_sign_in_browser_that_loses_its_isolation() {
+  outlook_refused "del($OS)" "the lollo-outlook profile is on but lollo-outlook-signin is not in the rendered config"
+  outlook_refused "del($OS.read_only)" "lollo-outlook-signin must have read_only: true"
+  outlook_refused "$OS.cap_drop = [\"NET_RAW\"]" "lollo-outlook-signin must drop all capabilities"
+  outlook_refused "$OS.privileged = true" "lollo-outlook-signin must not set privileged"
+  outlook_refused "$OS.security_opt = [\"seccomp=/x/seccomp.json\"]" "lollo-outlook-signin must have no-new-privileges"
+  outlook_refused "del($OS.mem_limit)" "lollo-outlook-signin must have a mem_limit and a pids_limit"
+  outlook_refused "$OS.volumes = [{\"type\":\"volume\",\"source\":\"scratch\",\"target\":\"/scratch\"}]" "lollo-outlook-signin must not mount anything"
+  outlook_refused "$OS.volumes = [{\"type\":\"volume\",\"source\":\"outlook-data\",\"target\":\"/data\"}]" "lollo-outlook-signin mount(s) the Outlook session volume"
+  outlook_refused "$OS.networks = {\"outlook-signin\":null,\"default\":null}" "lollo-outlook-signin must be on the outlook-signin network only"
+  outlook_refused "$OS.networks = {\"outlook-signin\":null,\"agents\":null}" "lollo-outlook-signin must be on the outlook-signin network only"
+  outlook_refused "$OS.security_opt = [\"no-new-privileges:true\"]" "lollo-outlook-signin must run with seccomp="
+  outlook_refused "$OS.security_opt += [\"seccomp=unconfined\"]" "lollo-outlook-signin must run with seccomp="
+  outlook_refused "$OS.security_opt += [\"apparmor=unconfined\"]" "lollo-outlook-signin must not set apparmor=unconfined"
+  outlook_refused "$OS.user = \"root\"" "lollo-outlook-signin must not run as root"
+  outlook_refused "$OS.command = [\"--no-sandbox\"]" "lollo-outlook-signin must not turn Chromium's sandbox off (--no-sandbox)"
+  outlook_refused "$OS.environment.CHROMIUM_FLAGS = \"--no-zygote\"" "lollo-outlook-signin must not turn Chromium's sandbox off (CHROMIUM_FLAGS=--no-zygote)"
+}
+
+test_check_refuses_another_member_or_an_open_outlook_signin_network() {
+  outlook_refused '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.networks["outlook-signin"] = null' "searxng join(s) Outlook's sign-in network; only lollo-outlook and lollo-outlook-signin may"
+  outlook_refused '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.networks.x = null | .networks.x = {"name":"lollo-alfred_outlook-signin"}' "searxng join(s) Outlook's sign-in network"
+  outlook_refused '.networks["outlook-signin"].internal = false' "the outlook-signin network must be internal"
+}
+
+test_check_refuses_outlooks_namespace_or_sign_in_network_whatever_the_profiles() {
+  local edit
+  for edit in '.services.searxng.network_mode = "service:lollo-outlook-signin"' \
+    '.services.searxng.network_mode = "container:lollo-alfred-lollo-outlook-1"'; do
+    teardown
+    setup
+    added
+    config_edit ".services.searxng.cap_drop = [\"NET_RAW\"] | $edit"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: searxng shares the network namespace of Outlook"
+  done
+  teardown
+  setup
+  added
+  config_edit '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.networks.x = null | .networks.x = {"name":"lollo-alfred_outlook-signin","internal":true}'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: searxng join(s) Outlook's sign-in network; only lollo-outlook and lollo-outlook-signin may"
+}
+
+test_check_refuses_a_missing_sign_in_seccomp_file() {
+  added
+  with_outlook
+  rm "$H/browser/engine/seccomp.json"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: the sign-in browser's seccomp profile $H/browser/engine/seccomp.json is missing"
+}
+
+test_check_refuses_a_missing_or_malformed_outlook_signin_secret() {
+  local k
+  for k in "" short "$(printf 'a%.0s' {1..42})" "$(printf 'a%.0s' {1..42})+"; do
+    teardown
+    setup
+    added
+    with_outlook
+    sed -i "s/^OUTLOOK_SIGNIN_SECRET=.*/OUTLOOK_SIGNIN_SECRET=$k/" "$D/stacks/alfred/stack.env"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: OUTLOOK_SIGNIN_SECRET must be at least 43 base64url characters"
+  done
+}
+
+test_up_creates_the_outlook_signin_secret_once() {
+  added
+  local s
+  s=$(senv alfred OUTLOOK_SIGNIN_SECRET)
+  [[ $s =~ ^[A-Za-z0-9_-]{43}$ ]] || fail "bad secret [$s]"
+  ctl add hal hal@example.com
+  ok_rc
+  [[ $(senv hal OUTLOOK_SIGNIN_SECRET) != "$s" ]] || fail "same sign-in secret"
+  ctl up alfred
+  ok_rc
+  eq "$(senv alfred OUTLOOK_SIGNIN_SECRET)" "$s"
+  sed -i '/^OUTLOOK_SIGNIN_SECRET=/d' "$D/stacks/alfred/stack.env"
+  ctl up alfred
+  ok_rc
+  [[ $(senv alfred OUTLOOK_SIGNIN_SECRET) =~ ^[A-Za-z0-9_-]{43}$ ]] || fail "secret not recreated"
+  [[ $(senv alfred OUTLOOK_SIGNIN_SECRET) != "$s" ]] || fail "secret reused"
 }
 
 test_check_refuses_a_short_outlook_secret() {

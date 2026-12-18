@@ -1,184 +1,345 @@
-"""The Microsoft Graph client and FOCI token redemption.
+"""The Outlook REST v2.0 client (openspec outlook-rest-streamed-signin, D1).
 
-The browser hands over a refresh token issued to one of Microsoft's own
-first-party apps (the Outlook/Office web client). Those apps form a "family"
-(FOCI), so that refresh token can be redeemed at the token endpoint for a
-Microsoft Graph access token under the same first-party client id — no app
-registration and no new admin consent, because the delegated permissions are
-already granted to the family for this user. A tenant may still refuse the
-redemption (Conditional Access, token protection, restricted first-party apps);
-that surfaces here as a clear LostAccess message, which the connect flow shows.
+It calls https://outlook.office.com/api/v2.0 with the bearer token Outlook on the
+web sent, as outlook-access does: the token, X-AnchorMailbox and the cookies kept for
+Outlook's host on every request. Parts are ported from outlook-access's
+src/http/outlook-client.ts (MIT; NOTICE-outlook-access.txt).
 
-Policy (levels, allowed recipients, attendees) is NOT enforced here — that is the
-tool layer (mcp_tools.py); this layer only talks to Graph with the token.
+This is the one module that knows the API. Answers come back with Graph's field
+names (each key's first letter lowered, and the few shapes that differ mapped), so
+the gate, screening, the sender check and the tools read what they always read:
+- a message's transport headers (MAPI's PR_TRANSPORT_MESSAGE_HEADERS) become
+  `internetMessageHeaders`, in the order written;
+- Outlook tasks take To Do's names (`title`, `wellknownListName`, `displayName`);
+- attachment types take Graph's names.
+
+The token and the cookies go only to Outlook's API host, over HTTPS, directly:
+`trust_env=False`, so no proxy ever sees them, and a next-page link to another host
+is refused. Policy (levels, allowed recipients, attendees) is NOT enforced here; that
+is the tool layer (mcp_tools.py).
 """
 
 from __future__ import annotations
 
+import contextvars
 import logging
+import re
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
-from .config import GRAPH_API_BASE, GRAPH_SCOPE, HTTP_TIMEOUT_SECONDS, REFRESH_WINDOW_SECONDS, Settings
-from .tokens import LostAccess, Session, SessionStore
+from .config import API_BASE, API_HOST, HTTP_TIMEOUT_SECONDS, REFRESH_WINDOW_SECONDS, Settings
+from .tokens import LostAccess, Session, SessionStore, SignInAgain
 
 log = logging.getLogger("lollo_outlook.client")
 
+# A renewal that could not run (a sign-in under way, the sign-in browser busy or
+# down) leaves the current token in use while it has at least this long left.
+STILL_USABLE_SECONDS = 30
 
-# What the tools and screening read of a message. Graph gives a message's headers,
-# which hold Exchange's check of the sender, only when they are selected.
-MESSAGE_FIELDS = (
-    "id,subject,from,sender,replyTo,toRecipients,ccRecipients,bccRecipients,receivedDateTime,isRead,isDraft,"
-    "hasAttachments,body,internetMessageHeaders"
-)
+# The MAPI property that holds a message's transport headers, as outlook-access
+# names extended properties.
+HEADERS_PROPERTY = "String 0x007D"
+HEADERS_EXPAND = f"SingleValueExtendedProperties($filter=PropertyId eq '{HEADERS_PROPERTY}')"
 # Attachments asked for their names: more than a screen request holds (20).
 MAX_LISTED_ATTACHMENTS = 100
+# The most headers kept of one message, and the most characters of one.
+MAX_HEADERS = 500
+MAX_HEADER_CHARS = 16_384
+
+# String values that are enumerations, whose case v2.0 writes otherwise than Graph.
+_ENUM_KEYS = frozenset({"flagStatus", "status", "type", "importance", "showAs", "response"})
+_BODY_TYPES = {"html": "HTML", "text": "Text"}
+_ODATA_TYPE = re.compile(r"#Microsoft\.OutlookServices\.(\w+)")
+_HEADER_NAME = re.compile(r"[!-9;-~]+")
+# Graph's well-known task list names, from v2.0's IsDefaultFolder.
+DEFAULT_LIST, OTHER_LIST = "defaultList", "none"
+
+Renewer = Callable[[int], Awaitable[None]]
+
+# How long renewals took in this task, a tool call: the gate's waits give it back,
+# so the call still ends within the bridge's 120 s.
+_RENEWAL_SECONDS: contextvars.ContextVar[float] = contextvars.ContextVar("renewal_seconds", default=0.0)
+
+
+def renewal_seconds() -> float:
+    return _RENEWAL_SECONDS.get()
 
 
 class OutlookError(Exception):
-    """A non-success answer from Graph that is not an auth failure."""
+    """A non-success answer from the API that is not an auth failure."""
 
     def __init__(self, status: int, message: str):
         super().__init__(message)
         self.status = status
 
 
+# ── Graph's names on the way in, v2.0's on the way out ──────────────────────
+
+
+def _lower_first(key: str) -> str:
+    return key[:1].lower() + key[1:]
+
+
+def _upper_first(key: str) -> str:
+    return key[:1].upper() + key[1:]
+
+
+def from_api(value: Any, key: str = "") -> Any:
+    """An answer of v2.0 with Graph's names: keys and enumerations lowered first."""
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            if not isinstance(k, str):
+                continue
+            if k == "@odata.type" and isinstance(v, str):
+                out[k] = _ODATA_TYPE.sub(lambda m: f"#microsoft.graph.{_lower_first(m[1])}", v)
+            elif k.startswith("@"):
+                out[k] = v
+            else:
+                name = _lower_first(k)
+                out[name] = from_api(v, name)
+        return out
+    if isinstance(value, list):
+        return [from_api(v, key) for v in value]
+    if isinstance(value, str):
+        if key == "contentType" and value in _BODY_TYPES.values():
+            return value.lower()
+        if key in _ENUM_KEYS:
+            return _lower_first(value)
+    return value
+
+
+def to_api(value: Any, key: str = "") -> Any:
+    """A request body with Graph's names, as v2.0 takes it."""
+    if isinstance(value, dict):
+        return {k if k.startswith("@") else _upper_first(k): to_api(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [to_api(v, key) for v in value]
+    if isinstance(value, str):
+        if key == "contentType" and value.lower() in _BODY_TYPES:
+            return _BODY_TYPES[value.lower()]
+        if key in _ENUM_KEYS:
+            return _upper_first(value)
+    return value
+
+
+def parse_headers(block: Any) -> list[dict[str, str]]:
+    """A raw header block as `internetMessageHeaders`: [{name, value}] in the order
+    written, folded lines joined. A line that is neither a header nor a continuation
+    is left out; nothing raises."""
+    if not isinstance(block, str):
+        return []
+    out: list[dict[str, str]] = []
+    for line in block.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if not line.strip():
+            if out:
+                break  # the end of the headers
+            continue
+        if line[0] in " \t":
+            if out and len(out[-1]["value"]) < MAX_HEADER_CHARS:
+                out[-1]["value"] = (out[-1]["value"] + " " + line.strip())[:MAX_HEADER_CHARS]
+            continue
+        name, colon, value = line.partition(":")
+        if colon and _HEADER_NAME.fullmatch(name):
+            if len(out) >= MAX_HEADERS:
+                break
+            out.append({"name": name, "value": value.strip()[:MAX_HEADER_CHARS]})
+    return out
+
+
+def _with_headers(message: Any) -> Any:
+    """A message whose extended properties were asked for, with its headers."""
+    if not isinstance(message, dict):
+        return message
+    properties = message.pop("singleValueExtendedProperties", None)
+    block = None
+    for prop in properties if isinstance(properties, list) else []:
+        if isinstance(prop, dict) and str(prop.get("propertyId", "")).lower().replace("0x00", "0x") == "string 0x7d":
+            block = prop.get("value")
+    return {**message, "internetMessageHeaders": parse_headers(block)}
+
+
+def _task(task: Any) -> Any:
+    """An Outlook task under To Do's names."""
+    if isinstance(task, dict) and "subject" in task:
+        task = {**task, "title": task["subject"]}
+        del task["subject"]
+    return task
+
+
+def _task_out(task: dict[str, Any]) -> dict[str, Any]:
+    return {("subject" if k == "title" else k): v for k, v in task.items()}
+
+
+def _task_list(folder: Any) -> Any:
+    if not isinstance(folder, dict):
+        return folder
+    return {
+        "id": folder.get("id"),
+        "displayName": folder.get("name"),
+        "wellknownListName": DEFAULT_LIST if folder.get("isDefaultFolder") is True else OTHER_LIST,
+    }
+
+
+def _values(data: Any) -> list[Any]:
+    value = data.get("value") if isinstance(data, dict) else None
+    return value if isinstance(value, list) else []
+
+
+def _mapped(data: Any, each: Callable[[Any], Any]) -> Any:
+    if isinstance(data, dict) and isinstance(data.get("value"), list):
+        return {**data, "value": [each(v) for v in data["value"]]}
+    return data
+
+
+def _on_api_host(url: str) -> bool:
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme == "https" and parts.hostname == API_HOST and parts.port in (None, 443)
+
+
+def _cookie_matches(domain: str) -> bool:
+    """The cookies sent with an API call: those of Outlook's own host, as outlook-access
+    sends them. Microsoft's sign-in cookies stay for the sign-in browser."""
+    return domain.lower().lstrip(".") == API_HOST
+
+
 class OutlookClient:
     def __init__(self, settings: Settings, store: SessionStore, http: httpx.AsyncClient | None = None):
         self._settings = settings
         self._store = store
-        # trust_env=False: the sidecar is never given the pipelock proxy variables,
-        # and the token must never pass through pipelock (AGENTS.md). Outbound calls
-        # go straight to Microsoft.
+        self._renewer: Renewer | None = None
+        # trust_env=False: the sidecar is never given a proxy, and the token must
+        # never pass through one (outlook/README.md). Calls go straight to Microsoft.
         self._http = http or httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS, trust_env=False)
+
+    def use_renewer(self, renewer: Renewer) -> None:
+        """How a token near its end is renewed (signin.py), by connection number."""
+        self._renewer = renewer
 
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    # -- FOCI token redemption -------------------------------------------
+    # -- the token ---------------------------------------------------------
 
-    async def _redeem(self, refresh_token: str, client_id: str, token_endpoint: str) -> tuple[str, float, str | None]:
-        """Exchange a refresh token for a Graph access token. Returns
-        (access_token, expires_at, new_refresh_token). Raises LostAccess with a
-        short reason on refusal."""
-        data = {
-            "grant_type": "refresh_token",
-            "client_id": client_id,
-            "refresh_token": refresh_token,
-            "scope": GRAPH_SCOPE,
-        }
+    async def _renew(self, connection: int) -> Session:
+        if self._renewer is None:
+            raise LostAccess("the sign-in has ended; sign in again on the Outlook page")
+        started = time.monotonic()
         try:
-            response = await self._http.post(token_endpoint, data=data)
-        except httpx.HTTPError as error:
-            raise LostAccess(f"could not reach the Microsoft token endpoint: {error}") from error
-        if response.status_code != 200:
-            raise LostAccess(_token_error(response))
-        body = response.json()
-        access = body.get("access_token")
-        if not isinstance(access, str) or not access:
-            raise LostAccess("the token endpoint returned no Graph access token; reconnect")
-        expires_in = int(body.get("expires_in") or 3600)
-        expires_at = time.time() + max(0, expires_in - 60)
-        new_refresh = body.get("refresh_token") if isinstance(body.get("refresh_token"), str) else None
-        return access, expires_at, new_refresh
+            await self._renewer(connection)
+        finally:
+            _RENEWAL_SECONDS.set(_RENEWAL_SECONDS.get() + time.monotonic() - started)
+        session = self._store.session
+        if session is None or connection != self._store.connection:
+            raise LostAccess("the connection changed; try again")
+        return session
 
-    async def redeem_for_session(self, session: Session) -> Session:
-        """Validate a just-connected session by redeeming its refresh token for a
-        Graph token, returning the session to store (with the Graph access token).
-        Used by the connect flow so a tenant that refuses fails loudly at once."""
-        access, expires_at, new_refresh = await self._redeem(
-            session.refresh_token, session.client_id, session.token_endpoint
-        )
-        return Session(
-            access_token=access,
-            refresh_token=new_refresh or session.refresh_token,
-            expires_at=expires_at,
-            account=session.account,
-            client_id=session.client_id,
-            token_endpoint=session.token_endpoint,
-            scopes=(GRAPH_SCOPE,),
-        )
-
-    async def _refresh(self) -> str:
+    async def _session(self) -> Session:
         session = self._store.session
         if session is None:
             raise LostAccess("not connected")
-        if not session.refresh_token:
-            raise LostAccess("the saved session cannot be refreshed; reconnect on the Outlook page")
-        connection = self._store.connection
-        access, expires_at, new_refresh = await self._redeem(
-            session.refresh_token, session.client_id, session.token_endpoint
-        )
-        self._store.apply_refresh(connection, access, expires_at, new_refresh)
-        log.info("refreshed the Graph access token")
-        return access
-
-    async def _access_token(self) -> str:
-        session = self._store.session
-        if session is None:
-            raise LostAccess("not connected")
-        if not session.access_token or self._store.needs_refresh(REFRESH_WINDOW_SECONDS):
-            return await self._refresh()
-        return session.access_token
+        if self._store.needs_refresh(REFRESH_WINDOW_SECONDS):
+            try:
+                return await self._renew(self._store.connection)
+            except SignInAgain:
+                raise  # Microsoft asks for the person: say so now
+            except LostAccess as error:
+                current = self._store.session
+                if current is None or current is not session or current.expires_at - time.time() < STILL_USABLE_SECONDS:
+                    raise
+                log.info("the token was not renewed (%s); it is used while it lasts", error)
+        return session
 
     # -- transport --------------------------------------------------------
 
-    async def _send(self, method: str, url: str, *, params: Any = None, json: Any = None) -> Any:
+    @staticmethod
+    def _headers(session: Session, anchor: str | None) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {session.token}",
+            "X-AnchorMailbox": anchor or session.anchor,
+            "Accept": "application/json",
+        }
+        cookies = "; ".join(f"{c['name']}={c['value']}" for c in session.cookies if _cookie_matches(c["domain"]))
+        if cookies:
+            headers["Cookie"] = cookies
+        return headers
+
+    async def _send(
+        self, method: str, url: str, *, params: Any = None, json: Any = None, anchor: str | None = None
+    ) -> Any:
+        if not _on_api_host(url):
+            # The token never leaves for another host, a next-page link included.
+            raise OutlookError(502, "Outlook answered with a link to another host; it was not followed")
         connection = self._store.connection
-        token = await self._access_token()
-        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-        response = await self._http.request(method, url, params=params, json=json, headers=headers)
+        session = await self._session()
+        body = to_api(json) if json is not None else None
+        response = await self._http.request(
+            method, url, params=params, json=body, headers=self._headers(session, anchor)
+        )
         if response.status_code == 401:
             if connection != self._store.connection:
                 # A request made for one mailbox is never repeated in another.
                 raise LostAccess("the connection changed; try again")
-            token = await self._refresh()
-            headers["Authorization"] = f"Bearer {token}"
-            response = await self._http.request(method, url, params=params, json=json, headers=headers)
+            session = await self._renew(connection)
+            response = await self._http.request(
+                method, url, params=params, json=body, headers=self._headers(session, anchor)
+            )
             if response.status_code == 401:
-                raise LostAccess("Graph rejected the saved session; reconnect on the Outlook page")
+                raise LostAccess("Outlook refused the saved sign-in; sign in again on the Outlook page")
         if response.status_code >= 400:
-            raise OutlookError(response.status_code, _graph_error(response))
+            raise OutlookError(response.status_code, _api_error(response))
         if response.status_code == 204 or not response.content:
             return None
-        return response.json()
+        try:
+            return from_api(response.json())
+        except ValueError as error:
+            raise OutlookError(502, "Outlook answered with something that is not JSON") from error
 
-    async def _request(self, method: str, path: str, *, params: Any = None, json: Any = None) -> Any:
-        return await self._send(method, f"{GRAPH_API_BASE}{path}", params=params, json=json)
+    async def _request(
+        self, method: str, path: str, *, params: Any = None, json: Any = None, mailbox: str | None = None
+    ) -> Any:
+        anchor = f"SMTP:{mailbox}" if mailbox else None
+        return await self._send(method, f"{API_BASE}{path}", params=params, json=json, anchor=anchor)
 
-    async def _get_pages(self, path: str, params: dict[str, Any], cap: int) -> list[dict[str, Any]]:
-        """Follow @odata.nextLink, gathering up to `cap` items across pages."""
-        data = await self._request("GET", path, params=params)
-        collected = list(data.get("value", [])) if isinstance(data, dict) else []
+    async def _get_pages(
+        self, path: str, params: dict[str, Any], cap: int, mailbox: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Follow @odata.nextLink, on the API's host only, gathering up to `cap` items."""
+        data = await self._request("GET", path, params=params, mailbox=mailbox)
+        collected = list(_values(data))
         next_url = data.get("@odata.nextLink") if isinstance(data, dict) else None
-        while next_url and len(collected) < cap:
-            page = await self._send("GET", next_url)
+        while isinstance(next_url, str) and len(collected) < cap:
+            page = await self._send("GET", next_url, anchor=f"SMTP:{mailbox}" if mailbox else None)
             if not isinstance(page, dict):
                 break
-            collected.extend(page.get("value", []))
+            collected.extend(_values(page))
             next_url = page.get("@odata.nextLink")
-        return collected[:cap]
+        return [item for item in collected[:cap] if isinstance(item, dict)]
 
     @staticmethod
     def _root(mailbox: str | None) -> str:
-        """`/me` for the connected account, `/users/<id>` for a shared mailbox."""
+        """`/me` for the connected account, `/users/<address>` for a shared mailbox."""
         return f"/users/{quote(mailbox)}" if mailbox else "/me"
 
     # -- mail -------------------------------------------------------------
 
     async def list_folders(self, mailbox: str | None = None) -> Any:
-        return await self._request("GET", f"{self._root(mailbox)}/mailFolders", params={"$top": 100})
+        return await self._request("GET", f"{self._root(mailbox)}/MailFolders", params={"$top": 100}, mailbox=mailbox)
 
     async def list_messages(
         self, folder: str | None, top: int, mailbox: str | None = None, headers: bool = False
     ) -> Any:
         base = self._root(mailbox)
-        path = f"{base}/mailFolders/{quote(folder)}/messages" if folder else f"{base}/messages"
-        params = {"$top": top, "$orderby": "receivedDateTime desc", **_selected(headers)}
-        return await self._request("GET", path, params=params)
+        path = f"{base}/MailFolders/{quote(folder)}/messages" if folder else f"{base}/messages"
+        params = {"$top": top, "$orderby": "ReceivedDateTime desc", **_expanded(headers)}
+        return _with_all_headers(await self._request("GET", path, params=params, mailbox=mailbox), headers)
 
     async def search_messages(
         self, query: str, top: int, mailbox: str | None = None, headers: bool = False
@@ -187,27 +348,30 @@ class OutlookClient:
         # or backslash in it would break out of (or malform) that phrase, so drop
         # them. Everything else is treated as search words, which is the intent.
         safe = query.replace("\\", " ").replace('"', " ").strip()
-        params = {"$search": f'"{safe}"', "$top": top, **_selected(headers)}
-        return await self._request("GET", f"{self._root(mailbox)}/messages", params=params)
+        params = {"$search": f'"{safe}"', "$top": top, **_expanded(headers)}
+        data = await self._request("GET", f"{self._root(mailbox)}/messages", params=params, mailbox=mailbox)
+        return _with_all_headers(data, headers)
 
     async def get_message(self, message_id: str, mailbox: str | None = None, headers: bool = False) -> Any:
         path = f"{self._root(mailbox)}/messages/{quote(message_id)}"
-        return await self._request("GET", path, params=_selected(headers) or None)
+        message = await self._request("GET", path, params=_expanded(headers) or None, mailbox=mailbox)
+        return _with_headers(message) if headers else message
 
     async def attachment_names(self, message_id: str, mailbox: str | None = None) -> list[dict[str, Any]]:
         """The attachments' names and types, without their content."""
-        params = {"$select": "id,name,contentType,size", "$top": MAX_LISTED_ATTACHMENTS}
+        params = {"$select": "Id,Name,ContentType,Size", "$top": MAX_LISTED_ATTACHMENTS}
         path = f"{self._root(mailbox)}/messages/{quote(message_id)}/attachments"
-        data = await self._request("GET", path, params=params)
-        rows = data.get("value") if isinstance(data, dict) else None
-        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+        data = await self._request("GET", path, params=params, mailbox=mailbox)
+        return [row for row in _values(data) if isinstance(row, dict)]
 
     async def list_attachments(self, message_id: str, mailbox: str | None = None) -> Any:
-        return await self._request("GET", f"{self._root(mailbox)}/messages/{quote(message_id)}/attachments")
+        params = {"$select": "Id,Name,ContentType,Size"}
+        path = f"{self._root(mailbox)}/messages/{quote(message_id)}/attachments"
+        return await self._request("GET", path, params=params, mailbox=mailbox)
 
     async def get_attachment(self, message_id: str, attachment_id: str, mailbox: str | None = None) -> Any:
         path = f"{self._root(mailbox)}/messages/{quote(message_id)}/attachments/{quote(attachment_id)}"
-        return await self._request("GET", path)
+        return await self._request("GET", path, mailbox=mailbox)
 
     async def patch_message(self, message_id: str, body: dict[str, Any]) -> Any:
         return await self._request("PATCH", f"/me/messages/{quote(message_id)}", json=body)
@@ -221,12 +385,12 @@ class OutlookClient:
         return await self._request("POST", "/me/messages", json=message)
 
     async def create_reply_draft(self, message_id: str, reply_all: bool, comment: str) -> Any:
-        action = "createReplyAll" if reply_all else "createReply"
+        action = "createreplyall" if reply_all else "createreply"
         return await self._request("POST", f"/me/messages/{quote(message_id)}/{action}", json={"comment": comment})
 
     async def create_forward_draft(self, message_id: str, to_recipients: list[dict[str, Any]], comment: str) -> Any:
         body = {"comment": comment, "toRecipients": to_recipients}
-        return await self._request("POST", f"/me/messages/{quote(message_id)}/createForward", json=body)
+        return await self._request("POST", f"/me/messages/{quote(message_id)}/createforward", json=body)
 
     async def send_draft(self, message_id: str) -> Any:
         return await self._request("POST", f"/me/messages/{quote(message_id)}/send")
@@ -234,13 +398,13 @@ class OutlookClient:
     # -- calendar ---------------------------------------------------------
 
     async def calendar_view(self, start: str, end: str, top: int) -> Any:
-        params = {"startDateTime": start, "endDateTime": end, "$top": top, "$orderby": "start/dateTime"}
-        return await self._request("GET", "/me/calendarView", params=params)
+        params = {"startDateTime": start, "endDateTime": end, "$top": top, "$orderby": "Start/DateTime"}
+        return await self._request("GET", "/me/calendarview", params=params)
 
     async def calendar_view_all(self, start: str, end: str, cap: int) -> list[dict[str, Any]]:
         """Every event in the window, following paging up to `cap` (for free/busy)."""
-        params = {"startDateTime": start, "endDateTime": end, "$top": 100, "$orderby": "start/dateTime"}
-        return await self._get_pages("/me/calendarView", params, cap)
+        params = {"startDateTime": start, "endDateTime": end, "$top": 100, "$orderby": "Start/DateTime"}
+        return await self._get_pages("/me/calendarview", params, cap)
 
     async def get_event(self, event_id: str) -> Any:
         return await self._request("GET", f"/me/events/{quote(event_id)}")
@@ -255,75 +419,64 @@ class OutlookClient:
         return await self._request("DELETE", f"/me/events/{quote(event_id)}")
 
     async def respond_event(self, event_id: str, response: str, comment: str) -> Any:
-        # response in {accept, decline, tentativelyAccept}
+        # response in {accept, decline, tentativelyAccept}; v2.0's paths are lowercase.
         body = {"comment": comment, "sendResponse": True}
-        return await self._request("POST", f"/me/events/{quote(event_id)}/{response}", json=body)
+        return await self._request("POST", f"/me/events/{quote(event_id)}/{response.lower()}", json=body)
 
-    # -- tasks (Microsoft To Do) -----------------------------------------
+    # -- tasks (Outlook tasks, under To Do's names) -------------------------
 
     async def list_task_lists(self) -> Any:
-        return await self._request("GET", "/me/todo/lists", params={"$top": 50})
+        return _mapped(await self._request("GET", "/me/taskfolders", params={"$top": 50}), _task_list)
 
     async def all_task_lists(self) -> list[dict[str, Any]]:
-        rows = await self._get_pages("/me/todo/lists", {"$top": 100}, 1000)
-        return [row for row in rows if isinstance(row, dict)]
+        rows = await self._get_pages("/me/taskfolders", {"$top": 100}, 1000)
+        return [_task_list(row) for row in rows]
 
     async def default_task_list(self) -> str:
-        data = await self.list_task_lists()
-        lists = data.get("value", []) if isinstance(data, dict) else []
+        lists = [item for item in _values(await self.list_task_lists()) if isinstance(item, dict)]
         for item in lists:
-            if isinstance(item, dict) and item.get("wellknownListName") == "defaultList":
+            if item.get("wellknownListName") == DEFAULT_LIST:
                 return str(item.get("id"))
-        if lists and isinstance(lists[0], dict):
+        if lists:
             return str(lists[0].get("id"))
-        raise OutlookError(404, "no To Do list found")
+        raise OutlookError(404, "no task folder found")
 
     async def list_tasks(self, list_id: str, top: int) -> Any:
-        return await self._request("GET", f"/me/todo/lists/{quote(list_id)}/tasks", params={"$top": top})
+        data = await self._request("GET", f"/me/taskfolders/{quote(list_id)}/tasks", params={"$top": top})
+        return _mapped(data, _task)
 
     async def get_task(self, list_id: str, task_id: str) -> Any:
-        return await self._request("GET", f"/me/todo/lists/{quote(list_id)}/tasks/{quote(task_id)}")
+        # A task's id names it in every folder.
+        return _task(await self._request("GET", f"/me/tasks/{quote(task_id)}"))
 
     async def create_task(self, list_id: str, task: dict[str, Any]) -> Any:
-        return await self._request("POST", f"/me/todo/lists/{quote(list_id)}/tasks", json=task)
+        created = await self._request("POST", f"/me/taskfolders/{quote(list_id)}/tasks", json=_task_out(task))
+        return _task(created)
 
     async def update_task(self, list_id: str, task_id: str, patch: dict[str, Any]) -> Any:
-        return await self._request("PATCH", f"/me/todo/lists/{quote(list_id)}/tasks/{quote(task_id)}", json=patch)
+        return _task(await self._request("PATCH", f"/me/tasks/{quote(task_id)}", json=_task_out(patch)))
 
     async def delete_task(self, list_id: str, task_id: str) -> Any:
-        return await self._request("DELETE", f"/me/todo/lists/{quote(list_id)}/tasks/{quote(task_id)}")
+        return await self._request("DELETE", f"/me/tasks/{quote(task_id)}")
 
 
-def _selected(headers: bool) -> dict[str, str]:
-    return {"$select": MESSAGE_FIELDS} if headers else {}
+def _expanded(headers: bool) -> dict[str, str]:
+    return {"$expand": HEADERS_EXPAND} if headers else {}
 
 
-def _token_error(response: httpx.Response) -> str:
-    """A short, de-identified reason the token endpoint refused, for the person."""
-    try:
-        body = response.json()
-    except (ValueError, httpx.HTTPError):
-        return "the Microsoft token endpoint refused the saved session; reconnect"
-    code = body.get("error") if isinstance(body, dict) else None
-    description = body.get("error_description") if isinstance(body, dict) else None
-    first = str(description).splitlines()[0] if isinstance(description, str) and description else ""
-    if code == "invalid_grant":
-        return "the saved sign-in is no longer valid; reconnect on the Outlook page"
-    if "AADSTS" in first:
-        # e.g. Conditional Access / token protection / consent — tenant policy.
-        return f"your organisation refused this ({first[:200]})"
-    return f"the Microsoft token endpoint refused the saved session ({code or response.status_code}); reconnect"
+def _with_all_headers(data: Any, headers: bool) -> Any:
+    return _mapped(data, _with_headers) if headers else data
 
 
-def _graph_error(response: httpx.Response) -> str:
-    """A short, safe message from a Graph error body — never the token."""
+def _api_error(response: httpx.Response) -> str:
+    """A short, safe message from an error body: never the token."""
     try:
         data = response.json()
         error = data.get("error") if isinstance(data, dict) else None
         if isinstance(error, dict):
-            message = error.get("message")
+            message = error.get("message") or error.get("Message")
             if isinstance(message, str) and message:
                 return message[:300]
     except (ValueError, httpx.HTTPError):
         pass
-    return f"Graph returned HTTP {response.status_code}"
+    return f"Outlook returned HTTP {response.status_code}"

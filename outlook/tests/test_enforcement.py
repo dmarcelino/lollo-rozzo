@@ -6,7 +6,7 @@ from starlette.testclient import TestClient
 
 from lollo_outlook.app import create_app
 
-from .conftest import ORIGIN, connect
+from .conftest import PEER, ORIGIN, connect
 
 MCP = "http://lollo-outlook:8000/mcp"
 
@@ -14,7 +14,7 @@ MCP = "http://lollo-outlook:8000/mcp"
 @pytest.fixture
 def client(service, authenticator, signing_key):
     app = create_app(service, authenticator, ORIGIN)
-    with TestClient(app, base_url=ORIGIN) as c:
+    with TestClient(app, base_url=ORIGIN, client=PEER) as c:
         yield c, service
 
 

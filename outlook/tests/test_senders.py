@@ -85,3 +85,43 @@ def test_trusted_is_exact_and_verified():
     # A colleague is a stranger until listed.
     assert not is_trusted(mail.inside(), ME, [], [])
     assert is_trusted(mail.inside(), ME, [], [COLLEAGUE])
+
+
+# ── as v2.0 gives the headers: one raw block (outlook_client.parse_headers) ──
+
+
+def as_block(msg, fold: bool = False):
+    """The message as the client hands it on after reading v2.0's `String 0x007D`."""
+    from lollo_outlook.outlook_client import parse_headers
+
+    from .conftest import header_block
+
+    block = header_block(msg["internetMessageHeaders"])
+    if fold:  # Exchange folds long lines before a space
+        block = block.replace("; ", ";\r\n\t")
+    return {**msg, "internetMessageHeaders": parse_headers(block)}
+
+
+@pytest.mark.parametrize("fold", [False, True])
+@pytest.mark.parametrize(
+    ("make", "verified"),
+    [
+        (mail.outside, True),
+        (mail.inside, True),
+        (mail.failed, False),
+        (mail.forged_result, False),
+        (mail.forged_internal, False),
+        (mail.other_tenant, False),
+    ],
+)
+def test_the_same_verdicts_from_a_raw_header_block(make, verified, fold):
+    assert is_verified(as_block(make(), fold)) is verified
+
+
+def test_a_message_without_the_header_property_is_not_verified():
+    from lollo_outlook.outlook_client import _with_headers
+
+    bare = {k: v for k, v in mail.outside().items() if k != "internetMessageHeaders"}
+    got = _with_headers({**bare, "singleValueExtendedProperties": []})
+    assert got["internetMessageHeaders"] == [] and not is_verified(got)
+    assert not is_verified(_with_headers(bare))

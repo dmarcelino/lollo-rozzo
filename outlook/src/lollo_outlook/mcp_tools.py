@@ -8,8 +8,8 @@ the tool vanishing. Sends and invitations are additionally checked against the
 allowed-recipients list (recipients.py), and `self-events` calendar writes are
 refused any attendees.
 
-The helpers map Graph's fields to compact output. Message, event and task text is
-third-party: a tool never reads it from Graph's answer itself but asks the gate
+The helpers map Outlook's fields to compact output. Message, event and task text is
+third-party: a tool never reads it from Outlook's answer itself but asks the gate
 (gate.py), which gives what a reader would see of it, or nothing while the item is
 withheld, and returns it with the untrusted-content note.
 """
@@ -52,7 +52,7 @@ def _problem(error: Exception) -> dict[str, Any]:
     if isinstance(error, Withholding):
         return {"error": "This message is withheld.", **error.fields}
     if isinstance(error, LostAccess):
-        return {"error": f"Not connected to Outlook ({error}). Ask the user to reconnect on the Outlook page."}
+        return {"error": f"Not connected to Outlook ({error}). Ask the user to sign in on the Outlook page."}
     if isinstance(error, OutlookError):
         return {"error": f"Outlook error (HTTP {error.status}): {error}"}
     raise error
@@ -595,7 +595,7 @@ def build_server(service: Service) -> MCPServer:
             else:
                 require("calendar", "self-events")
                 # Updating (or clearing the attendees of) an event that already has
-                # attendees makes Graph notify them — the same notify action
+                # attendees makes Outlook notify them — the same notify action
                 # self-events forbids. Escalate to full, as delete_event does.
                 existing = await client.get_event(event_id)
                 if isinstance(existing, dict) and _addresses(existing.get("attendees")):

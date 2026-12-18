@@ -33,7 +33,8 @@ Lettuce's and the lollo's applications share the stack's Access policy, so `loll
 | `lollo-code-server` (the gate) | [code-server/](code-server/README.md) | `lollo-code-server` | `default` | `code-server-sock` read-only |
 | `lollo-code-server-editor` | [code-server/editor/](code-server/README.md) | `lollo-code-server` | `code-exec` | `workspaces`, `code-server-data`, `code-exec-keys`, `code-server-sock` |
 | `lollo-code-server-exec` (the shell) | [code-server/exec/](code-server/README.md) | `lollo-code-server` | `code-exec`, `code-egress` | `workspaces`, `tools`, `code-exec-keys` read-only |
-| `lollo-outlook` | [outlook/](outlook/README.md) | `lollo-outlook` | `default`, `agents` | `outlook-data` |
+| `lollo-outlook` | [outlook/](outlook/README.md) | `lollo-outlook` | `default`, `agents`, `outlook-signin` | `outlook-data` |
+| `lollo-outlook-signin` | [outlook/signin/](outlook/signin/README.md) | `lollo-outlook` | `outlook-signin` | none (tmpfs `/tmp` only); the browser engine's seccomp profile |
 | `lollo-browser` | [browser/service/](browser/README.md) | `lollo-browser` (needs `lollo-pipelock`) | `default`, `agents`, `browser` | `browser-data` |
 | `lollo-browser-engine` | [browser/engine/](browser/README.md) | `lollo-browser` | `browser` | none (tmpfs `/tmp` only); our seccomp profile |
 | `lollo-browser-pipelock` | [pipelock/](pipelock/README.md) (`PIPELOCK_ROLE=browser`) | `lollo-browser` | `browser`, `default` | `browser-pipelock-data` |
@@ -46,10 +47,11 @@ Lettuce's and the lollo's applications share the stack's Access policy, so `loll
 ## Networks
 | Network | Internal | Members | Made by |
 |---|---|---|---|
-| `default` (one per stack) | no | every stack service (`lollo-mail-screen` on it alone, calling the operator's model from it, and `host.docker.internal` through its `extra_hosts`) but the editor, the shell, the browser's engine and, with `lollo-pipelock`, the app-server's namespace | Compose |
+| `default` (one per stack) | no | every stack service (`lollo-mail-screen` on it alone, calling the operator's model from it, and `host.docker.internal` through its `extra_hosts`) but the editor, the shell, the browser's engine, the Outlook sign-in browser and, with `lollo-pipelock`, the app-server's namespace | Compose |
 | `agents` | yes | the app-server's namespace and the services agents, the BFF and the executor call (`lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-outlook`, `lollo-mini-apps`, `lollo-browser`, `landing`, `searxng`, `ddg-mcp`, `google-mcp`), and `lollo-pipelock`: with that profile, the namespace's only way out ([pipelock/README.md](pipelock/README.md#pipelock-is-the-agents-only-way-out-and-checks-hosts-only)) | Compose (`compose/networks.yml`) |
 | `lettuce-ingress` | yes | `cloudflared` and the app-server only: the tunnel's way to the BFF | Compose (`compose/networks.yml`) |
 | `browser` | yes | the browser's engine, `lollo-browser` and `lollo-browser-pipelock`: the engine's only way out is its own pipelock, which never reaches a private address and refuses every stack's Lettuce and lollo hosts and the Access team domain (`LOLLO_DENY_HOSTS`) | Compose |
+| `outlook-signin` | yes | `lollo-outlook` and its sign-in browser, `lollo-outlook-signin`: the browser's only way out is `lollo-outlook`'s proxy, to Microsoft's hosts and those the person allowed, never a private address; `lollo-outlook` answers nothing else from this network | Compose |
 | `code-exec` | yes | the editor and the shell | Compose |
 | `code-egress` | no | the shell: its only way out | Compose |
 | `lollo-doc-tools-<name>` | yes | the app-server and Gotenberg (alias `gotenberg`) | lolloctl (`sync_doc_tools`) |
@@ -60,7 +62,7 @@ Lettuce's and the lollo's applications share the stack's Access policy, so `loll
 |---|---|---|
 | `vault-data` | `lollo-vault` | the encrypted vault; `backup` copies it read-only, `restore` puts it back |
 | `news-radar-data` | `lollo-news-radar` | monitors, sources, items, reports; `backup` copies it read-only, `restore` puts it back |
-| `outlook-data` | `lollo-outlook` | the sealed Outlook session, the policy, and screening's settings, verdicts and withheld items; `backup` does not copy it |
+| `outlook-data` | `lollo-outlook` | the sealed Outlook session (token and Microsoft cookies), the policy, the allowed sign-in hosts, and screening's settings, verdicts and withheld items; `backup` does not copy it |
 | `mini-apps-data` | `lollo-mini-apps` | apps, versions, their data, sharing, access requests and data copies; `backup` copies it read-only, `restore` puts it back |
 | `browser-data` | `lollo-browser` | kept sign-ins (per site), settings, hand-offs, audit log; never backed up, so sign-ins and settings are made again after a restore |
 | `notifications-data` | `lollo-notifications` | every device's push subscription for the lollo's notifications; `backup` copies it read-only, `restore` puts it back |
@@ -97,7 +99,9 @@ Named volumes of a stack are deleted with it by `lolloctl remove` (`compose down
 | `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-mini-apps` | `lollo-notifications` | `/notify/v1/send` with each sender's own token (`NOTIFY_TOKEN`), held only by it and the service, never by the app-server; the service then sends Web Push with the lollo's VAPID key ([notifications/README.md](notifications/README.md#rules)) |
 | `lollo-browser` | the browser's engine | Playwright's WebSocket at a path made from `BROWSER_ENGINE_SECRET`, and the display (VNC), which it relays to the person's page at `/browser/` |
 | The browser's engine | `lollo-browser-pipelock` | every request Chromium makes, loopback included: its only way out, so its pipelock refuses private addresses for it ([pipelock/README.md](pipelock/README.md#rules)) |
-| `lollo-outlook` | `login.microsoftonline.com`, `graph.microsoft.com` | redeems and refreshes the token, then Microsoft Graph; directly, never through pipelock |
+| `lollo-outlook` | `outlook.office.com` | Outlook REST v2.0 with the token of the person's sign-in; directly, never through pipelock |
+| `lollo-outlook` | `lollo-outlook-signin` | DevTools at `ws://lollo-outlook-signin:9000/<OUTLOOK_SIGNIN_SECRET>`, only while a sign-in or a renewal runs: it takes the token and cookies, and relays the page to the person at `/outlook/` |
+| `lollo-outlook-signin` | Microsoft's sign-in hosts, and those the person allowed | through `lollo-outlook`'s proxy on port 8888 (CONNECT to port 443 only, public addresses only): its only way out |
 | `lollo-news-radar` | public websites | the sources agents set up: public addresses only, robots.txt honoured (a feed's own URL excepted); through `lollo-pipelock` with that profile (`NEWS_RADAR_PROXY`) |
 | The gate | the editor | the editor's Unix socket |
 | The editor | the shell | SSH, for terminals and every git call |
@@ -121,7 +125,7 @@ Each stack runs as Compose project `lollo-<name>` with `--env-file stacks/<name>
 | `compose/mini-apps.yml`, [`mini-apps/`](mini-apps/README.md) | the optional Mini Apps (`lollo-mini-apps` profile), on the apps host with its owner pages under `/mini-apps/` on the lollo host, and its source |
 | `compose/pipelock.yml`, `compose/pipelock-proxy.yml`, [`pipelock/`](pipelock/README.md) | the agents' egress proxy (`lollo-pipelock` profile), which makes it their only way out: the app-server's networks, the proxy settings, the SSH drop-in; and the image both pipelocks run |
 | `compose/code-server.yml`, [`code-server/`](code-server/README.md) | the optional code editor (`lollo-code-server` profile): its gate, the editor's image and the shell's image |
-| `compose/outlook.yml`, [`outlook/`](outlook/README.md) | the optional Outlook sidecar (`lollo-outlook` profile) and its source |
+| `compose/outlook.yml`, [`outlook/`](outlook/README.md) | the optional Outlook sidecar (`lollo-outlook` profile) and its source, and its sign-in browser ([`outlook/signin/`](outlook/signin/README.md)) |
 | `compose/browser.yml`, [`browser/`](browser/README.md) | the optional agents' browser (`lollo-browser` profile): the engine (Chromium and its display), `lollo-browser` (the agents' tools and the person's page) and the browser's own pipelock, their internal network and volumes |
 | `compose/notifications.yml`, [`notifications/`](notifications/README.md) | the lollo's notifications service (on with `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers` or `lollo-news-radar`): the one sender of Web Push for them, and the page at `/notifications/` |
 | `compose/mail-screen.yml`, [`mail-screen/`](mail-screen/README.md) | the mail screen (on with `lollo-gmail-triggers` or `lollo-outlook`, no page): turns one email into a level and reason codes for its callers, with fixed checks and the operator's model; detection, not a boundary |

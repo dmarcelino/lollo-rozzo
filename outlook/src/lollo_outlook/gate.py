@@ -1,4 +1,4 @@
-"""The one way from a Graph item to what an agent may have (openspec
+"""The one way from an Outlook item to what an agent may have (openspec
 screen-outlook-mail, D2-D8). Every tool that returns a subject, text or an
 attachment, or makes a draft from a message, goes through here.
 
@@ -46,7 +46,7 @@ from lollo_common.mailscreen import (
 from lollo_common.screenclient import SCREEN_TIMEOUT_SECONDS, ScreenClient
 from lollo_common.text import one_line
 
-from .outlook_client import OutlookClient, OutlookError
+from .outlook_client import OutlookClient, OutlookError, renewal_seconds
 from .screening import (
     Readable,
     address,
@@ -67,9 +67,9 @@ log = logging.getLogger("lollo_outlook.gate")
 # judge's 20 seconds in its queue. Lists leave one free, so a read never waits for them.
 SCREEN_AT_ONCE = 4
 LISTS_AT_ONCE = 3
-# Requests a list makes to Graph of its own at once. Exchange takes about four for one
+# Requests a list makes to Outlook of its own at once. Exchange takes about four for one
 # mailbox and refuses the rest, so one is left for the other tools.
-LIST_GRAPH_AT_ONCE = 3
+LIST_OUTLOOK_AT_ONCE = 3
 # A read waits this long in all, then gets the text `unscreened`.
 READ_WAIT_SECONDS = SCREEN_TIMEOUT_SECONDS
 # A list waits this long in all; Lettuce's MCP bridge ends a tool call after 120 s.
@@ -171,7 +171,7 @@ class Gate:
         self._list_wait = list_wait
         self._any = asyncio.Semaphore(SCREEN_AT_ONCE)
         self._lists = asyncio.Semaphore(LISTS_AT_ONCE)
-        self._graph = asyncio.Semaphore(LIST_GRAPH_AT_ONCE)
+        self._outlook = asyncio.Semaphore(LIST_OUTLOOK_AT_ONCE)
         self._jobs: dict[str, _Job] = {}
         self._incomplete: OrderedDict[str, tuple[float, Verdict | None]] = OrderedDict()
         self._background: set[asyncio.Task[Any]] = set()
@@ -183,7 +183,7 @@ class Gate:
     # -- messages ---------------------------------------------------------
 
     async def read_message(self, message_id: str, mailbox: str | None = None) -> tuple[dict[str, Any], View] | None:
-        """A message and its view, or None when Graph has none."""
+        """A message and its view, or None when Outlook has none."""
         on = self.on  # as it was when the headers were asked for, or not
         message = await self._client.get_message(message_id, mailbox, headers=on)
         if not isinstance(message, dict):
@@ -195,7 +195,7 @@ class Gate:
 
     async def open_message(self, message_id: str, mailbox: str | None = None) -> View:
         """The view of a message a tool is about to use; Withholding when an agent may
-        not have it. With screening off it asks Graph nothing."""
+        not have it. With screening off it asks Outlook nothing."""
         if not self.on:
             return View(Readable())
         found = await self.read_message(message_id, mailbox)
@@ -210,7 +210,7 @@ class Gate:
         self, messages: list[dict[str, Any]], mailbox: str | None = None, on: bool = True
     ) -> list[View]:
         """The views of a list's messages, in its order, within the list's time. `on`
-        is the switch as it was when Graph was asked for them, with headers or without."""
+        is the switch as it was when Outlook was asked for them, with headers or without."""
         if not on:
             return [await _plain(m, message_request, _no_place) for m in messages]
         return await self._view_all(messages, lambda m, until: self._judge_message(m, mailbox, until), _message_sender)
@@ -233,7 +233,7 @@ class Gate:
         if bare or message.get("hasAttachments"):
             async with AsyncExitStack() as held:
                 if until is not None:
-                    await held.enter_async_context(self._graph)
+                    await held.enter_async_context(self._outlook)
                     if _left(until) <= 0:
                         raise _Busy
                 if bare:
@@ -317,10 +317,12 @@ class Gate:
         judge: Callable[[dict[str, Any], float], Awaitable[tuple[_Item, Verdict | None]]],
         sender: Callable[[dict[str, Any]], str],
     ) -> list[View]:
-        until = asyncio.get_running_loop().time() + self._list_wait
+        # A renewal earlier in this tool call took part of the bridge's 120 s.
+        wait = max(0.0, self._list_wait - renewal_seconds())
+        until = asyncio.get_running_loop().time() + wait
         tasks = [self._spawn(judge(item, until)) for item in items]
         if tasks:
-            await asyncio.wait(tasks, timeout=self._list_wait)
+            await asyncio.wait(tasks, timeout=wait)
         views = []
         for item, task in zip(items, tasks, strict=True):
             if task.cancelled():
@@ -398,7 +400,7 @@ class Gate:
             # A list put it at the end of the line; a read takes it out.
             job.task.cancel()
             job.task = self._spawn(self._run(key, job, urgent))
-        done, _ = await asyncio.wait({job.result}, timeout=self._read_wait if until is None else max(0.0, _left(until)))
+        done, _ = await asyncio.wait({job.result}, timeout=max(0.0, self._read_wait - renewal_seconds()) if until is None else max(0.0, _left(until)))
         if not done and not urgent:
             raise _Busy
         return item, job.result.result() if done else None

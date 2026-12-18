@@ -11,7 +11,7 @@ from starlette.testclient import TestClient
 from lollo_outlook import gate, mcp_tools
 from lollo_outlook.app import create_app
 
-from .conftest import ORIGIN, call_tool, connect
+from .conftest import PEER, ORIGIN, call_tool, connect
 
 SHOWN = "Lunch on Friday?"
 HIDING = {
@@ -37,7 +37,7 @@ def html(content: str) -> dict:
 def tools(service, authenticator):
     connect(service)
     service.update_policy({"levels": {"mail": "readonly", "calendar": "readonly", "tasks": "readonly"}})
-    with TestClient(create_app(service, authenticator, ORIGIN), base_url=ORIGIN) as c:
+    with TestClient(create_app(service, authenticator, ORIGIN), base_url=ORIGIN, client=PEER) as c:
         yield lambda name, **args: call_tool(c, name, args)
 
 

@@ -1,4 +1,4 @@
-"""Free/busy maths for the find_free_time tool: parse Graph date-times and turn a
+"""Free/busy maths for the find_free_time tool: parse Outlook's date-times and turn a
 set of busy intervals into the free gaps within a window. Kept dependency-free so
 it is unit-testable on its own."""
 
@@ -11,7 +11,7 @@ FREE_TIME_EVENT_CAP = 500
 
 
 def parse_dt(value: object) -> datetime | None:
-    """Parse a Graph dateTime (naive, e.g. '2026-01-20T09:00:00.0000000') or a
+    """Parse an Outlook dateTime (naive, e.g. '2026-01-20T09:00:00.0000000') or a
     user-supplied ISO string. Returns None if unparseable."""
     if not isinstance(value, str) or not value.strip():
         return None

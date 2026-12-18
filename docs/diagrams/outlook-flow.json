@@ -2,7 +2,7 @@
   "schema_version": 1,
   "diagram_type": "sequence",
   "meta": {
-    "title": "Outlook: you connect and set the limits, agents work within them",
+    "title": "Outlook: you sign in and set the limits, agents work within them",
     "output": "docs/diagrams/outlook-flow.html",
     "locale": "en",
     "quality_profile": "showcase",
@@ -22,24 +22,30 @@
       "sublabel": "in your browser",
       "sources": [
         {
-          "path": "outlook/src/lollo_outlook/app.py",
-          "line": 116,
-          "end_line": 129,
-          "label": "the policy you save"
+          "path": "outlook/src/lollo_outlook/static/app.js",
+          "line": 1,
+          "end_line": 30,
+          "label": "what you do in the picture"
         }
       ]
     },
     {
-      "id": "owa",
-      "type": "frontend",
-      "label": "Outlook on the web",
-      "sublabel": "the bookmarklet runs here",
+      "id": "signin",
+      "type": "security",
+      "label": "Sign-in browser",
+      "sublabel": "shown on your page",
       "sources": [
         {
-          "path": "outlook/src/lollo_outlook/bookmarklet.py",
+          "path": "outlook/signin/supervisor.py",
           "line": 1,
-          "end_line": 16,
-          "label": "what the bookmarklet reads and opens"
+          "end_line": 60,
+          "label": "Chromium only while needed, sandbox on"
+        },
+        {
+          "path": "outlook/src/lollo_outlook/signinproxy.py",
+          "line": 58,
+          "end_line": 130,
+          "label": "Microsoft's hosts, or ones you allowed"
         }
       ]
     },
@@ -50,10 +56,10 @@
       "sublabel": "<lollo>/outlook/",
       "sources": [
         {
-          "path": "outlook/src/lollo_outlook/service.py",
-          "line": 61,
-          "end_line": 68,
-          "label": "connect redeems at once"
+          "path": "outlook/src/lollo_outlook/signin.py",
+          "line": 404,
+          "end_line": 460,
+          "label": "sign-in and renewal"
         },
         {
           "path": "outlook/src/lollo_outlook/mcp_tools.py",
@@ -73,13 +79,13 @@
       "id": "microsoft",
       "type": "external",
       "label": "Microsoft",
-      "sublabel": "sign-in and Graph",
+      "sublabel": "sign-in and Outlook",
       "sources": [
         {
           "path": "outlook/src/lollo_outlook/outlook_client.py",
           "line": 1,
-          "end_line": 14,
-          "label": "FOCI redemption and Graph"
+          "end_line": 40,
+          "label": "Outlook REST v2.0"
         }
       ]
     },
@@ -102,7 +108,7 @@
     {
       "from": 155,
       "to": 395,
-      "label": "Connect, once"
+      "label": "Sign in, once"
     },
     {
       "from": 405,
@@ -111,44 +117,52 @@
     },
     {
       "from": 490,
-      "to": 840,
+      "to": 880,
       "label": "An agent uses Outlook"
     }
   ],
   "messages": [
     {
-      "id": "click",
+      "id": "start",
       "from": "you",
-      "to": "owa",
-      "y": 175,
-      "label": "click the Connect Outlook bookmark",
-      "note": "signed in, mail loaded"
-    },
-    {
-      "id": "handover",
-      "from": "owa",
       "to": "lollo",
-      "y": 235,
-      "label": "opens /outlook/#connect=... with the sign-in",
-      "variant": "emphasis",
-      "note": "in the URL fragment, which no server log keeps"
+      "y": 175,
+      "label": "Sign in to Outlook",
+      "note": "on your Outlook page"
     },
     {
-      "id": "redeem",
+      "id": "open",
       "from": "lollo",
-      "to": "microsoft",
-      "y": 295,
-      "label": "redeem the refresh token for a Graph token",
+      "to": "signin",
+      "y": 210,
+      "label": "start the browser, open Outlook",
       "variant": "security"
     },
     {
+      "id": "signin",
+      "from": "signin",
+      "to": "microsoft",
+      "y": 245,
+      "label": "Microsoft's sign-in page",
+      "note": "only Microsoft's hosts, or one you allowed"
+    },
+    {
+      "id": "type",
+      "from": "you",
+      "to": "signin",
+      "y": 305,
+      "label": "type your address, password and code in the picture",
+      "variant": "emphasis",
+      "note": "check the address shown above it"
+    },
+    {
       "id": "token",
-      "from": "microsoft",
+      "from": "signin",
       "to": "lollo",
-      "y": 325,
-      "label": "a Graph token, or a refusal",
+      "y": 365,
+      "label": "Outlook's own token and cookies",
       "variant": "return",
-      "note": "kept sealed; a tenant's refusal shows on the page"
+      "note": "kept sealed; the browser closes"
     },
     {
       "id": "policy",
@@ -169,10 +183,19 @@
       "note": "agents get tools, never the token"
     },
     {
+      "id": "renew",
+      "from": "lollo",
+      "to": "signin",
+      "y": 570,
+      "label": "token near its end: renew, unseen",
+      "variant": "security",
+      "note": "within 50 s; if Microsoft asks for a sign-in, you sign in again"
+    },
+    {
       "id": "graph",
       "from": "lollo",
       "to": "microsoft",
-      "y": 570,
+      "y": 610,
       "label": "only what the policy allows",
       "note": "level, recipients and self-events checked first"
     },
@@ -180,15 +203,15 @@
       "id": "result",
       "from": "microsoft",
       "to": "lollo",
-      "y": 630,
-      "label": "the Graph result",
+      "y": 665,
+      "label": "the result",
       "variant": "return"
     },
     {
       "id": "check",
       "from": "lollo",
       "to": "screen",
-      "y": 680,
+      "y": 705,
       "label": "screening on: is this an attack?",
       "variant": "security",
       "note": "emails and invitations, before the agent gets them"
@@ -197,7 +220,7 @@
       "id": "verdict",
       "from": "screen",
       "to": "lollo",
-      "y": 735,
+      "y": 760,
       "label": "a level and codes",
       "variant": "return"
     },
@@ -205,7 +228,7 @@
       "id": "answer",
       "from": "lollo",
       "to": "agent",
-      "y": 765,
+      "y": 790,
       "label": "the result, withheld, or refused and why",
       "variant": "return",
       "note": "mail text marked as untrusted"
@@ -214,7 +237,7 @@
       "id": "release",
       "from": "you",
       "to": "lollo",
-      "y": 815,
+      "y": 845,
       "label": "release a withheld item",
       "variant": "security",
       "note": "on the page; agents can't"
@@ -238,15 +261,15 @@
       "items": [
         "It limits who the account mails or invites, not what an agent reads within its level",
         "Mail, event and task text can still mislead an agent: screening is detection, and an email written to pass it passes",
-        "Reusing the browser's sign-in is not a supported Microsoft route: your tenant can refuse it"
+        "Outlook REST v2.0 is retired and unsupported by Microsoft, and your tenant can refuse a sign-in from a server"
       ]
     },
     {
       "dot": "slate",
       "title": "Where things live",
       "items": [
-        "The token stays sealed in the Outlook service's own volume",
-        "Not in lolloctl backup: after a restore you connect again",
+        "The token and cookies stay sealed in the Outlook service's own volume",
+        "Not in lolloctl backup: after a restore you sign in again",
         "Disconnect on the page, or the admin turns the profile off"
       ]
     }

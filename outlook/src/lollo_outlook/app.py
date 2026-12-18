@@ -1,8 +1,8 @@
 """The ASGI app: the MCP endpoint at /mcp (agents, stack network, lollo-outlook
 host only) and the Outlook page at /outlook/ (every route needs a verified Access
-JWT of the lollo's application). The page sets the policy and screening, releases
-withheld mail, shows the connect bookmarklet, and receives the handover at
-/outlook/connect."""
+JWT of the lollo's application). The page signs the person in to Outlook through
+the sign-in browser's stream (signin.py, stream.py), sets the policy and
+screening, and releases withheld mail."""
 
 from __future__ import annotations
 
@@ -23,15 +23,19 @@ from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request as HttpRequest
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
-from starlette.routing import Mount, Route
+from starlette.routing import Mount, Route, WebSocketRoute
+from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from . import bookmarklet, icons
+from . import icons
 from .config import PREFIX
+from .guard import Guard
 from .levels import InvalidPolicy, LEVELS, SERVICES
 from .mcp_tools import build_server
 from .service import Service
 from .screenstore import MAX_TRUSTED, TrustedError
-from .tokens import ConnectError, LostAccess
+from .signin import SigninError
+from .signinhosts import HostError
+from .stream import Stream, Tickets
 
 log = logging.getLogger("lollo_outlook.app")
 
@@ -100,8 +104,6 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             csrf=authenticator.csrf_token(email) if email else "",
             services=SERVICES,
             levels=LEVELS,
-            bookmarklet_href=bookmarklet.href(public_origin),
-            bookmarklet_source=bookmarklet.readable(public_origin),
             **ctx,
         )
         return HTMLResponse(html, status_code=status, headers=SECURITY_HEADERS)
@@ -142,7 +144,9 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             return SCREEN_UNREACHABLE
         return "" if status.model_configured else SCREEN_NO_MODEL
 
-    async def show(email: str, status: int = 200, refused: str = "", trusted_text: str | None = None) -> Response:
+    async def show(
+        email: str, status: int = 200, refused: str = "", trusted_text: str | None = None, signin_error: str = ""
+    ) -> Response:
         store = service.screening
         items = [
             {
@@ -165,6 +169,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             screen_on=store.enabled,
             screen_problem=await screen_problem(),
             refused=refused,
+            signin_error=signin_error,
             trusted_text="\n".join(store.trusted()) if trusted_text is None else trusted_text,
             max_trusted=MAX_TRUSTED,
             withheld=items,
@@ -174,25 +179,8 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
     async def index(request: HttpRequest, email: str) -> Response:
         return await show(email)
 
-    async def connect(request: HttpRequest, email: str) -> Response:
-        try:
-            payload = await request.json()
-        except (ValueError, TypeError):
-            return JSONResponse({"error": "expected JSON"}, status_code=400, headers=SECURITY_HEADERS)
-        try:
-            await service.connect(payload)
-        except ConnectError as e:
-            return JSONResponse({"error": str(e)}, status_code=400, headers=SECURITY_HEADERS)
-        except LostAccess as e:
-            # The handover was well-formed but the tenant refused the Graph
-            # redemption (Conditional Access, token protection, restricted
-            # first-party apps). Say so plainly.
-            return JSONResponse({"error": f"Could not connect to Microsoft Graph: {e}"}, status_code=400, headers=SECURITY_HEADERS)
-        log.info("%s connected an Outlook session", email)
-        return JSONResponse({"ok": True, "account": service.store.account}, headers=SECURITY_HEADERS)
-
     async def disconnect(request: HttpRequest, email: str) -> Response:
-        service.disconnect()
+        await service.disconnect()
         log.info("%s disconnected the Outlook session", email)
         return back()
 
@@ -210,6 +198,91 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             return error(str(e), 400, email)
         log.info("%s updated the Outlook policy", email)
         return back()
+
+    # ── sign-in ──────────────────────────────────────────────────────────
+    tickets = Tickets()
+    viewing = {"open": False}
+
+    def signin_section(anchor: str = "signin") -> RedirectResponse:
+        return RedirectResponse(f"{PREFIX}/#{anchor}", status_code=303, headers=SECURITY_HEADERS)
+
+    async def signin_start(request: HttpRequest, email: str) -> Response:
+        try:
+            await service.signin.begin()
+        except SigninError as e:
+            return await show(email, 409, signin_error=str(e))
+        log.info("a sign-in was started on the page")
+        return signin_section()
+
+    async def signin_cancel(request: HttpRequest, email: str) -> Response:
+        await service.signin.cancel()
+        return signin_section()
+
+    async def signin_ticket(request: HttpRequest, email: str) -> Response:
+        if not service.signin.signing_in:
+            return JSONResponse({"error": "No sign-in is under way."}, status_code=409, headers=SECURITY_HEADERS)
+        if viewing["open"]:
+            return JSONResponse(
+                {"error": "The sign-in is shown in another tab; close it first."}, status_code=409, headers=SECURITY_HEADERS
+            )
+        return JSONResponse({"ticket": tickets.issue(email), "path": f"{PREFIX}/signin/ws"}, headers=SECURITY_HEADERS)
+
+    async def signin_ws(websocket: WebSocket) -> None:
+        try:
+            email = await authenticator.email(websocket.headers)
+            # Chrome sends no Fetch Metadata on a WebSocket handshake, only Origin,
+            # which no page can set: Origin and the ticket (fetched by this page with
+            # its form token) are what hold. Headers a browser does send must still
+            # say a WebSocket from this site.
+            mode, site = websocket.headers.get("sec-fetch-mode"), websocket.headers.get("sec-fetch-site")
+            if mode not in (None, "websocket") or site not in (None, "same-origin"):
+                raise AuthError("the stream opens only from its own page", reason="fetch")
+            if websocket.headers.get("origin") != public_origin:
+                raise AuthError("cross-site request refused", reason="fetch")
+            if not tickets.redeem(websocket.query_params.get("ticket", ""), email):
+                raise AuthError("the stream's ticket is missing, used or expired", reason="ticket")
+        except AuthError as e:
+            log.info("refused the stream reason=%s", e.reason)
+            await websocket.close(code=1008)
+            return
+        run = service.signin.run
+        if viewing["open"] or run is None or not service.signin.signing_in:
+            await websocket.close(code=1008)
+            return
+        viewing["open"] = True
+        await websocket.accept()
+
+        async def receive() -> str | bytes | None:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                return None
+            return message.get("text") if message.get("text") is not None else message.get("bytes") or b""
+
+        try:
+            await Stream(
+                run, lambda: service.signin.outcome, receive, websocket.send_text, websocket.send_bytes
+            ).run()
+        except (WebSocketDisconnect, RuntimeError, OSError) as e:
+            log.info("the stream closed: %s", type(e).__name__)
+        finally:
+            viewing["open"] = False
+            try:
+                await websocket.close()
+            except (RuntimeError, WebSocketDisconnect):
+                pass
+
+    async def allow_host(request: HttpRequest, email: str) -> Response:
+        host = (await request.form()).get("host")
+        try:
+            service.hosts.allow(host if isinstance(host, str) else "")
+        except HostError as e:
+            return await show(email, 400, signin_error=f"The host was not allowed. {e}")
+        return signin_section("hosts")
+
+    async def remove_host(request: HttpRequest, email: str) -> Response:
+        host = (await request.form()).get("host")
+        service.hosts.remove(host if isinstance(host, str) else "")
+        return signin_section("hosts")
 
     # ── screening ────────────────────────────────────────────────────────
     def screening_section(anchor: str = "screening") -> RedirectResponse:
@@ -267,9 +340,14 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
 
     ui = [
         Route("/", page(index)),
-        Route("/connect", page(connect, post=True), methods=["POST"]),
         Route("/disconnect", page(disconnect, post=True), methods=["POST"]),
         Route("/policy", page(update_policy, post=True), methods=["POST"]),
+        Route("/signin/start", page(signin_start, post=True), methods=["POST"]),
+        Route("/signin/cancel", page(signin_cancel, post=True), methods=["POST"]),
+        Route("/signin/ticket", page(signin_ticket, post=True), methods=["POST"]),
+        WebSocketRoute("/signin/ws", signin_ws),
+        Route("/signin/hosts/allow", page(allow_host, post=True), methods=["POST"]),
+        Route("/signin/hosts/remove", page(remove_host, post=True), methods=["POST"]),
         Route("/screening/switch", page(switch_screening, post=True), methods=["POST"]),
         Route("/screening/trusted", page(set_trusted, post=True), methods=["POST"]),
         Route("/screening/release", page(release, post=True), methods=["POST"]),
@@ -294,6 +372,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
         async with mcp_app.router.lifespan_context(mcp_app):
+            await service.start()
             try:
                 yield
             finally:
@@ -310,7 +389,8 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             Mount("/", app=mcp_app),
         ],
         lifespan=lifespan,
-        middleware=[Middleware(BodyLimit)],
+        # Nothing on the sign-in browser's network gets an answer (guard.py).
+        middleware=[Middleware(Guard, network=service.signin_network), Middleware(BodyLimit)],
     )
 
 

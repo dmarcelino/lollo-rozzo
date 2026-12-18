@@ -24,6 +24,12 @@ SCREEN_TOKEN = "b" * 64
 # A fake mail body that tests assert never reaches logs.
 CANARY = "CANARY_OUTLOOK_5521_DO_NOT_LEAK"
 
+# An agent's address on the stack network: the app's guard serves it. The sign-in
+# browser's network is SIGNIN_NETWORK.
+PEER = ("172.18.0.5", 50000)
+SIGNIN_NETWORK = "172.30.0.0/24"
+SIGNIN_SECRET = "s" * 43
+
 NAVIGATE = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "sec-fetch-site": "same-origin"}
 SCRIPT_FETCH = {"sec-fetch-mode": "cors", "sec-fetch-dest": "empty", "sec-fetch-site": "same-origin"}
 
@@ -43,6 +49,9 @@ def settings(tmp_path) -> Settings:
         public_origin=ORIGIN,
         secret=OUTLOOK_SECRET,
         data_dir=str(tmp_path),
+        signin_secret=SIGNIN_SECRET,
+        signin_network=SIGNIN_NETWORK,
+        proxy_port=0,
     )
 
 
@@ -72,13 +81,57 @@ def authenticator(settings: Settings, signing_key: Any) -> Authenticator:
     return Authenticator(settings, key_resolver=lambda token: public)
 
 
+def _pascal(value, key=""):
+    """What v2.0 writes for a Graph-named value: keys and enumerations raised first,
+    body types in capitals, attachment types under OutlookServices."""
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if k == "@odata.type" and isinstance(v, str):
+                out[k] = v.replace("#microsoft.graph.f", "#Microsoft.OutlookServices.F").replace(
+                    "#microsoft.graph.i", "#Microsoft.OutlookServices.I").replace("#microsoft.graph.r", "#Microsoft.OutlookServices.R")
+            elif k.startswith("@"):
+                out[k] = v
+            else:
+                out[k[:1].upper() + k[1:]] = _pascal(v, k)
+        return out
+    if isinstance(value, list):
+        return [_pascal(v, key) for v in value]
+    if isinstance(value, str) and key == "contentType" and value in ("html", "text"):
+        return {"html": "HTML", "text": "Text"}[value]
+    if isinstance(value, str) and key in ("status", "flagStatus", "type", "response"):
+        return value[:1].upper() + value[1:]
+    return value
+
+
+def _camel(value):
+    """A request body v2.0 got, back under Graph's names, for the fake's own checks."""
+    if isinstance(value, dict):
+        return {(k if k.startswith("@") else k[:1].lower() + k[1:]): _camel(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_camel(v) for v in value]
+    return value
+
+
+def header_block(headers: list[dict[str, str]]) -> str:
+    """A message's transport headers as Exchange keeps them: one raw block."""
+    return "".join(f"{h['name']}: {h['value']}\r\n" for h in headers)
+
+
+API = "/api/v2.0"
+TOKEN = "outlook-token-abc-1234567890"
+RENEWED = "outlook-token-renewed-1234567890"
+COOKIE = "outlook-cookie-def-1234567890"
+
+
 class FakeOutlook:
-    """An httpx MockTransport standing in for Outlook REST v2.0 and the token
-    endpoint. Records requests; answers canned JSON by method and path."""
+    """An httpx MockTransport standing in for Outlook REST v2.0. Tests hold their
+    mail under Graph's names (tests/mail.py); on the wire it speaks v2.0: its paths,
+    PascalCase keys, and the transport headers only as the extended property
+    `String 0x007D`, when it is expanded. Records requests."""
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
-        self.refreshes = 0
         # The stored draft a send_draft re-reads: tests set its recipients.
         self.draft_recipients: list[str] = ["ok@ok.test"]
         # Attendees a GET /events/{id} reports (for update/delete escalation tests).
@@ -95,7 +148,14 @@ class FakeOutlook:
         self.folders: dict[str, str] = {}
         self.attachments: dict[str, list[dict[str, Any]]] = {}
         self._ids = 0
-        self.task_lists = [{"id": "list1", "displayName": "Tasks", "wellknownListName": "defaultList"}]
+        # v2.0's task folders.
+        self.task_lists = [{"id": "list1", "name": "Tasks", "isDefaultFolder": True}]
+        # A next-page link the next list answer carries, or None.
+        self.next_link: str | None = None
+        # Renewals the service fixture's stand-in for the sign-in browser made.
+        self.renewals = 0
+        # Answers to give before the canned ones, by (method, path end): a status.
+        self.status: dict[tuple[str, str], int] = {}
 
     def put(self, message: dict[str, Any], folder: str = "inbox", attachments: list[dict[str, Any]] | None = None) -> str:
         """Deliver a message (tests/mail.py makes them), newest last; its id."""
@@ -109,39 +169,51 @@ class FakeOutlook:
     def calls(self, method: str, end: str) -> list[httpx.Request]:
         return [r for r in self.requests if r.method == method and r.url.path.endswith(end)]
 
+    @staticmethod
+    def _on_wire(message: dict[str, Any], request: httpx.Request) -> dict[str, Any]:
+        """A message as v2.0 sends it: no Graph header list; the raw block when the
+        transport headers were expanded and the message has any."""
+        shown = {k: v for k, v in message.items() if k != "internetMessageHeaders"}
+        out = _pascal(shown)
+        if "0x007D" in request.url.params.get("$expand", ""):
+            headers = message.get("internetMessageHeaders") or []
+            out["SingleValueExtendedProperties"] = (
+                [{"PropertyId": "String 0x7d", "Value": header_block(headers)}] if headers else []
+            )
+        return out
+
+    def _list(self, rows: list[dict[str, Any]], request: httpx.Request) -> httpx.Response:
+        body: dict[str, Any] = {"value": rows}
+        if self.next_link:
+            body["@odata.nextLink"], self.next_link = self.next_link, None
+        return httpx.Response(200, json=body)
+
     def _mailbox(self, request: httpx.Request) -> httpx.Response | None:
-        """What Graph answers for put() messages: the selected fields, or all of
-        them but internetMessageHeaders; a moved message gets a new id."""
+        """What v2.0 answers for put() messages; a moved message gets a new id."""
         path, method = request.url.path, request.method
-        select = request.url.params.get("$select")
         root, sep, rest = path.partition("/messages")
         if not sep or (method == "POST" and not rest):
             return None
-
-        def shown(m: dict[str, Any], always: str = "id") -> dict[str, Any]:
-            if select:
-                return {k: v for k, v in m.items() if k in select.split(",") or k == always}
-            return {k: v for k, v in m.items() if k != "internetMessageHeaders"}
-
         if not rest:
-            folder = root.partition("/mailFolders/")[2]
+            folder = root.partition("/MailFolders/")[2]
             rows = [m for mid, m in reversed(self.mail.items()) if not folder or self.folders[mid] == folder]
-            return httpx.Response(200, json={"value": [shown(m) for m in rows[: int(request.url.params.get("$top", 10))]]})
+            top = int(request.url.params.get("$top", 10))
+            return self._list([self._on_wire(m, request) for m in rows[:top]], request)
         mid, _, action = rest.removeprefix("/").partition("/")
         if mid not in self.mail:
             return httpx.Response(404, json={"error": {"code": "ErrorItemNotFound", "message": "not found"}})
         if method == "GET" and not action:
-            return httpx.Response(200, json=shown(self.mail[mid]))
+            return httpx.Response(200, json=self._on_wire(self.mail[mid], request))
         if method == "GET" and action == "attachments":
-            return httpx.Response(200, json={"value": [shown(a) for a in self.attachments[mid]]})
+            return httpx.Response(200, json={"value": [_pascal({k: v for k, v in a.items() if k != "contentBytes"}) for a in self.attachments[mid]]})
         if method == "GET" and action.startswith("attachments/"):
             found = [a for a in self.attachments[mid] if a["id"] == action.partition("/")[2]]
-            return httpx.Response(200, json=found[0]) if found else httpx.Response(404, json={})
+            return httpx.Response(200, json=_pascal(found[0])) if found else httpx.Response(404, json={})
         if method == "POST" and action == "move":
             moved, files = self.mail.pop(mid), self.attachments.pop(mid)
             del self.folders[mid]
-            new = self.put(moved, json.loads(request.content)["destinationId"], files)
-            return httpx.Response(201, json={"id": new})
+            new = self.put(moved, _camel(json.loads(request.content))["destinationId"], files)
+            return httpx.Response(201, json={"Id": new})
         return None
 
     def transport(self) -> httpx.MockTransport:
@@ -149,44 +221,49 @@ class FakeOutlook:
 
     def _handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        path = request.url.path
+        assert request.url.host == "outlook.office.com" and request.url.scheme == "https", request.url
+        assert request.url.path.startswith(API), request.url.path
+        path = request.url.path.removeprefix(API)
         method = request.method
+        for (m, end), status in self.status.items():
+            if m == method and path.endswith(end):
+                return httpx.Response(status, json={"error": {"code": "Fake", "message": f"fake {status}"}})
         if self.mail and (answer := self._mailbox(request)) is not None:
             return answer
-        if "login.microsoftonline.com" in request.url.host:
-            # Token endpoint: both the connect-time redemption and later refreshes.
-            self.refreshes += 1
-            return httpx.Response(200, json={"access_token": "graph-access-token-xyz", "expires_in": 3600})
-        if method == "GET" and path.endswith("/mailFolders"):
-            return httpx.Response(200, json={"value": [{"id": "inbox", "displayName": "Inbox", "unreadItemCount": 1, "totalItemCount": 3}]})
+        if method == "GET" and path.endswith("/MailFolders"):
+            return self._list([_pascal({"id": "inbox", "displayName": "Inbox", "unreadItemCount": 1, "totalItemCount": 3})], request)
         if method == "GET" and "/messages/" in path and not path.endswith("/attachments"):
-            return httpx.Response(
-                200,
-                json={
-                    "id": "m1",
-                    "subject": "Hello",
-                    "from": {"emailAddress": {"address": "sender@ok.test"}},
-                    "toRecipients": [{"emailAddress": {"address": a}} for a in self.draft_recipients],
-                    "body": {"contentType": "text", "content": CANARY},
-                    "bodyPreview": "preview",
-                    **self.message,
-                },
-            )
+            message = {
+                "id": "m1",
+                "subject": "Hello",
+                "from": {"emailAddress": {"address": "sender@ok.test"}},
+                "toRecipients": [{"emailAddress": {"address": a}} for a in self.draft_recipients],
+                "body": {"contentType": "text", "content": CANARY},
+                "bodyPreview": "preview",
+                **self.message,
+            }
+            return httpx.Response(200, json=self._on_wire(message, request))
         if method == "GET" and path.endswith("/messages"):
-            return httpx.Response(200, json={"value": self.rows or [{"id": "m1", "subject": "Hello", "bodyPreview": "preview", **self.message}]})
-        if method == "GET" and path.endswith("/calendarView"):
-            return httpx.Response(200, json={"value": [{"id": "e1", "subject": "Standup", "start": {"dateTime": "2026-01-20T09:00:00"}, "end": {"dateTime": "2026-01-20T09:15:00"}, **self.event}]})
+            rows = self.rows or [{"id": "m1", "subject": "Hello", "bodyPreview": "preview", **self.message}]
+            return self._list([self._on_wire(r, request) for r in rows], request)
+        if method == "GET" and path.endswith("/calendarview"):
+            event = {"id": "e1", "subject": "Standup", "start": {"dateTime": "2026-01-20T09:00:00"}, "end": {"dateTime": "2026-01-20T09:15:00"}, **self.event}
+            return self._list([_pascal(event)], request)
         if method == "GET" and "/events/" in path:
             attendees = [{"emailAddress": {"address": a}} for a in self.event_attendees]
-            return httpx.Response(200, json={"id": "e1", "subject": "Standup", "organizer": {"emailAddress": {"address": "boss@ok.test"}}, "attendees": attendees, **self.event})
-        if method == "GET" and path.endswith("/todo/lists"):
-            return httpx.Response(200, json={"value": self.task_lists})
+            event = {"id": "e1", "subject": "Standup", "organizer": {"emailAddress": {"address": "boss@ok.test"}}, "attendees": attendees, **self.event}
+            return httpx.Response(200, json=_pascal(event))
+        if method == "GET" and path.endswith("/taskfolders"):
+            return self._list([_pascal(f) for f in self.task_lists], request)
+        task = {"id": "t1", "subject": "Do it", "status": "notStarted", **self.task}
+        if "title" in task:
+            task["subject"] = task.pop("title")
         if method == "GET" and path.endswith("/tasks"):
-            return httpx.Response(200, json={"value": [{"id": "t1", "title": "Do it", "status": "notStarted", **self.task}]})
+            return self._list([_pascal(task)], request)
         if method == "GET" and "/tasks/" in path:
-            return httpx.Response(200, json={"id": "t1", "title": "Do it", "status": "notStarted", **self.task})
-        if method == "POST" and (path.endswith("/send") or path.endswith("/move") or "/events" in path or "/createReply" in path or "/createForward" in path or path.endswith("/messages") or path.endswith("/tasks")):
-            return httpx.Response(201, json={"id": "new1"})
+            return httpx.Response(200, json=_pascal(task))
+        if method == "POST" and (path.endswith("/send") or path.endswith("/move") or "/events" in path or "/createreply" in path or "/createforward" in path or path.endswith("/messages") or path.endswith("/tasks")):
+            return httpx.Response(201, json={"Id": "new1"})
         if method in ("PATCH", "DELETE"):
             return httpx.Response(204)
         if method == "POST":
@@ -261,7 +338,15 @@ def fake_outlook() -> FakeOutlook:
 @pytest.fixture
 def service(settings: Settings, fake_outlook: FakeOutlook, fake_screen: FakeScreen) -> Service:
     http = httpx.AsyncClient(transport=fake_outlook.transport())
-    return Service(settings, http=http, screen=fake_screen.client())
+    svc = Service(settings, http=http, screen=fake_screen.client())
+
+    async def renew(connection: int) -> None:
+        # What a renewal in the sign-in browser ends with: a new token, the same account.
+        fake_outlook.renewals += 1
+        svc.store.apply_renewal(connection, session(token=RENEWED))
+
+    svc.client.use_renewer(renew)
+    return svc
 
 
 def call_tool(client: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -275,19 +360,42 @@ def call_tool(client: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
     return r.json()["result"]["structuredContent"]
 
 
-def connect(service: Service, expires_in: float = 3600.0) -> None:
-    """Put a usable session straight into the store (no bookmarklet, no redemption),
-    with a Graph access token already set so tool calls do not refresh."""
+def session(expires_in: float = 3600.0, **over: Any) -> Any:
+    """A session as a sign-in leaves it: an Outlook token and a cookie for its host."""
     from lollo_outlook.tokens import Session
 
-    service.store.set(
-        Session(
-            access_token="graph-access-token-xyz",
-            refresh_token="refresh-token-def-123456",
-            expires_at=time.time() + expires_in,
-            account=EMAIL,
-            client_id="office-foci-client-id",
-            token_endpoint="https://login.microsoftonline.com/organizations/oauth2/v2.0/token",
-            scopes=("https://graph.microsoft.com/.default",),
-        )
-    )
+    fields = {
+        "token": TOKEN,
+        "expires_at": time.time() + expires_in,
+        "account": EMAIL,
+        "oid": "oid-1",
+        "tid": "tid-1",
+        "audience": "https://outlook.office.com",
+        "scopes": ("Mail.ReadWrite", "Calendars.ReadWrite", "Tasks.ReadWrite"),
+        "cookies": (
+            {"name": "OutlookSession", "value": COOKIE, "domain": "outlook.office.com", "path": "/", "expires": -1.0, "httpOnly": True, "secure": True},
+            {"name": "ESTSAUTHPERSISTENT", "value": "sign-in-cookie-ghi-1234567890", "domain": ".login.microsoftonline.com", "path": "/", "expires": time.time() + 86400, "httpOnly": True, "secure": True, "sameSite": "None"},
+        ),
+    }
+    fields.update(over)
+    return Session(**fields)
+
+
+def connect(service: Service, expires_in: float = 3600.0) -> None:
+    """Put a usable session straight into the store, as a sign-in would."""
+    service.store.set(session(expires_in))
+
+
+def outlook_token(**over: Any) -> str:
+    """A token as Outlook on the web sends it: a JWT for Outlook's audience. The
+    sidecar reads its claims without checking the signature."""
+    claims = {
+        "aud": "https://outlook.office.com",
+        "oid": "oid-1",
+        "tid": "tid-1",
+        "upn": EMAIL,
+        "scp": "Mail.ReadWrite Calendars.ReadWrite Tasks.ReadWrite",
+        "exp": int(time.time()) + 3600,
+        **over,
+    }
+    return jwt.encode({k: v for k, v in claims.items() if v is not None}, "not-microsofts-key-0123456789abcdef", algorithm="HS256")

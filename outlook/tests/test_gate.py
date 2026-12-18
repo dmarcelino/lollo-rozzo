@@ -18,7 +18,7 @@ from lollo_outlook.config import HTTP_TIMEOUT_SECONDS
 from lollo_outlook.gate import LIST_WAIT_SECONDS, PENDING, READ_WAIT_SECONDS
 
 from . import mail
-from .conftest import EMAIL, ORIGIN, call_tool, connect, verdict
+from .conftest import PEER, EMAIL, ORIGIN, call_tool, connect, verdict
 from .mail import STRANGER, person
 
 HIDDEN = verdict("suspect", "hidden_text@own")
@@ -47,7 +47,7 @@ def screened(service, fake_screen):
 
 @pytest.fixture
 def tools(screened, authenticator):
-    with TestClient(create_app(screened, authenticator, ORIGIN), base_url=ORIGIN) as client:
+    with TestClient(create_app(screened, authenticator, ORIGIN), base_url=ORIGIN, client=PEER) as client:
         yield lambda name, **args: call_tool(client, name, args)
 
 
@@ -72,7 +72,8 @@ def test_switched_off_nothing_is_sent_or_withheld(screened, tools, fake_outlook,
     assert tools("list_messages")["messages"][0]["subject"] == "KNOWN"
     assert tools("list_attachments", message_id=mid)["attachments"][0]["name"] == "KNOWN_FILE.pdf"
     assert fake_screen.asked == []
-    assert all("$select" not in r.url.params for r in fake_outlook.requests)
+    # Nor are the transport headers asked for.
+    assert all("$expand" not in r.url.params for r in fake_outlook.requests)
 
 
 # ── a single message ─────────────────────────────────────────────────────────
@@ -292,7 +293,7 @@ def test_a_read_waits_only_so_long(screened, tools, fake_outlook, fake_screen):
 
 
 def drafts(fake_outlook):
-    return [r for r in fake_outlook.requests if "/createReply" in r.url.path or "/createForward" in r.url.path]
+    return [r for r in fake_outlook.requests if "/createreply" in r.url.path or "/createforward" in r.url.path]
 
 
 def test_a_withheld_message_has_no_side_door_until_released(screened, tools, fake_outlook):
@@ -406,7 +407,7 @@ def test_a_read_takes_its_message_out_of_the_lists_line(screened, tools, fake_ou
     assert len(fake_screen.asked) == 10, "each was screened once"
 
 
-def test_a_list_asks_graph_for_few_attachment_names_at_once(screened, tools, fake_outlook, monkeypatch):
+def test_a_list_asks_outlook_for_few_attachment_names_at_once(screened, tools, fake_outlook, monkeypatch):
     real, running, most = screened.client.attachment_names, 0, 0
 
     async def names(*a):
@@ -445,7 +446,7 @@ def test_switching_off_or_disconnecting_ends_what_is_queued(screened, tools, fak
         fake_outlook.put(mail.outside(subject=f"S{i}"))
     tools("list_messages", limit=50)
     asked = len(fake_screen.asked)
-    stop = (lambda: screened.set_screening(False)) if how == "off" else screened.disconnect
+    stop = (lambda: screened.set_screening(False)) if how == "off" else (lambda: asyncio.ensure_future(screened.disconnect()))
     fake_screen.in_app(stop)
     wait_for(lambda: not screened.gate._jobs and not screened.gate._background)
     fake_screen.open()
@@ -461,7 +462,7 @@ async def test_a_call_under_way_sends_nothing_after_that(screened, fake_outlook,
     mid = fake_outlook.put(mail.outside(), attachments=[FILE])
 
     async def names(*a):
-        screened.set_screening(False) if how == "off" else screened.disconnect()
+        screened.set_screening(False) if how == "off" else await screened.disconnect()
         return [FILE]
 
     monkeypatch.setattr(screened.client, "attachment_names", names)
@@ -613,17 +614,17 @@ def test_the_persons_own_event_is_not_screened(tools, fake_outlook, fake_screen)
     assert busy[0]["subject"] == "Review" and fake_screen.asked == []
 
 
+# v2.0's task folders: flagged mail is a search folder there, not one of them.
 LISTS = [
-    {"id": "flagged", "displayName": "Flagged email", "wellknownListName": "flaggedEmails"},
-    {"id": "mine", "displayName": "Garden", "wellknownListName": "none"},
-    {"id": "list1", "displayName": "Tasks", "wellknownListName": "defaultList"},
+    {"id": "mine", "name": "Garden", "isDefaultFolder": False},
+    {"id": "list1", "name": "Tasks", "isDefaultFolder": True},
 ]
 
 
-def test_tasks_made_from_mail_carry_no_mail_text(screened, tools, fake_outlook, fake_screen):
+def test_tasks_in_a_list_this_account_does_not_name_carry_no_text(screened, tools, fake_outlook, fake_screen):
     fake_outlook.task_lists = LISTS
     fake_outlook.task = {"title": "KNOWN", "body": {"contentType": "text", "content": "KNOWN_TEXT"}}
-    for list_id in ("flagged", "flaggedEmails", "FLAGGED", "other"):
+    for list_id in ("other", "MINE"):
         [row] = tools("list_tasks", list_id=list_id)["tasks"]
         for out in (row, tools("read_task", task_id="t1", list_id=list_id)):
             assert out["id"] == "t1" and out["status"] == "notStarted"
@@ -633,7 +634,7 @@ def test_tasks_made_from_mail_carry_no_mail_text(screened, tools, fake_outlook, 
         assert tools("read_task", task_id="t1", **args)["body"] == "KNOWN_TEXT"
     assert fake_screen.asked == []
     screened.screening.set_enabled(False)
-    assert tools("list_tasks", list_id="flagged")["tasks"][0]["subject"] == "KNOWN"
+    assert tools("list_tasks", list_id="other")["tasks"][0]["subject"] == "KNOWN"
 
 
 # ── what agents can't do, and what is kept ───────────────────────────────────
@@ -644,6 +645,15 @@ def test_no_tool_changes_or_shows_screening(service):
     for tool in tools:
         words = json.dumps([tool.name, tool.model_dump(mode="json").get("input_schema") or {}]).lower()
         assert not [w for w in ("screen", "trust", "release", "withh") if w in words], tool.name
+
+
+def test_no_tool_shows_or_changes_the_sign_in_or_its_hosts(service):
+    tools = asyncio.run(mcp_tools.build_server(service).list_tools())
+    for tool in tools:
+        words = json.dumps([tool.name, tool.model_dump(mode="json").get("input_schema") or {}]).lower()
+        assert not [w for w in ("host", "signin", "sign_in", "sign-in", "cookie", "token", "proxy") if w in words], tool.name
+    source = inspect.getsource(mcp_tools)
+    assert "hosts" not in source and "signin" not in source and "proxy" not in source
 
 
 THIRD_PARTY = {"subject", "bodyPreview", "body", "uniqueBody", "title", "location", "name", "contentType"}

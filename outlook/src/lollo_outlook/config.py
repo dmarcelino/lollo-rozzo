@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
+import re
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -12,15 +14,18 @@ from lollo_common.mailscreen import DEFAULT_BASE_URL, SCREEN_TOKEN
 # the same name, and agents reach the MCP endpoint at http://lollo-outlook:8000/mcp.
 PREFIX = "/outlook"
 
-# Microsoft Graph is the API this talks to. The access token is obtained by
-# redeeming the browser's first-party refresh token for a Graph token (FOCI;
-# see outlook_client.py), so no app registration is needed. GRAPH_SCOPE uses
-# `.default`: the delegated permissions the signed-in user already has on the
-# first-party client, plus a refresh token.
-GRAPH_API_BASE = "https://graph.microsoft.com/v1.0"
-GRAPH_SCOPE = "https://graph.microsoft.com/.default offline_access"
+# Outlook REST v2.0 is the API this talks to, with the bearer token Outlook on the
+# web sends to it, taken in the sign-in browser (signin.py), as outlook-access does.
+# Microsoft announced its retirement for March 2024; docs/outlook.md says so.
+API_HOST = "outlook.office.com"
+API_BASE = f"https://{API_HOST}/api/v2.0"
 
-# Refresh the access token once it has less than this left.
+# The sign-in browser (compose/outlook.yml) and the secret it is driven with.
+SIGNIN_URL = "ws://lollo-outlook-signin:9000"
+SIGNIN_HOST = "lollo-outlook-signin"
+SIGNIN_SECRET = re.compile(r"[A-Za-z0-9_-]{43,}")
+
+# Renew the token at the call that needs it once it has less than this left.
 REFRESH_WINDOW_SECONDS = 300
 # A call waits at most this long for the MCP bridge (bff/src/mcp-bridge/client.ts
 # gives a tool call 120 s).
@@ -51,6 +56,15 @@ class Settings:
     # missing or malformed: mail still works, and the page says why.
     screen_url: str = ""
     screen_token: str = field(default="", repr=False)
+    # The sign-in browser (outlook/signin/): its address and the secret only it and
+    # this service hold. An empty secret means sign-in is unavailable: the page says
+    # to run lolloctl up.
+    signin_secret: str = field(default="", repr=False)
+    signin_url: str = SIGNIN_URL
+    # The sign-in network, when set; otherwise detected from the browser's address.
+    signin_network: str = ""
+    # The sign-in browser's proxy (signinproxy.py); 0 picks a free port, for tests.
+    proxy_port: int = 8888
 
     @property
     def token_path(self) -> str:
@@ -63,6 +77,10 @@ class Settings:
     @property
     def screening_path(self) -> str:
         return os.path.join(self.data_dir, "screening.db")
+
+    @property
+    def hosts_path(self) -> str:
+        return os.path.join(self.data_dir, "signin-hosts.json")
 
     @property
     def salt_path(self) -> str:
@@ -91,6 +109,15 @@ class Settings:
         screen_url = env.get("SCREEN_URL", "").strip().rstrip("/") or DEFAULT_BASE_URL
         if not SCREEN_TOKEN.fullmatch(screen_token) or not _usable_url(screen_url):
             screen_url = screen_token = ""
+        signin_secret = env.get("OUTLOOK_SIGNIN_SECRET", "").strip()
+        if not SIGNIN_SECRET.fullmatch(signin_secret):
+            signin_secret = ""
+        signin_network = env.get("OUTLOOK_SIGNIN_NETWORK_CIDR", "").strip()
+        if signin_network:
+            try:
+                ipaddress.ip_network(signin_network, strict=False)
+            except ValueError as error:
+                raise ConfigError("OUTLOOK_SIGNIN_NETWORK_CIDR is not a network") from error
         return cls(
             team_domain=team,
             audience=required("CF_ACCESS_AUD"),
@@ -103,6 +130,8 @@ class Settings:
             data_dir=env.get("OUTLOOK_DATA_DIR", "/data").strip() or "/data",
             screen_url=screen_url,
             screen_token=screen_token,
+            signin_secret=signin_secret,
+            signin_network=signin_network,
         )
 
 
