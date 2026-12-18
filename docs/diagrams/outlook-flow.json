@@ -1,0 +1,277 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "Outlook: you sign in and set the limits, agents work within them",
+    "output": "docs/diagrams/outlook-flow.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/dmarcelino/lollo-rozzo.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "69289e033814feb94ace4e44fa4cd19ab2834046"
+    }
+  },
+  "participants": [
+    {
+      "id": "you",
+      "type": "external",
+      "icon": "person",
+      "label": "You",
+      "sublabel": "in your browser",
+      "sources": [
+        {
+          "path": "outlook/src/lollo_outlook/static/app.js",
+          "line": 1,
+          "end_line": 30,
+          "label": "what you do in the picture"
+        }
+      ]
+    },
+    {
+      "id": "signin",
+      "type": "security",
+      "label": "Sign-in browser",
+      "sublabel": "shown on your page",
+      "sources": [
+        {
+          "path": "outlook/signin/supervisor.py",
+          "line": 1,
+          "end_line": 60,
+          "label": "Chromium only while needed, sandbox on"
+        },
+        {
+          "path": "outlook/src/lollo_outlook/signinproxy.py",
+          "line": 58,
+          "end_line": 130,
+          "label": "Microsoft's hosts, or ones you allowed"
+        }
+      ]
+    },
+    {
+      "id": "lollo",
+      "type": "security",
+      "label": "Your Outlook service",
+      "sublabel": "<lollo>/outlook/",
+      "sources": [
+        {
+          "path": "outlook/src/lollo_outlook/signin.py",
+          "line": 404,
+          "end_line": 460,
+          "label": "sign-in and renewal"
+        },
+        {
+          "path": "outlook/src/lollo_outlook/mcp_tools.py",
+          "line": 182,
+          "end_line": 200,
+          "label": "every tool checks the policy"
+        }
+      ]
+    },
+    {
+      "id": "screen",
+      "type": "security",
+      "label": "Mail screen",
+      "sublabel": "and the admin's model"
+    },
+    {
+      "id": "microsoft",
+      "type": "external",
+      "label": "Microsoft",
+      "sublabel": "sign-in and Outlook",
+      "sources": [
+        {
+          "path": "outlook/src/lollo_outlook/outlook_client.py",
+          "line": 1,
+          "end_line": 40,
+          "label": "Outlook REST v2.0"
+        }
+      ]
+    },
+    {
+      "id": "agent",
+      "type": "backend",
+      "label": "An agent",
+      "sublabel": "in your stack",
+      "sources": [
+        {
+          "path": "compose/outlook.yml",
+          "line": 7,
+          "end_line": 11,
+          "label": "agents reach it over MCP"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 155,
+      "to": 395,
+      "label": "Sign in, once"
+    },
+    {
+      "from": 405,
+      "to": 480,
+      "label": "Set the limits"
+    },
+    {
+      "from": 490,
+      "to": 880,
+      "label": "An agent uses Outlook"
+    }
+  ],
+  "messages": [
+    {
+      "id": "start",
+      "from": "you",
+      "to": "lollo",
+      "y": 175,
+      "label": "Sign in to Outlook",
+      "note": "on your Outlook page"
+    },
+    {
+      "id": "open",
+      "from": "lollo",
+      "to": "signin",
+      "y": 210,
+      "label": "start the browser, open Outlook",
+      "variant": "security"
+    },
+    {
+      "id": "signin",
+      "from": "signin",
+      "to": "microsoft",
+      "y": 245,
+      "label": "Microsoft's sign-in page",
+      "note": "only Microsoft's hosts, or one you allowed"
+    },
+    {
+      "id": "type",
+      "from": "you",
+      "to": "signin",
+      "y": 305,
+      "label": "type your address, password and code in the picture",
+      "variant": "emphasis",
+      "note": "check the address shown above it"
+    },
+    {
+      "id": "token",
+      "from": "signin",
+      "to": "lollo",
+      "y": 365,
+      "label": "Outlook's own token and cookies",
+      "variant": "return",
+      "note": "kept sealed; the browser closes"
+    },
+    {
+      "id": "policy",
+      "from": "you",
+      "to": "lollo",
+      "y": 425,
+      "label": "levels, allowed recipients, shared mailboxes",
+      "variant": "security",
+      "note": "signed in to your lollo pages; agents can't change these"
+    },
+    {
+      "id": "call",
+      "from": "agent",
+      "to": "lollo",
+      "y": 510,
+      "label": "an MCP tool, e.g. send_draft",
+      "variant": "emphasis",
+      "note": "agents get tools, never the token"
+    },
+    {
+      "id": "renew",
+      "from": "lollo",
+      "to": "signin",
+      "y": 570,
+      "label": "token near its end: renew, unseen",
+      "variant": "security",
+      "note": "within 50 s; if Microsoft asks for a sign-in, you sign in again"
+    },
+    {
+      "id": "graph",
+      "from": "lollo",
+      "to": "microsoft",
+      "y": 610,
+      "label": "only what the policy allows",
+      "note": "level, recipients and self-events checked first"
+    },
+    {
+      "id": "result",
+      "from": "microsoft",
+      "to": "lollo",
+      "y": 665,
+      "label": "the result",
+      "variant": "return"
+    },
+    {
+      "id": "check",
+      "from": "lollo",
+      "to": "screen",
+      "y": 705,
+      "label": "screening on: is this an attack?",
+      "variant": "security",
+      "note": "emails and invitations, before the agent gets them"
+    },
+    {
+      "id": "verdict",
+      "from": "screen",
+      "to": "lollo",
+      "y": 760,
+      "label": "a level and codes",
+      "variant": "return"
+    },
+    {
+      "id": "answer",
+      "from": "lollo",
+      "to": "agent",
+      "y": 790,
+      "label": "the result, withheld, or refused and why",
+      "variant": "return",
+      "note": "mail text marked as untrusted"
+    },
+    {
+      "id": "release",
+      "from": "you",
+      "to": "lollo",
+      "y": 845,
+      "label": "release a withheld item",
+      "variant": "security",
+      "note": "on the page; agents can't"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "You decide",
+      "items": [
+        "Mail: off, readonly, drafts, organize, send or full",
+        "Calendar: off, readonly, self-events (your own time, no invitations) or full",
+        "Tasks: off, readonly or manage",
+        "Sends and invitations only to your allowed recipients; shared mailboxes read-only",
+        "Screening, off until you turn it on: flagged mail from anyone you don't trust is withheld until you release it"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "What it does not stop",
+      "items": [
+        "It limits who the account mails or invites, not what an agent reads within its level",
+        "Mail, event and task text can still mislead an agent: screening is detection, and an email written to pass it passes",
+        "Outlook REST v2.0 is retired and unsupported by Microsoft, and your tenant can refuse a sign-in from a server"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Where things live",
+      "items": [
+        "The token and cookies stay sealed in the Outlook service's own volume",
+        "Not in lolloctl backup: after a restore you sign in again",
+        "Disconnect on the page, or the admin turns the profile off"
+      ]
+    }
+  ]
+}

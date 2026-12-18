@@ -1,0 +1,543 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Outlook: containers, boundaries and interactions",
+    "output": "docs/diagrams/outlook-architecture.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/dmarcelino/lollo-rozzo.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "3257da21bfc08b94590918ca0be4425c4421fd98"
+    }
+  },
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Cloudflare",
+      "wraps": [
+        "edge",
+        "jwks"
+      ],
+      "pad": 16
+    },
+    {
+      "kind": "region",
+      "label": "Compose project lollo-<name> (one per person)",
+      "wraps": [
+        "cloudflared",
+        "landing",
+        "bff",
+        "appserver",
+        "outlook",
+        "volume",
+        "mail-screen",
+        "signin"
+      ],
+      "pad": 26
+    },
+    {
+      "kind": "security-group",
+      "label": "shared network namespace",
+      "wraps": [
+        "bff",
+        "appserver"
+      ],
+      "pad": 18
+    },
+    {
+      "kind": "security-group",
+      "label": "lollo-outlook: read-only, no caps, default + agents + outlook-signin",
+      "wraps": [
+        "outlook",
+        "volume"
+      ],
+      "pad": 12
+    },
+    {
+      "kind": "security-group",
+      "label": "outlook-signin network only, internal",
+      "wraps": [
+        "signin"
+      ],
+      "pad": 12
+    }
+  ],
+  "components": [
+    {
+      "id": "browser",
+      "type": "external",
+      "label": "Person's browser",
+      "sublabel": "/outlook/: sign in, stream",
+      "pos": [
+        40,
+        300
+      ],
+      "size": [
+        130,
+        62
+      ],
+      "sources": [
+        {
+          "path": "outlook/src/lollo_outlook/static/app.js",
+          "line": 1,
+          "end_line": 30,
+          "label": "the stream's client: canvas, pointer, keys, text"
+        },
+        {
+          "path": "outlook/src/lollo_outlook/templates/page.html",
+          "line": 1,
+          "end_line": 40,
+          "label": "Sign in to Outlook, Cancel, the picture"
+        }
+      ]
+    },
+    {
+      "id": "edge",
+      "type": "security",
+      "label": "Cloudflare Access",
+      "sublabel": "Lettuce's app + lollo's app",
+      "pos": [
+        230,
+        300
+      ],
+      "size": [
+        170,
+        62
+      ],
+      "sources": [
+        {
+          "path": "lib/cloudflare.sh",
+          "line": 76,
+          "end_line": 91,
+          "label": "cf_app_body: HttpOnly, SameSite=Lax"
+        },
+        {
+          "path": "lolloctl",
+          "line": 172,
+          "end_line": 188,
+          "label": "the lollo's own Access app (CF_LOLLO_AUD)"
+        }
+      ]
+    },
+    {
+      "id": "jwks",
+      "type": "security",
+      "label": "Access signing keys",
+      "sublabel": "team JWKS (certs)",
+      "pos": [
+        240,
+        470
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sources": [
+        {
+          "path": "lollo-common/src/lollo_common/auth.py",
+          "line": 66,
+          "end_line": 74,
+          "label": "JWKS resolver"
+        }
+      ]
+    },
+    {
+      "id": "cloudflared",
+      "type": "cloud",
+      "label": "cloudflared",
+      "sublabel": "routes by host + path",
+      "pos": [
+        470,
+        300
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sources": [
+        {
+          "path": "lib/cloudflare.sh",
+          "line": 114,
+          "end_line": 129,
+          "label": "lollo routes, /outlook/ included"
+        },
+        {
+          "path": "lib/cloudflare.sh",
+          "line": 159,
+          "end_line": 174,
+          "label": "cf_tunnel_configure"
+        },
+        {
+          "path": "compose/multi.yml",
+          "line": 1,
+          "end_line": 10,
+          "label": "no published ports"
+        }
+      ]
+    },
+    {
+      "id": "landing",
+      "type": "frontend",
+      "label": "landing",
+      "sublabel": "landing page, links /outlook/",
+      "pos": [
+        470,
+        130
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sources": [
+        {
+          "path": "compose/landing.yml",
+          "line": 18,
+          "end_line": 48,
+          "label": "on with any lollo page profile"
+        },
+        {
+          "path": "landing/src/lollo_landing/app.py",
+          "line": 152,
+          "end_line": 158,
+          "label": "routes"
+        }
+      ]
+    },
+    {
+      "id": "bff",
+      "type": "frontend",
+      "label": "BFF",
+      "sublabel": "Lettuce UI :8080, MCP bridge",
+      "pos": [
+        730,
+        130
+      ],
+      "size": [
+        170,
+        62
+      ],
+      "sources": [
+        {
+          "path": "lib/README.md",
+          "line": 99,
+          "end_line": 99,
+          "label": "shares the app-server's network namespace"
+        },
+        {
+          "path": "outlook/src/lollo_outlook/app.py",
+          "line": 167,
+          "end_line": 176,
+          "label": "/mcp: Host lollo-outlook, no Origin"
+        }
+      ]
+    },
+    {
+      "id": "appserver",
+      "type": "backend",
+      "label": "app-server",
+      "sublabel": "letta-code, agents as root",
+      "pos": [
+        1050,
+        130
+      ],
+      "size": [
+        170,
+        62
+      ],
+      "sources": [
+        {
+          "path": "compose/outlook.yml",
+          "line": 7,
+          "end_line": 11,
+          "label": "agents reach /mcp; the policy is the control"
+        },
+        {
+          "path": "compose/hardening.yml",
+          "line": 13,
+          "end_line": 28,
+          "label": "NET_RAW dropped"
+        }
+      ]
+    },
+    {
+      "id": "outlook",
+      "type": "security",
+      "label": "lollo-outlook",
+      "sublabel": "/outlook/, /mcp, proxy :8888",
+      "pos": [
+        470,
+        470
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sources": [
+        {
+          "path": "lib/common.sh",
+          "line": 1912,
+          "end_line": 1960,
+          "label": "check_outlook: both services, the network"
+        },
+        {
+          "path": "outlook/src/lollo_outlook/app.py",
+          "line": 221,
+          "end_line": 290,
+          "label": "the stream: Access JWT, Origin, ticket"
+        },
+        {
+          "path": "outlook/src/lollo_outlook/signinproxy.py",
+          "line": 58,
+          "end_line": 130,
+          "label": "CONNECT to :443 of allowed public hosts only"
+        }
+      ]
+    },
+    {
+      "id": "volume",
+      "type": "database",
+      "label": "outlook-data",
+      "sublabel": "session, policy, hosts, screening",
+      "pos": [
+        470,
+        640
+      ],
+      "size": [
+        150,
+        62
+      ],
+      "sources": [
+        {
+          "path": "compose/outlook.yml",
+          "line": 116,
+          "end_line": 121,
+          "label": "named volume, not backed up"
+        },
+        {
+          "path": "outlook/src/lollo_outlook/tokens.py",
+          "line": 178,
+          "end_line": 200,
+          "label": "sealed with OUTLOOK_SECRET"
+        },
+        {
+          "path": "lib/common.sh",
+          "line": 1349,
+          "end_line": 1349,
+          "label": "only lollo-outlook mounts it"
+        }
+      ]
+    },
+    {
+      "id": "microsoft",
+      "type": "external",
+      "label": "Microsoft",
+      "sublabel": "Outlook REST v2.0 + sign-in",
+      "pos": [
+        240,
+        640
+      ],
+      "size": [
+        130,
+        62
+      ],
+      "sources": [
+        {
+          "path": "outlook/src/lollo_outlook/outlook_client.py",
+          "line": 210,
+          "end_line": 300,
+          "label": "token, X-AnchorMailbox, cookies; no proxy"
+        },
+        {
+          "path": "outlook/src/lollo_outlook/signinhosts.py",
+          "line": 1,
+          "end_line": 40,
+          "label": "Microsoft's fixed sign-in hosts"
+        }
+      ]
+    },
+    {
+      "id": "mail-screen",
+      "type": "security",
+      "label": "lollo-mail-screen",
+      "sublabel": "a level and codes",
+      "pos": [
+        760,
+        470
+      ],
+      "size": [
+        160,
+        62
+      ]
+    },
+    {
+      "id": "screen-model",
+      "type": "external",
+      "label": "operator's model",
+      "sublabel": "MAIL_SCREEN_URL",
+      "pos": [
+        1300,
+        470
+      ],
+      "size": [
+        150,
+        62
+      ]
+    },
+    {
+      "id": "signin",
+      "type": "security",
+      "label": "lollo-outlook-signin",
+      "sublabel": "Chromium shell, sandbox on",
+      "pos": [
+        760,
+        640
+      ],
+      "size": [
+        170,
+        62
+      ],
+      "sources": [
+        {
+          "path": "compose/outlook.yml",
+          "line": 82,
+          "end_line": 115,
+          "label": "outlook-signin network only, no volume, seccomp"
+        },
+        {
+          "path": "outlook/signin/supervisor.py",
+          "line": 1,
+          "end_line": 60,
+          "label": "Chromium only per connection, sandbox required"
+        },
+        {
+          "path": "outlook/src/lollo_outlook/signin.py",
+          "line": 404,
+          "end_line": 460,
+          "label": "sign-in and renewal over DevTools"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": "browser",
+      "to": "edge",
+      "label": "HTTPS",
+      "variant": "emphasis"
+    },
+    {
+      "from": "edge",
+      "to": "cloudflared",
+      "label": "tunnel",
+      "variant": "emphasis"
+    },
+    {
+      "from": "cloudflared",
+      "to": "landing",
+      "label": "lollo host /"
+    },
+    {
+      "from": "cloudflared",
+      "to": "bff",
+      "label": "Lettuce host + Lettuce JWT"
+    },
+    {
+      "from": "cloudflared",
+      "to": "outlook",
+      "label": "lollo host /outlook/ + lollo JWT",
+      "variant": "security"
+    },
+    {
+      "from": "bff",
+      "to": "appserver",
+      "label": "WebSocket 127.0.0.1:4500"
+    },
+    {
+      "from": "appserver",
+      "to": "bff",
+      "label": "mcp_call (outlook tool)",
+      "fromSide": "top",
+      "toSide": "top"
+    },
+    {
+      "from": "bff",
+      "to": "outlook",
+      "label": "POST /mcp, Host lollo-outlook"
+    },
+    {
+      "from": "outlook",
+      "to": "jwks",
+      "label": "JWKS",
+      "variant": "dashed"
+    },
+    {
+      "from": "outlook",
+      "to": "volume",
+      "label": "sealed session"
+    },
+    {
+      "from": "outlook",
+      "to": "microsoft",
+      "label": "REST v2.0 + proxied sign-in, direct",
+      "variant": "security",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "from": "outlook",
+      "to": "mail-screen",
+      "label": "/screen/v1/check, own token",
+      "variant": "security",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "from": "mail-screen",
+      "to": "screen-model",
+      "label": "direct, not pipelock",
+      "variant": "dashed"
+    },
+    {
+      "from": "outlook",
+      "to": "signin",
+      "label": "DevTools, secret path; proxy",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Boundaries that hold",
+      "items": [
+        "The Outlook page, its stream and the sign-in hosts need an Access JWT for the lollo's own application (CF_LOLLO_AUD); Lettuce's JWT is refused",
+        "Every tool checks the stored level, allowed recipients, self-events and shared mailboxes when it runs, so calling /mcp directly gains nothing",
+        "The token and cookies are sealed with OUTLOOK_SECRET, which lives only in this service's environment, on a volume nothing else mounts",
+        "The sign-in browser's only network is outlook-signin, and its only way out lollo-outlook's proxy: port 443 of Microsoft's hosts or one the person allowed, public addresses only",
+        "/mcp answers only Host lollo-outlook with no Origin; the tunnel routes only /outlook/ to it",
+        "Outlook is called directly (trust_env off), and lollo-outlook is in NO_PROXY, so pipelock never sees the token or the mail"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Not a boundary",
+      "items": [
+        "Screening (the person's switch) withholds a stranger's flagged email or invitation from every tool until the person releases it on the page. It is detection: an email written to pass it passes",
+        "BFF and app-server share one network namespace; agents run as root in the app-server and can call /mcp",
+        "The allowed recipients guard the account's identity, not what an agent reads within its level",
+        "Outlook REST v2.0 is retired and unsupported by Microsoft; a tenant can refuse a sign-in from a server. Sealing is not encryption against someone with the volume and stack.env"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Not shown",
+      "items": [
+        "Other lollo pages on the same host (vault, Gmail triggers, News Radar, the code editor) and Lettuce's opt-in services",
+        "The person's company sign-in site, when they allowed it on the page",
+        "lolloctl on the host: generates OUTLOOK_SECRET and OUTLOOK_SIGNIN_SECRET, holds both services to check_outlook, registers outlook in Settings -> MCP (lolloctl mcp)"
+      ]
+    }
+  ]
+}

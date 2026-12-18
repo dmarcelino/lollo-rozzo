@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% block title %}Outlook{% endblock %}
+{% block content %}
+{% set policy = status_info.policy %}
+
+{% set signin = status_info.signin %}
+<section class="card" id="signin">
+  <h1>Outlook</h1>
+  {% if signin.signing_in %}
+    <p>Sign in to Outlook in the picture below, as you would in your own browser. Check the address above the
+      picture before you type a password. Press <kbd>Esc</kbd> to leave the picture with the keyboard.</p>
+    <div class="stream" id="signin-stream" data-path="{{ base }}/signin">
+      <p class="address"><span class="muted">Address:</span> <span id="signin-address">starting…</span></p>
+      <canvas id="signin-screen" tabindex="0" width="1280" height="900"
+        aria-label="The sign-in page. Click it, then type; Esc leaves it."></canvas>
+      <div class="stream-tools">
+        <label class="keyboard" for="signin-text">Type here (phones, or to paste)</label>
+        <input id="signin-text" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+          enterkeyhint="send">
+      </div>
+      <p id="signin-status" class="muted" role="status"></p>
+    </div>
+    <form method="post" action="{{ base }}/signin/cancel">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button ghost">Cancel</button>
+    </form>
+  {% else %}
+    {% if status_info.connected %}
+      <div class="banner good"><p>Connected as <strong>{{ status_info.account }}</strong>.</p></div>
+    {% else %}
+      <div class="banner"><p>Not connected.</p></div>
+    {% endif %}
+    {% if signin_error or signin.message %}
+      <div class="banner warn" role="alert"><p>{{ signin_error or signin.message }}</p></div>
+    {% endif %}
+    {% if signin.available %}
+      <form method="post" action="{{ base }}/signin/start" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="button">{% if status_info.connected %}Sign in again{% else %}Sign in to Outlook{% endif %}</button>
+      </form>
+      <p class="muted">You sign in to Microsoft in a browser that runs on your Lettuce's server and is shown here.
+        It keeps your Outlook sign-in, sealed, until you disconnect, and renews it without you.</p>
+    {% else %}
+      <p class="muted">The sign-in browser isn't set up on this stack yet. Ask whoever runs your Lettuce to run
+        <code>lolloctl up</code>.</p>
+    {% endif %}
+    {% if status_info.connected %}
+      <form method="post" action="{{ base }}/disconnect" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="button ghost">Disconnect</button>
+      </form>
+    {% endif %}
+  {% endif %}
+
+  {% if signin.refused or signin.allowed %}
+    <h2 id="hosts">Sign-in hosts</h2>
+    {% if signin.refused %}
+      <p class="muted">The sign-in browser reaches only Microsoft. If your company signs you in on its own site, allow
+        that host and sign in again. Allow only a host you recognise.</p>
+      <ul class="hosts">
+        {% for host in signin.refused %}
+        <li><code>{{ host }}</code> was refused.
+          <form method="post" action="{{ base }}/signin/hosts/allow" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="host" value="{{ host }}">
+            <button class="button small">Allow</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if signin.allowed %}
+      <p class="muted">Hosts you allowed besides Microsoft's:</p>
+      <ul class="hosts">
+        {% for host in signin.allowed %}
+        <li><code>{{ host }}</code>
+          <form method="post" action="{{ base }}/signin/hosts/remove" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="host" value="{{ host }}">
+            <button class="button ghost small">Remove</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>What agents may do</h2>
+  <form method="post" action="{{ base }}/policy">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for service in services %}
+    <div class="field">
+      <label for="level_{{ service }}">{{ service|capitalize }}</label>
+      <select id="level_{{ service }}" name="level_{{ service }}">
+        <option value="">off</option>
+        {% for level in levels[service] %}
+        <option value="{{ level }}" {% if policy.levels[service] == level %}selected{% endif %}>{{ level }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endfor %}
+
+    <div class="field">
+      <label for="allowed_recipients">Allowed recipients</label>
+      <p class="muted">One address or <code>@domain</code> per line. Agents may only send to, or invite, these
+        (your own address is always allowed). Leave empty for no restriction.</p>
+      <textarea id="allowed_recipients" name="allowed_recipients" rows="4">{{ policy.allowedRecipients|join("\n") }}</textarea>
+    </div>
+
+    <div class="field">
+      <label for="shared_mailboxes">Shared mailboxes (read-only)</label>
+      <p class="muted">One address per line. Agents may read these mailboxes, never write to them.</p>
+      <textarea id="shared_mailboxes" name="shared_mailboxes" rows="3">{{ policy.sharedMailboxes|join("\n") }}</textarea>
+    </div>
+
+    <button class="button">Save</button>
+  </form>
+</section>
+
+<section class="card" id="screening">
+  <h2>Screen mail before agents read it</h2>
+  {% if refused %}<div class="banner bad" role="alert"><p>{{ refused }}</p></div>{% endif %}
+  <p>Screening is <strong>{{ "on" if screen_on else "off" }}</strong>.
+    {% if screen_on %}Agents don't get an email or invitation that looks like an attack, unless you trust its sender or release it below.
+    {% else %}Agents get every email they may read, without the text hidden from you.{% endif %}</p>
+  {% if screen_on and screen_problem %}
+    <div class="banner bad" role="status"><p>{{ screen_problem }} Until then, agents get mail marked unscreened.</p></div>
+  {% elif screen_problem and not refused %}
+    <div class="banner"><p>{{ screen_problem }}</p></div>
+  {% endif %}
+  <p class="muted">{{ "Each" if screen_on else "When it is on, each" }} email and invitation an agent lists or reads goes to the model that whoever runs your Lettuce chose for the mail screen.
+    It is detection, not a guarantee: a careful attack can get past it, and some harmless mail is withheld.</p>
+  <form method="post" action="{{ base }}/screening/switch">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="on" value="{{ '0' if screen_on else '1' }}">
+    <button class="button{% if screen_on %} ghost{% endif %}">{{ "Turn screening off" if screen_on else "Turn screening on" }}</button>
+  </form>
+  {% if unscreened %}<p class="muted">{{ unscreened }} item{{ "s" if unscreened != 1 }} reached agents unscreened in the last day, because the mail screen or its model could not judge {{ "them" if unscreened != 1 else "it" }}.</p>{% endif %}
+
+  <h3 id="withheld">Withheld from agents</h3>
+  {% if withheld %}
+  <p class="muted">Release an item only if you know what it is. If an agent asks you to release one, look at it in Outlook first.</p>
+  <ul class="items">
+    {% for item in withheld %}
+    <li class="item">
+      <p class="item-subject">{{ item.subject or "(no subject)" }}</p>
+      <p class="muted">{{ item.kind }} from {{ item.sender or "an unreadable address" }}, {{ item.date }}{% if item.mailbox %}, in {{ item.mailbox }}{% endif %}</p>
+      <p>{{ "Very suspicious" if item.level == "high" else "Suspicious" }}: {{ item.reasons|join("; ") }}.</p>
+      <form method="post" action="{{ base }}/screening/release">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="key" value="{{ item.key }}">
+        <button class="button ghost" aria-label="Release: {{ item.subject or '(no subject)' }}, from {{ item.sender or 'an unreadable address' }}">Release to agents</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nothing is withheld.</p>
+  {% endif %}
+
+  <h3 id="trusted">Trusted senders</h3>
+  <form method="post" action="{{ base }}/screening/trusted">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field">
+      <label for="trusted-senders">Never withhold mail from</label>
+      <p class="muted" id="trusted-hint">One full address per line, not a whole domain; at most {{ max_trusted }}. It counts only when Microsoft verified the sender.
+        Agents still see what was found. Your own address is always trusted; an invitation's organizer never is.</p>
+      <textarea id="trusted-senders" name="trusted" rows="4" aria-describedby="trusted-hint" autocomplete="off" spellcheck="false">{{ trusted_text }}</textarea>
+    </div>
+    <button class="button">Save trusted senders</button>
+  </form>
+</section>
+{% endblock %}

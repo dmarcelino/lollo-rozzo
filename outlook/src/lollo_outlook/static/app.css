@@ -1,0 +1,155 @@
+/* The Outlook page only; the shared look is lollo.css. */
+
+.card {
+  max-width: 640px;
+  margin: 0 auto 20px;
+  padding: 16px 18px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #d7dbe3);
+  border-radius: var(--radius, 10px);
+}
+.card h1,
+.card h2 {
+  margin-top: 0;
+}
+.field {
+  margin: 14px 0;
+}
+.field label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.field select,
+.field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  font: inherit;
+  border: 1px solid var(--border, #d7dbe3);
+  border-radius: var(--radius, 8px);
+  background: var(--surface, #fff);
+  color: var(--text, #1b1f27);
+}
+.field textarea {
+  resize: vertical;
+}
+.muted {
+  color: var(--muted, #6b7280);
+  font-size: 14px;
+  margin: 4px 0;
+}
+pre.code {
+  overflow-x: auto;
+  padding: 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: var(--code-bg, #f3f4f6);
+  border-radius: var(--radius, 8px);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+details summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin: 8px 0;
+}
+.banner {
+  padding: 10px 12px;
+  border-radius: var(--radius, 8px);
+  background: var(--code-bg, #f3f4f6);
+  margin-bottom: 12px;
+}
+.banner.good {
+  background: #e6f4ea;
+}
+.banner.bad {
+  background: #fdecea;
+}
+
+.field .muted {
+  font-weight: normal;
+}
+
+/* Screening: the withheld items. A subject is a stranger's, and can be one long word. */
+.card h3 {
+  margin: 22px 0 6px;
+  font-size: 15px;
+}
+.card form {
+  margin: 10px 0;
+}
+.items {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.item {
+  padding: 12px 0;
+  border-top: 1px solid var(--border, #d7dbe3);
+  overflow-wrap: anywhere;
+}
+.item-subject {
+  font-weight: 600;
+}
+
+/* The sign-in stream. */
+form.inline {
+  display: inline-block;
+  margin: 8px 8px 0 0;
+}
+.stream {
+  margin: 12px 0;
+}
+.stream .address {
+  margin: 0 0 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#signin-screen {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #f3f4f6;
+  border: 1px solid var(--border, #d7dbe3);
+  border-radius: var(--radius, 8px);
+  touch-action: none;
+  cursor: default;
+}
+#signin-screen:focus-visible {
+  outline: 3px solid var(--accent, #2f6fde);
+  outline-offset: 2px;
+}
+.stream-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.stream-tools .keyboard {
+  font-size: 14px;
+}
+.stream-tools input {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 8px 10px;
+  font: inherit;
+  border: 1px solid var(--border, #d7dbe3);
+  border-radius: var(--radius, 8px);
+}
+ul.hosts {
+  padding-left: 18px;
+}
+ul.hosts li {
+  margin: 6px 0;
+}
+ul.hosts form.inline {
+  margin: 0 0 0 8px;
+}
+@media (min-width: 900px) {
+  .card#signin {
+    max-width: 1000px;
+  }
+}
