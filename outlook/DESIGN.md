@@ -120,10 +120,10 @@ Levels are cumulative, lowest first; `off` (null) means the service is absent.
 | Service | Levels (low -> high) | What each adds |
 |---|---|---|
 | Mail | readonly | read folders, search, read a message, list/download attachments |
-| | organize | move, mark read, flag, categories |
 | | drafts | create a draft, a reply draft, a forward draft |
-| | send | send a draft, send a reply |
-| | full | mailbox settings (e.g. automatic replies) |
+| | organize | move, mark read, flag, categories |
+| | send | send a draft |
+| | full | nothing more than send today |
 | Calendar | readonly | read events, free/busy |
 | | self-events | create/update/delete events on the own calendar **with no attendees** |
 | | full | events with attendees/invitations, respond to invitations |

@@ -6,6 +6,7 @@ from starlette.testclient import TestClient
 
 from lollo_outlook.app import create_app
 
+from . import mail
 from .conftest import PEER, ORIGIN, connect
 
 MCP = "http://lollo-outlook:8000/mcp"
@@ -47,6 +48,48 @@ def test_readonly_blocks_send(client):
     assert "messages" in call(client, "search_messages", {"query": "hi"})
     out = call(client, "send_draft", {"message_id": "m1"})
     assert "mail:send" in out.get("error", "")
+
+
+ORGANIZE = [
+    ("move_message", {"destination_folder_id": "archive"}),
+    ("mark_read", {}),
+    ("set_flag", {}),
+    ("set_categories", {"categories": ["Blue"]}),
+]
+
+
+def test_drafts_writes_drafts_but_does_not_organize(client, fake_outlook):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"mail": "drafts"}})
+    mid = fake_outlook.put(mail.message())
+    assert "error" not in call(client, "create_reply_draft", {"message_id": mid, "comment": "hi"})
+    for name, args in ORGANIZE:
+        out = call(client, name, {"message_id": mid, **args})
+        assert "mail:organize" in out.get("error", ""), name
+    assert not fake_outlook.calls("POST", "/move") and not fake_outlook.calls("PATCH", mid)
+
+
+def test_organize_includes_drafts_but_does_not_send(client, fake_outlook):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"mail": "organize"}})
+    mid = fake_outlook.put(mail.message())
+    assert "error" not in call(client, "create_forward_draft", {"message_id": mid, "to": ["hal@example.com"]})
+    assert call(client, "set_flag", {"message_id": mid}) == {"ok": True}
+    out = call(client, "send_draft", {"message_id": "m1"})
+    assert "mail:send" in out.get("error", "")
+    assert not fake_outlook.calls("POST", "/send")
+
+
+def test_send_runs_the_levels_below_it(client, fake_outlook):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"mail": "send"}})
+    mid = fake_outlook.put(mail.message())
+    assert "error" not in call(client, "read_message", {"message_id": mid})
+    assert "error" not in call(client, "create_draft", {"subject": "s", "body": "b", "to": "hal@example.com"})
+    assert call(client, "move_message", {"message_id": mid, "destination_folder_id": "archive"}) == {"ok": True}
 
 
 def test_send_checks_allowed_recipients(client, fake_outlook):

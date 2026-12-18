@@ -46,13 +46,16 @@ How it is built and wired, for developers: [outlook/README.md](../outlook/README
 
    | Service | Levels (least to most) |
    |---|---|
-   | Mail | off · readonly · organize (move, flag, categories) · drafts · send · full (mailbox settings) |
+   | Mail | off · readonly · drafts (write drafts, replies and forwards, unsent) · organize (move, mark read, flag, categories) · send (send a draft) · full (nothing more than send today) |
    | Calendar | off · readonly · **self-events** (block your own time, no invitations) · full (invitations, RSVPs) |
    | Tasks | off · readonly · manage |
 
    - **self-events** lets an agent create or change events on *your* calendar with
      no attendees, so it can hold time but cannot invite anyone. Inviting needs
      **full**.
+   - **organize** comes after **drafts**: a draft stays where you can see it, in
+     Drafts, but organize lets an agent move mail to a folder you don't check, or to
+     Deleted Items.
    - **Allowed recipients:** one address or `@domain` per line. Agents may only send
      to, or invite, these (your own address is always allowed). Leave empty for no
      restriction.

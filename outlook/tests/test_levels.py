@@ -14,6 +14,8 @@ from lollo_outlook.levels import (
 
 def test_level_rank_order_and_off():
     assert level_rank("mail", "readonly") == 0
+    assert level_rank("mail", "drafts") == 1
+    assert level_rank("mail", "organize") == 2
     assert level_rank("mail", "send") == 3
     assert level_rank("mail", "full") == 4
     assert level_rank("mail", None) == -1
@@ -23,9 +25,17 @@ def test_level_rank_order_and_off():
 
 def test_permits_is_cumulative():
     policy = Policy(levels={"mail": "send"})
-    for level in ("readonly", "organize", "drafts", "send"):
+    for level in ("readonly", "drafts", "organize", "send"):
         assert policy.permits("mail", level)
     assert not policy.permits("mail", "full")
+
+
+def test_drafts_come_before_organize():
+    # Drafts stay in plain sight; organize can move mail out of it.
+    drafts, organize = Policy(levels={"mail": "drafts"}), Policy(levels={"mail": "organize"})
+    assert drafts.permits("mail", "drafts") and not drafts.permits("mail", "organize")
+    assert organize.permits("mail", "drafts") and organize.permits("mail", "organize")
+    assert not organize.permits("mail", "send")
 
 
 def test_permits_off_service():

@@ -248,7 +248,7 @@
       "dot": "emerald",
       "title": "You decide",
       "items": [
-        "Mail: off, readonly, organize, drafts, send or full",
+        "Mail: off, readonly, drafts, organize, send or full",
         "Calendar: off, readonly, self-events (your own time, no invitations) or full",
         "Tasks: off, readonly or manage",
         "Sends and invitations only to your allowed recipients; shared mailboxes read-only",

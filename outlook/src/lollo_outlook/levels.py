@@ -5,7 +5,10 @@ per service, cumulative and lowest-first, `None` for off. The person sets them o
 the Outlook page; the sidecar lists and executes only the tools a level permits, so
 the policy holds where no agent shell can reach it.
 
-Two differences from Google's model:
+Three differences from Google's model:
+  * Mail puts `drafts` before `organize` (Gmail goes readonly, organize, drafts):
+    a draft stays in plain sight in Drafts, while `organize` can move mail where
+    the person won't see it. Keep this order when lining Outlook up with Gmail.
   * Calendar has a `self-events` level between `readonly` and `full`: create, update
     and delete events on the person's own calendar with **no attendees**. Attendees
     (which mail an invitation) need `full`. `calendar_allows_attendees` is the gate.
@@ -25,7 +28,7 @@ from .recipients import InvalidRecipientEntry, normalize_entries, validate_entri
 # Services and their ordered levels. A tool names the service and the lowest level
 # that may run it (TOOL_REQUIREMENTS, mcp_tools.py).
 LEVELS: dict[str, tuple[str, ...]] = {
-    "mail": ("readonly", "organize", "drafts", "send", "full"),
+    "mail": ("readonly", "drafts", "organize", "send", "full"),
     "calendar": ("readonly", "self-events", "full"),
     "tasks": ("readonly", "manage"),
 }

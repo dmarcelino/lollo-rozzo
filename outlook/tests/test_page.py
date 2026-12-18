@@ -133,6 +133,12 @@ def test_saving_the_access_policy_leaves_screening_and_sign_in_hosts_alone(page,
     assert open(settings.hosts_path, "rb").read() == kept and service.hosts.allowed() == ["sso.example.com"]
 
 
+def test_mail_lists_drafts_before_organize(page):
+    select = re.search(r'<select id="level_mail".*?</select>', show(page), re.S)[0]
+    assert re.findall(r'<option value="([^"]*)"', select) == ["", "readonly", "drafts", "organize", "send", "full"]
+    assert re.findall(r">([a-z]+)</option>", select)[0] == "off"
+
+
 def test_every_code_has_words():
     assert set(CODE_WORDS) == CODES and set(PART_WORDS) == set(Part)
     assert reasons(verdict("suspect", complete=True)) == ["the model found it suspicious"]
