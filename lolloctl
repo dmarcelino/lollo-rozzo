@@ -894,6 +894,9 @@ cmd_init() {
   version_ge "${v#v}" "$MIN_COMPOSE" || die "Docker Compose >= 2.24 is required (found $v)"
 
   f=$(config_file)
+  # Before the first run stops, so an agent helping with config.env has it.
+  (umask 077 && mkdir -p "$LOLLO_DATA")
+  write_agent_guide
   if [[ ! -f $f ]]; then
     (umask 077 && mkdir -p "$LOLLO_DATA" && cp "$LOLLO_HOME/config.env.example" "$f")
     chmod 600 "$f"
@@ -911,6 +914,62 @@ cmd_init() {
   sync_upstream_images
   info "ready: zone $(cfg DOMAIN), Access team $(cfg CF_TEAM_DOMAIN).cloudflareaccess.com, Lettuce $ref"
   info "next: list who gets a stack in $(stacks_conf), then run: lolloctl apply"
+}
+
+# The first line of the guide write_agent_guide writes, the same in every
+# release: how lolloctl tells its AGENTS.md from one the operator wrote.
+readonly AGENT_GUIDE_PREFIX='> Written by lolloctl ('
+
+# write_agent_guide -> writes lib/operator-agents.md, filled in, to the data
+# directory's AGENTS.md, with CLAUDE.md a symlink to it, for an agent the
+# operator runs there (lib/README.md, "lolloctl owns the data directory's
+# agents' guide"). An AGENTS.md or CLAUDE.md lolloctl did not write is kept,
+# with a warning. Never fails its caller (init, _after-upgrade): the guide is a
+# convenience. The operator's own notes file is theirs, and not named here.
+write_agent_guide() {
+  local f="$LOLLO_DATA/AGENTS.md" link="$LOLLO_DATA/CLAUDE.md" version docs text first="" tmp
+  if release_mode; then
+    version=v$(release_get VERSION)
+    # A dev build has no git tag.
+    if [[ $version == *-dev.* ]]; then
+      docs=https://github.com/$(release_get REPOSITORY)/blob/main/docs
+    else
+      docs=https://github.com/$(release_get REPOSITORY)/blob/$version/docs
+    fi
+  else
+    version="a clone at $LOLLO_HOME"
+    docs=$LOLLO_HOME/docs
+  fi
+  if [[ -L $f ]] || { [[ -e $f ]] && { IFS= read -r first <"$f" || :; } && [[ $first != "$AGENT_GUIDE_PREFIX"* ]]; }; then
+    warn "$f is not lolloctl's; left as it is (to get lolloctl's guide, move your notes to AGENTS.local.md and run: lolloctl init)"
+    return 0
+  fi
+  if ! text=$(<"$LOLLO_HOME/lib/operator-agents.md"); then
+    warn "could not read $LOLLO_HOME/lib/operator-agents.md; $f not written"
+    return 0
+  fi
+  # Quoted replacements: bash 5.2 would read & in them as the match.
+  text=${text//@VERSION@/"$version"}
+  text=${text//@DOCS@/"$docs"}
+  if [[ $text =~ @[[:upper:]]+@ ]]; then
+    warn "the agents' guide still holds ${BASH_REMATCH[0]}; $f not written"
+    return 0
+  fi
+  # Whole or not at all: an agent never reads half a file.
+  if ! { tmp=$(umask 077 && mktemp "$LOLLO_DATA/.AGENTS.md.XXXXXX") &&
+    printf '%s\n' "$text" >"$tmp" && chmod 600 "$tmp" && mv -f -- "$tmp" "$f"; }; then
+    [[ -z ${tmp:-} ]] || rm -f -- "$tmp"
+    warn "could not write $f"
+    return 0
+  fi
+  if [[ -L $link && $(readlink "$link") == AGENTS.md ]]; then
+    :
+  elif [[ -e $link || -L $link ]]; then
+    warn "$link is not lolloctl's; left as it is (agents that read only CLAUDE.md miss lolloctl's guide in AGENTS.md)"
+  else
+    ln -s AGENTS.md "$link" || warn "could not link $link to AGENTS.md"
+  fi
+  return 0
 }
 
 # init_cloudflare -> walks docs/cloudflare-setup.md: checks each step the
@@ -3806,6 +3865,8 @@ fetch_dev_wrapper() {
 # then installs the release's agent skills in every stack, once they are up
 cmd__after_upgrade() {
   local tested
+  # First, so a stack that fails to start does not leave the old release's text.
+  write_agent_guide
   [[ -f $(config_file) ]] || return 0
   tested=$(release_get LETTUCE_REF)
   info "lollo-rozzo $(release_get VERSION)"
