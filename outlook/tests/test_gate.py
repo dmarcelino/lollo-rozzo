@@ -636,6 +636,24 @@ def test_a_flagged_invitation_is_withheld_whoever_organizes_it(screened, tools, 
     assert tools("read_event", event_id="e1")["released"] is True
 
 
+def test_an_invitation_without_its_text_shows_no_reminder(screened, tools, fake_outlook, fake_screen):
+    """openspec: outlook/event-reminders."""
+    reminder = {"isReminderOn": True, "reminderMinutesBeforeStart": 15}
+    window = {"start": "2026-01-20T00:00:00", "end": "2026-01-21T00:00:00"}
+    fake_outlook.event = event(subject="KNOWN flagged", **reminder)
+    [row] = tools("list_events", **window)["events"]
+    for got in (tools("read_event", event_id="e1"), row):
+        assert withheld(got) and "reminderMinutes" not in got
+    screened.gate._list_wait = 0.1
+    fake_screen.gate = asyncio.Event()
+    fake_outlook.event = event(subject="KNOWN too", **reminder)
+    [row] = tools("list_events", **window)["events"]
+    assert row["screen"] == PENDING and "reminderMinutes" not in row
+    fake_screen.open()
+    wait_for(lambda: not screened.gate._jobs)
+    assert tools("list_events", **window)["events"][0]["reminderMinutes"] == 15
+
+
 def test_the_persons_own_event_is_not_screened(tools, fake_outlook, fake_screen):
     fake_outlook.event = event(isOrganizer=True, body=BAD)
     out = tools("read_event", event_id="e1")

@@ -1,6 +1,8 @@
 """Policy enforcement, driven through the real ASGI app over /mcp (as the bridge
 would), so the test exercises the actual tool handlers, not a shortcut."""
 
+import json
+
 import pytest
 from starlette.testclient import TestClient
 
@@ -127,6 +129,44 @@ def test_self_events_cannot_update_a_meeting_that_has_attendees(client, fake_out
     fake_outlook.event_attendees = ["guest@ok.test"]
     out = call(client, "update_event", {"event_id": "e1", "start": "2026-01-20T10:00:00"})
     assert "calendar:full" in out.get("error", "")
+
+
+SLOT = {"subject": "x", "start": "2026-01-20T09:00:00", "end": "2026-01-20T09:30:00"}
+
+
+@pytest.mark.parametrize("reminder", [30, "off", 50000])
+def test_readonly_refuses_a_reminder(client, fake_outlook, reminder):
+    """openspec: outlook/event-reminders. A bad value hears of the level first too."""
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"calendar": "readonly"}})
+    for name, args in (("create_event", SLOT), ("update_event", {"event_id": "e1"})):
+        out = call(client, name, {**args, "reminder": reminder})
+        assert "calendar:self-events" in out.get("error", ""), name
+    assert not fake_outlook.requests
+
+
+def test_self_events_sets_a_reminder_only_without_attendees(client, fake_outlook):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"calendar": "self-events"}})
+    assert call(client, "update_event", {"event_id": "e1", "reminder": 30}) == {"ok": True}
+    assert len(fake_outlook.calls("PATCH", "/events/e1")) == 1
+    fake_outlook.event_attendees = ["guest@ok.test"]
+    for reminder in (30, "off"):
+        out = call(client, "update_event", {"event_id": "e1", "reminder": reminder})
+        assert "calendar:full" in out.get("error", "")
+    assert len(fake_outlook.calls("PATCH", "/events/e1")) == 1
+
+
+def test_full_sets_a_meetings_reminder(client, fake_outlook):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"calendar": "full"}})
+    fake_outlook.event_attendees = ["guest@ok.test"]
+    assert call(client, "update_event", {"event_id": "e1", "reminder": 30}) == {"ok": True}
+    [request] = fake_outlook.calls("PATCH", "/events/e1")
+    assert json.loads(request.content) == {"IsReminderOn": True, "ReminderMinutesBeforeStart": 30}
 
 
 def test_find_free_time_returns_gaps(client):
