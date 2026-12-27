@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -124,6 +126,30 @@ RENEWED = "outlook-token-renewed-1234567890"
 COOKIE = "outlook-cookie-def-1234567890"
 
 
+def _received(message: dict[str, Any]) -> datetime:
+    return datetime.fromisoformat(message.get("receivedDateTime") or "2026-01-20T09:00:00Z").astimezone(UTC)
+
+
+# The one shape of $filter the sidecar sends: a range on ReceivedDateTime.
+_RANGE_TERM = re.compile(r"ReceivedDateTime (ge|lt) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)")
+
+
+def _received_matches(message: dict[str, Any], query: str) -> bool:
+    """Whether a message is in a $filter's range, as Exchange reads it; anything
+    else in a filter fails the test that sent it."""
+    if not query:
+        return True
+    terms = query.split(" and ")
+    found = [_RANGE_TERM.fullmatch(term) for term in terms]
+    assert all(found) and len(terms) <= 2, query
+    when = _received(message)
+    for match in found:
+        bound = datetime.fromisoformat(match[2])
+        if (match[1] == "ge" and when < bound) or (match[1] == "lt" and when >= bound):
+            return False
+    return True
+
+
 class FakeOutlook:
     """An httpx MockTransport standing in for Outlook REST v2.0. Tests hold their
     mail under Graph's names (tests/mail.py); on the wire it speaks v2.0: its paths,
@@ -197,7 +223,13 @@ class FakeOutlook:
         if not rest:
             folder = root.partition("/MailFolders/")[2]
             rows = [m for mid, m in reversed(self.mail.items()) if not folder or self.folders[mid] == folder]
+            rows = [m for m in rows if _received_matches(m, request.url.params.get("$filter", ""))]
+            if request.url.params.get("$orderby") == "ReceivedDateTime desc":
+                rows.sort(key=_received, reverse=True)
             top = int(request.url.params.get("$top", 10))
+            if len(rows) > top and not self.next_link:
+                # As v2.0 does when there is more: a link to the next page.
+                self.next_link = f"https://{request.url.host}{request.url.path}?$skip={top}"
             return self._list([self._on_wire(m, request) for m in rows[:top]], request)
         mid, _, action = rest.removeprefix("/").partition("/")
         if mid not in self.mail:

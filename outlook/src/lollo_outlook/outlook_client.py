@@ -26,6 +26,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -334,11 +335,24 @@ class OutlookClient:
         return await self._request("GET", f"{self._root(mailbox)}/MailFolders", params={"$top": 100}, mailbox=mailbox)
 
     async def list_messages(
-        self, folder: str | None, top: int, mailbox: str | None = None, headers: bool = False
+        self,
+        folder: str | None,
+        top: int,
+        mailbox: str | None = None,
+        headers: bool = False,
+        since: datetime | None = None,
+        before: datetime | None = None,
     ) -> Any:
+        """Newest first. `since` (kept) and `before` (left out) are aware datetimes;
+        the filter is written from them alone, never from an agent's text. Exchange
+        wants the property it orders by in the filter too: here it is the same one."""
         base = self._root(mailbox)
         path = f"{base}/MailFolders/{quote(folder)}/messages" if folder else f"{base}/messages"
-        params = {"$top": top, "$orderby": "ReceivedDateTime desc", **_expanded(headers)}
+        params: dict[str, Any] = {"$top": top, "$orderby": "ReceivedDateTime desc", **_expanded(headers)}
+        bounds = [f"ReceivedDateTime ge {_odata_time(since)}"] if since else []
+        bounds += [f"ReceivedDateTime lt {_odata_time(before)}"] if before else []
+        if bounds:
+            params["$filter"] = " and ".join(bounds)
         return _with_all_headers(await self._request("GET", path, params=params, mailbox=mailbox), headers)
 
     async def search_messages(
@@ -458,6 +472,15 @@ class OutlookClient:
 
     async def delete_task(self, list_id: str, task_id: str) -> Any:
         return await self._request("DELETE", f"/me/tasks/{quote(task_id)}")
+
+
+def _odata_time(moment: datetime) -> str:
+    """An OData DateTimeOffset literal in UTC, to the second: 2026-12-01T00:00:00Z."""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    m = moment.astimezone(UTC)
+    # Not strftime: its %Y is not padded to four digits on every platform.
+    return f"{m.year:04d}-{m.month:02d}-{m.day:02d}T{m.hour:02d}:{m.minute:02d}:{m.second:02d}Z"
 
 
 def _expanded(headers: bool) -> dict[str, str]:

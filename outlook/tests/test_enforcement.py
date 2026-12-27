@@ -161,6 +161,24 @@ def test_full_calendar_checks_invitees(client):
     assert ok.get("created") is True
 
 
+def test_lists_are_capped_at_100(client, fake_outlook):
+    """openspec: outlook/mail-listing, a limit above the cap; defaults stay as they were."""
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"mail": "readonly", "calendar": "readonly", "tasks": "readonly"}})
+    window = {"start": "2026-01-20T00:00:00", "end": "2026-01-21T00:00:00"}
+    for name, args, end, default in [
+        ("list_messages", {}, "/messages", "20"),
+        ("search_messages", {"query": "hi"}, "/messages", "20"),
+        ("list_events", window, "/calendarview", "25"),
+        ("list_tasks", {}, "/tasks", "25"),
+    ]:
+        assert "error" not in call(client, name, {**args, "limit": 150}), name
+        assert fake_outlook.calls("GET", end)[-1].url.params["$top"] == "100", name
+        call(client, name, args)
+        assert fake_outlook.calls("GET", end)[-1].url.params["$top"] == default, name
+
+
 def test_shared_mailbox_must_be_listed(client):
     c, service = client
     connect(service)

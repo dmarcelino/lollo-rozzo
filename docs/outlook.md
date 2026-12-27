@@ -64,6 +64,8 @@ How it is built and wired, for developers: [outlook/README.md](../outlook/README
 
 **What agents get of a message, event or task** is the text you would see when you open it. Text the sender hid is left out: white on white, a size of zero, comments, the description of an image. Text quoted from earlier mail and a forwarded message come apart from what the sender wrote. A very long part (over 12,000 characters) keeps its start and its end; the middle is left out, and the agent is told.
 
+**Listing mail.** An agent lists a folder newest first, up to 100 messages at a time, and can ask for only those received between two dates, so it can reach mail from weeks back. With screening on, a longer list sends more emails to the model, and part of it may come back `pending` ([Screening mail](#screening-mail)).
+
 ### Screening mail
 An email can be written to steer an agent that reads it. With **Screen mail before agents read it** on (it is off until you turn it on), each email and invitation an agent lists, searches or reads is first checked for that, and one that looks like an attack is **withheld**: the agent learns who sent it and what kind of thing was found, and gets no subject, text or attachment. It is detection, not a guarantee ([Security model](#security-model)).
 
@@ -73,7 +75,7 @@ An email can be written to steer an agent that reads it. With **Screen mail befo
 - **Trusted senders:** full addresses, one per line, never a whole domain. Their flagged mail is delivered, with what was found. An address counts only when Microsoft's own check of the sender passed. Your own address is always trusted, so you can forward a suspicious email to yourself and ask an agent about it. An invitation's organizer is never trusted, because an invitation carries no such check.
 - **Invitations** are checked like mail, their location included. Events you made yourself are not checked. Free time shows when you are busy, without the subject of an event someone else organizes.
 - **Tasks made from flagged emails** are listed without their title and text, because the title is the email's subject. The agent has to read the email itself, which is checked. Other tasks are not checked.
-- **A long list takes longer.** An email not yet checked after about a minute is listed as `pending`, without its subject; listing again a little later shows it.
+- **A long list takes longer.** An email not yet checked after about a minute is listed as `pending`, without its subject; listing again a little later shows it. A list of up to 100 can send up to 100 emails to the model, which counts against its daily limit. Once that limit is used up, new mail reaches agents `unscreened` until the next day: if people ask agents to read far back, set the limit higher ([Running it](#running-it)).
 - **When the check fails** (the mail screen or its model is down, slow or over its daily limit), agents get the mail marked `unscreened`, and the page says how many in the last day. If a fixed check had already found something, a stranger's email is still withheld, and an email withheld earlier stays withheld.
 
 To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off. Disconnecting ends a sign-in under way and deletes the kept sign-in.

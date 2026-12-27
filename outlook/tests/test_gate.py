@@ -182,6 +182,20 @@ def test_a_message_in_any_folder_or_shared_mailbox_is_screened(screened, tools, 
     assert {w.mailbox for w in screened.screening.withheld()} == {"", "team@example.com"}
 
 
+def test_a_ranged_list_is_screened_like_any_other(screened, tools, fake_outlook):
+    """openspec: outlook/mail-listing, the range changes nothing about screening."""
+    screened.update_policy({"levels": {"mail": "readonly"}, "sharedMailboxes": ["team@example.com"]})
+    fake_outlook.put(mail.outside(subject="KNOWN", body=BAD, receivedDateTime="2026-12-10T09:00:00Z"))
+    fake_outlook.put(mail.outside(receivedDateTime="2026-12-11T09:00:00Z"))
+    fake_outlook.put(mail.outside(receivedDateTime="2026-11-10T09:00:00Z"))
+    for mailbox in (None, "team@example.com"):
+        out = tools("list_messages", mailbox=mailbox, since="2026-12-01", before="2027-01-01")
+        clean, flagged = out["messages"]
+        assert (clean["subject"], clean["screen"]) == ("Lunch", "clean")
+        assert withheld(flagged) and flagged["screen"] == "suspect" and out["more"] is False
+    assert all(r.url.params["$filter"] for r in fake_outlook.calls("GET", "/messages"))
+
+
 def test_a_listed_sender_is_trusted_only_when_verified(screened, tools, fake_outlook):
     screened.screening.set_trusted(STRANGER)
     out = tools("read_message", message_id=fake_outlook.put(mail.outside(subject="KNOWN", body=BAD)))

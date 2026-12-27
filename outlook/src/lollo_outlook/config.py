@@ -33,7 +33,7 @@ HTTP_TIMEOUT_SECONDS = 45
 # An attachment larger than this is described, not returned inline.
 MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 # The most messages/events/tasks a list tool returns in one call.
-MAX_PAGE = 50
+MAX_PAGE = 100
 
 
 class ConfigError(Exception):

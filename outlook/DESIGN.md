@@ -170,8 +170,11 @@ Each tool is marked read-only or writing (MCP `readOnlyHint`), so Lettuce's MCP
 bridge shows the right verb and applies its approval mode to writes. Every tool
 that returns mail or event text prefixes it with the untrusted-content note.
 
-- **Mail** — `list_folders`, `search_messages`, `read_message` (the text a
-  reader would see, length-capped), `list_attachments`, `download_attachment` (content returned
+- **Mail** — `list_folders`, `list_messages` (a folder newest first, up to
+  100, optionally only what was received from `since` (kept) to `before` (left
+  out), with `more` when the folder holds further messages in the range),
+  `search_messages`, `read_message` (the text a reader would see,
+  length-capped), `list_attachments`, `download_attachment` (content returned
   inline, never a server path), `move_message`, `set_flag`, `set_categories`,
   `mark_read`, `create_draft`, `create_reply_draft`, `create_forward_draft`,
   `send_draft`, `send_reply`.

@@ -16,7 +16,7 @@ withheld, and returns it with the untrusted-content note.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from lollo_common.mailscreen import MAX_ADDRESS, MAX_ATTACHMENT_NAME, MAX_ATTACHMENT_TYPE, MAX_SUBJECT
@@ -72,6 +72,45 @@ def _top(limit: Any) -> int:
     except (TypeError, ValueError):
         return 20
     return max(1, min(MAX_PAGE, value))
+
+
+RANGE_FORMAT = "an ISO 8601 date or date-time, such as 2026-12-01 or 2026-12-01T09:00:00Z"
+
+
+def _received_bound(name: str, value: Any) -> datetime | None:
+    """`since` or `before` as an aware UTC datetime on a whole second; None when not
+    given. A value without an offset is UTC. Raises ValueError, naming the parameter
+    and the format, for anything else.
+
+    Received times are whole seconds, so rounding a fraction up keeps the same
+    messages in the range: t >= 10:00:00.5 and t >= 10:00:01 hold for the same t,
+    as do t < 10:00:00.5 and t < 10:00:01."""
+    if value is None or value == "":
+        return None
+    try:
+        if not isinstance(value, str):
+            raise ValueError(value)
+        moment = datetime.fromisoformat(value.strip())
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=UTC)
+        moment = moment.astimezone(UTC)
+        if moment.microsecond:
+            moment = moment.replace(microsecond=0) + timedelta(seconds=1)
+    except (ValueError, OverflowError) as error:
+        raise ValueError(f"{name} must be {RANGE_FORMAT}") from error
+    return moment
+
+
+def _received_range(since: Any, before: Any) -> tuple[datetime | None, datetime | None]:
+    start, end = _received_bound("since", since), _received_bound("before", before)
+    if start and end and end <= start:
+        raise ValueError("before must be after since")
+    return start, end
+
+
+def _more(data: Any) -> bool:
+    """Whether Outlook has a further page: the link itself never leaves the sidecar."""
+    return isinstance(data, dict) and isinstance(data.get("@odata.nextLink"), str)
 
 
 def _address(recipient: Any) -> str | None:
@@ -274,17 +313,36 @@ def build_server(service: Service) -> MCPServer:
             return _problem(error)
 
     @server.tool(
-        description="List recent messages in a folder (default the inbox), newest first, up to limit "
+        description="List messages in a folder (default the inbox), newest received first, up to limit "
         f"(<= {MAX_PAGE}). folder: a folder id from list_folders, or empty for the inbox. mailbox: a listed "
-        "shared mailbox, or empty for the user's own. " + UNTRUSTED,
+        "shared mailbox, or empty for the user's own. since and before limit the list to when a message was "
+        "received: since is included, before is left out, either may be given alone. Each is an ISO 8601 date "
+        "or date-time (2026-12-01, 2026-12-01T09:00:00Z, 2026-12-01T10:00:00+01:00); without an offset it is "
+        "UTC, as are the received times returned. more is true when the folder holds further messages in the "
+        "range: to go further back, list again with before set to the oldest returned message's received "
+        "time. Messages received in that same second that did not fit are not in that next list: to get them, "
+        "list with since set to that time and before one second later, and skip ids you already have. "
+        + UNTRUSTED,
         annotations=ToolAnnotations(title="List messages", read_only_hint=True, open_world_hint=True),
     )
-    async def list_messages(folder: str | None = None, limit: int = 20, mailbox: str | None = None) -> dict[str, Any]:
+    async def list_messages(
+        folder: str | None = None,
+        limit: int = 20,
+        mailbox: str | None = None,
+        since: str | None = None,
+        before: str | None = None,
+    ) -> dict[str, Any]:
         try:
             require("mail", "readonly")
+            try:
+                start, end = _received_range(since, before)
+            except ValueError as error:
+                return {"error": str(error)}
             on = gate.on
-            data = await client.list_messages(folder or "inbox", _top(limit), shared(mailbox), headers=on)
-            return await message_list(_items(data), shared(mailbox), on)
+            data = await client.list_messages(
+                folder or "inbox", _top(limit), shared(mailbox), headers=on, since=start, before=end
+            )
+            return {**await message_list(_items(data), shared(mailbox), on), "more": _more(data)}
         except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 

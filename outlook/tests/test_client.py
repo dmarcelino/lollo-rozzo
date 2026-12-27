@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -290,3 +291,40 @@ async def test_two_calls_that_need_a_renewal_both_succeed(service, fake_outlook)
     connect(service, expires_in=10)
     await asyncio.gather(service.client.list_folders(), service.client.list_folders())  # neither raises
     assert service.store.session.token == RENEWED and EMAIL == service.store.account
+
+
+DEC_1 = datetime(2026, 12, 1, tzinfo=UTC)
+JAN_1 = datetime(2027, 1, 1, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("since", "before", "expected"),
+    [
+        (DEC_1, JAN_1, "ReceivedDateTime ge 2026-12-01T00:00:00Z and ReceivedDateTime lt 2027-01-01T00:00:00Z"),
+        (DEC_1, None, "ReceivedDateTime ge 2026-12-01T00:00:00Z"),
+        (None, JAN_1, "ReceivedDateTime lt 2027-01-01T00:00:00Z"),
+        (None, None, None),
+    ],
+    ids=["both", "since", "before", "neither"],
+)
+@pytest.mark.parametrize("mailbox", [None, "team@example.com"], ids=["own", "shared"])
+async def test_a_received_range_is_sent_as_a_filter_beside_the_order(
+    service, fake_outlook, since, before, expected, mailbox
+):
+    connect(service)
+    await service.client.list_messages("inbox", 5, mailbox=mailbox, since=since, before=before)
+    [request] = fake_outlook.requests
+    root = "/users/team%40example.com" if mailbox else "/me"
+    assert request.url.raw_path.startswith(f"/api/v2.0{root}/MailFolders/inbox/messages?".encode())
+    assert request.url.params.get("$filter") == expected
+    assert request.url.params["$orderby"] == "ReceivedDateTime desc"
+
+
+async def test_a_range_is_written_in_utc_to_the_second(service, fake_outlook):
+    connect(service)
+    plus_one = timezone(timedelta(hours=1))
+    since, before = datetime(2026, 12, 1, tzinfo=plus_one), datetime(5, 1, 2, 3, 4, 5)
+    await service.client.list_messages(None, 5, since=since, before=before)
+    assert fake_outlook.requests[0].url.params["$filter"] == (
+        "ReceivedDateTime ge 2026-11-30T23:00:00Z and ReceivedDateTime lt 0005-01-02T03:04:05Z"
+    )
