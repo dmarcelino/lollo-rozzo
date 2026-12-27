@@ -482,6 +482,126 @@ test_init_rejects_old_compose() {
   out_has "2.24"
 }
 
+# ── the agents' guide (operator-agent-guide) ─────────────────────────────────
+# lolloctl owns the data directory's AGENTS.md, from lib/operator-agents.md:
+# init writes it, _after-upgrade refreshes it, AGENTS.local.md is the operator's.
+GUIDE_PREFIX='> Written by lolloctl ('
+
+# its_guide -> the data directory holds lolloctl's guide, complete, with the
+# CLAUDE.md symlink beside it
+its_guide() {
+  [[ -f $D/AGENTS.md ]] || fail "no AGENTS.md"
+  [[ $(head -1 "$D/AGENTS.md") == "$GUIDE_PREFIX"* ]] || fail "AGENTS.md lacks lolloctl's first line"
+  ! grep -q '@[A-Z]*@' "$D/AGENTS.md" || fail "a placeholder is left: $(grep -o '@[A-Z]*@' "$D/AGENTS.md" | head -1)"
+  eq "$(stat -c %a "$D/AGENTS.md")" 600
+  [[ -L $D/CLAUDE.md ]] || fail "CLAUDE.md is not a symlink"
+  eq "$(readlink "$D/CLAUDE.md")" AGENTS.md
+}
+
+test_operator_agents_guide_sorts_every_command() {
+  local g="$H/lib/operator-agents.md" c rows cmds
+  ctl help
+  ok_rc
+  # Each command line of `help` starts with two spaces and the command.
+  mapfile -t cmds < <(awk '/^  [a-z]/ { print $1 }' "$OUT" | sort -u)
+  ((${#cmds[@]} > 20)) || fail "only ${#cmds[@]} commands found in help"
+  rows=$(grep '^| ' "$g")
+  for c in help "${cmds[@]}"; do
+    grep -qE "\`${c}[ \`]" <<<"$rows" || fail "the agents' guide does not sort \`$c\` into a tier"
+  done
+  [[ $(head -1 "$g") == "$GUIDE_PREFIX"* ]] || fail "the guide's first line lacks lolloctl's prefix"
+  [[ $(grep -v '^[[:space:]]*$' "$g" | tail -1) == *AGENTS.local.md* ]] || fail "the guide's last line does not name AGENTS.local.md"
+}
+
+# shellcheck disable=SC2016 # the backticks are the guide's Markdown, not bash
+test_operator_agents_guide_keeps_compose_to_ps_and_logs() {
+  local g="$H/lib/operator-agents.md" agent_rows
+  # `compose <name> config` prints stack.env filled in, `cp` copies what the
+  # stacks' agents wrote: the agent's own tiers name only `ps` and `logs`.
+  agent_rows=$(grep -E '^\| (Free to run|Ask first) \|' "$g" | grep 'compose' || :)
+  eq "$agent_rows" '| Free to run | `compose <name> ps`, `compose <name> logs --tail 200 <service>` | a stack'"'"'s containers; a service'"'"'s recent logs |'
+  grep -E '^\| The person'"'"'s \|' "$g" | grep -qF 'any other `compose <name>` command' \
+    || fail "the person's tier does not hold every other compose command"
+  sed -n '/^## Never open the secrets/,/^## /p' "$g" | grep -qF '`lolloctl compose <name> config`' \
+    || fail "the secrets section does not name compose config"
+}
+
+test_init_writes_the_agents_guide() {
+  rm "$D/config.env"
+  ctl init
+  bad_rc
+  out_has "edit"
+  its_guide
+  head -1 "$D/AGENTS.md" | grep -qF "a clone at $H" || fail "the first line does not name the clone: $(head -1 "$D/AGENTS.md")"
+  grep -qF "$H/docs/operations.md" "$D/AGENTS.md" || fail "the guide does not point at the clone's docs"
+}
+
+test_init_in_release_mode_writes_the_release_into_the_agents_guide() {
+  release_on
+  rm "$D/config.env"
+  ctl init
+  its_guide
+  head -1 "$D/AGENTS.md" | grep -qF "lollo-rozzo v1.2.3)" || fail "the first line does not name the release: $(head -1 "$D/AGENTS.md")"
+  grep -qF "https://github.com/example/lollo-rozzo/blob/v1.2.3/docs/operations.md" "$D/AGENTS.md" || fail "the guide does not point at the release's docs"
+}
+
+test_init_points_a_dev_builds_agents_guide_at_main() {
+  release_on
+  sed -i 's/^VERSION=.*/VERSION=1.2.4-dev.feature-x.3/' "$H/RELEASE"
+  rm "$D/config.env"
+  ctl init
+  its_guide
+  grep -qF "https://github.com/example/lollo-rozzo/blob/main/docs/operations.md" "$D/AGENTS.md" || fail "a dev build's guide does not point at main"
+}
+
+test_init_rewrites_its_own_agents_guide() {
+  printf '%sold text)\nolder rules\n' "$GUIDE_PREFIX" >"$D/AGENTS.md"
+  rm "$D/config.env"
+  ctl init
+  its_guide
+  ! grep -q 'older rules' "$D/AGENTS.md" || fail "the older guide was kept"
+  out_lacks "not lolloctl's"
+}
+
+test_init_keeps_a_foreign_agents_guide() {
+  printf '# my own notes\n' >"$D/AGENTS.md"
+  rm "$D/config.env"
+  ctl init
+  [[ -f $D/config.env ]] || fail "init stopped before creating config.env"
+  eq "$(cat "$D/AGENTS.md")" "# my own notes"
+  out_has "$D/AGENTS.md is not lolloctl's"
+}
+
+test_init_keeps_a_foreign_claude_md() {
+  printf '# my claude notes\n' >"$D/CLAUDE.md"
+  rm "$D/config.env"
+  ctl init
+  [[ -f $D/config.env ]] || fail "init stopped before creating config.env"
+  [[ $(head -1 "$D/AGENTS.md") == "$GUIDE_PREFIX"* ]] || fail "AGENTS.md not written"
+  [[ ! -L $D/CLAUDE.md ]] || fail "CLAUDE.md was replaced by a symlink"
+  eq "$(cat "$D/CLAUDE.md")" "# my claude notes"
+  out_has "$D/CLAUDE.md is not lolloctl's"
+}
+
+test_init_never_touches_agents_local_md() {
+  rm "$D/config.env"
+  ctl init
+  [[ ! -e $D/AGENTS.local.md ]] || fail "init created AGENTS.local.md"
+  printf 'hal is a test stack\n' >"$D/AGENTS.local.md"
+  chmod 640 "$D/AGENTS.local.md"
+  touch -d '2026-01-02 03:04:05' "$D/AGENTS.local.md"
+  ctl init
+  eq "$(cat "$D/AGENTS.local.md")" "hal is a test stack"
+  eq "$(stat -c '%a %Y' "$D/AGENTS.local.md")" "640 $(date -d '2026-01-02 03:04:05' +%s)"
+}
+
+test_status_does_not_write_the_agents_guide() {
+  added
+  rm -f "$D/AGENTS.md" "$D/CLAUDE.md"
+  ctl status
+  [[ ! -e $D/AGENTS.md && ! -L $D/CLAUDE.md ]] || fail "status wrote the agents' guide"
+}
+
 # ── add ──────────────────────────────────────────────────────────────────────
 test_add_creates_everything_in_order() {
   ctl add alfred Alfred@Example.com
@@ -5494,11 +5614,16 @@ test_toolbox_scan_script_reads_every_repository_and_the_directory_above() {
     "a/b/c/d/e/f/g/.gitattributes: filter=leak" \
     "proj/vendor/lib/.git/config: credential.helper" | sort >"$T/expected"
   diff -u "$T/expected" "$T/found" || fail "the scan found something else"
-  # A search that does not finish in time leaves the scan incomplete.
+  # A search that does not finish in time leaves the scan incomplete. This one
+  # hangs until the limit ends it: a real one can beat any limit, however short.
+  mkdir "$T/slow"
+  printf '#!/usr/bin/env bash\n[[ "$*" != *" -name .git -prune -print0" ]] || exec sleep 60\nexec %q "$@"\n' \
+    "$(command -v find)" >"$T/slow/find"
+  chmod +x "$T/slow/find"
   RC=0
-  bash -s -- "$w" 6 50000 0.0001 <<<"$(scan_script)" >"$T/raw" || RC=$?
+  PATH="$T/slow:$PATH" bash -s -- "$w" 6 50000 0.2 <<<"$(scan_script)" >"$T/raw" || RC=$?
   eq "$RC" 4
-  tr '\0' '\n' <"$T/raw" | grep -qx ".: the search for repositories did not finish in 0.0001 seconds, so the scan is incomplete" ||
+  tr '\0' '\n' <"$T/raw" | grep -qxF ".: the search for repositories did not finish in 0.2 seconds, so the scan is incomplete" ||
     fail "a timed-out search was not reported: $(tr '\0' '\n' <"$T/raw")"
 }
 
@@ -9872,6 +9997,42 @@ test_after_upgrade_writes_pipelock_host_yes() {
   eq "$(grep -c "config.env: PIPELOCK_HOST=yes keeps host.docker.internal reachable" "$OUT")" 1
 }
 
+test_after_upgrade_refreshes_the_agents_guide() {
+  added
+  release_on
+  printf '%slollo-rozzo v1.2.2). Replaced on every upgrade\nolder rules\n' "$GUIDE_PREFIX" >"$D/AGENTS.md"
+  ln -s AGENTS.md "$D/CLAUDE.md"
+  printf 'hal is a test stack\n' >"$D/AGENTS.local.md"
+  sed -i 's/^VERSION=.*/VERSION=1.2.4/' "$H/RELEASE"
+  ctl _after-upgrade
+  ok_rc
+  its_guide
+  head -1 "$D/AGENTS.md" | grep -qF "lollo-rozzo v1.2.4)" || fail "the guide does not name the new release: $(head -1 "$D/AGENTS.md")"
+  ! grep -q 'older rules' "$D/AGENTS.md" || fail "the older guide was kept"
+  eq "$(cat "$D/AGENTS.local.md")" "hal is a test stack"
+}
+
+test_after_upgrade_keeps_a_foreign_claude_md_and_completes() {
+  added
+  release_on
+  printf '# my claude notes\n' >"$D/CLAUDE.md"
+  ctl _after-upgrade
+  ok_rc
+  log_has "up -d --no-build"
+  out_has "$D/CLAUDE.md is not lolloctl's"
+  eq "$(cat "$D/CLAUDE.md")" "# my claude notes"
+  [[ $(head -1 "$D/AGENTS.md") == "$GUIDE_PREFIX"* ]] || fail "AGENTS.md not written"
+}
+
+test_after_upgrade_writes_the_agents_guide_without_a_config() {
+  release_on
+  rm "$D/config.env"
+  ctl _after-upgrade
+  ok_rc
+  its_guide
+  log_lacks "up -d"
+}
+
 # ── stacks.conf and apply ───────────────────────────────────────────────────
 conf_line() { grep -E "^$1[[:space:]]" "$D/stacks.conf" | awk '{ print $2 }'; }
 
@@ -10229,6 +10390,15 @@ test_publish_the_lolloctl_image_carries_the_wrapper_template() {
     fail "the lolloctl image lacks the wrapper template"
   grep -qx '!release/lolloctl-wrapper.sh' "$ROOT/release/lolloctl.Dockerfile.dockerignore" ||
     fail "the lolloctl image's .dockerignore leaves out the wrapper template"
+}
+
+# write_agent_guide reads lib/operator-agents.md at run time.
+test_publish_the_lolloctl_image_carries_the_agents_guide() {
+  grep -qx 'COPY lib /opt/lollo-rozzo/lib' "$ROOT/release/lolloctl.Dockerfile" ||
+    fail "the lolloctl image lacks lib/, and with it the agents' guide"
+  grep -qx '!lib' "$ROOT/release/lolloctl.Dockerfile.dockerignore" ||
+    fail "the lolloctl image's .dockerignore leaves out lib/"
+  [[ -f $ROOT/lib/operator-agents.md ]] || fail "no lib/operator-agents.md"
 }
 
 # ── self-upgrade to a dev build (fetch_dev_wrapper) ───────────────────────────
