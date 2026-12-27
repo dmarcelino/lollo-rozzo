@@ -60,3 +60,11 @@ None: an optional parameter and one more field in answers. Rolling back is the p
 - **`update_event`'s description names the level for a reminder on a meeting.** The old text said "changing only your own event's details needs calendar:self-events", which an agent could read as covering a meeting's reminder.
 - **The tool tests are in a file of their own,** `outlook/tests/test_event_reminders.py`. The level tests are in `test_enforcement.py` and the test of an event without its text in `test_gate.py`, as the tasks say.
 - **The allowed-recipients list applies to a reminder on any meeting, as it does to every change of one.** `update_event` refuses to change an event while someone on it is not on the list. That rule was on the target branch when this change was rebased onto it, and it is kept as it is. It also covers a meeting someone else organizes, whose reminder an agent then can't set. The person preferred to leave those meetings out of the list (2026-12-27); that loosens the rule for every change, not only reminders, so it is not done here. Microsoft doesn't say whether a change to a guest's copy, or deleting it, tells the organizer: task 3.3 tries it.
+
+## Results on a real mailbox
+
+- **Task 3.2 works** (the person's report, 2026-12-27, on dev build `v0.6.0-dev.outlook-mcp-experimental-rest.6`): Outlook REST v2.0 still takes and returns the two reminder fields.
+- **Task 3.3 was skipped by the person** (2026-12-27). So these stay unconfirmed:
+  - that a reminder set on one occurrence leaves the rest of the series as it was. `update_event`'s description says so, from how the API names occurrences;
+  - whether attendees get an update when only the reminder of a meeting changes. The description says they may;
+  - whether changing or deleting a guest's copy of a meeting tells its organizer. Until that is known, the allowed-recipients list keeps applying to those meetings too.
