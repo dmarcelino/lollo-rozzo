@@ -858,6 +858,7 @@ class Store:
         queued: Sequence[str] = (),
         done: dict[str, Outcome] | None = None,
         quarantined: Sequence[Held] = (),
+        gone: Sequence[str] = (),
         calls: int = 0,
         day: int = 0,
     ) -> int:
@@ -865,8 +866,9 @@ class Store:
         `done` messages out of the queue with their outcome, adds quarantine
         entries, counts `calls` against day `day`, and settles the matches that
         waited for these messages (run: sendable; hold: held for the person;
-        quarantine: noted on the entry). Returns how many messages were newly
-        held for the person."""
+        quarantine: noted on the entry). Matches waiting for a message in
+        `gone` are dropped. Returns how many messages were newly held for the
+        person."""
         now = self.now()
         done = done or {}
         new_review = 0
@@ -899,6 +901,7 @@ class Store:
             if calls:
                 count = self.screen_calls_today(day) + calls
                 self._set({"screen_day": str(day), "screen_calls": str(count)})
+            self._db.executemany("DELETE FROM pending WHERE message_id = ? AND awaiting = 1", [(m,) for m in gone])
             rows = self._db.execute(
                 "SELECT p.rule_id, p.message_id, p.sender, p.subject, v.outcome FROM pending p "
                 "JOIN verdicts v ON v.message_id = p.message_id WHERE p.awaiting = 1"
