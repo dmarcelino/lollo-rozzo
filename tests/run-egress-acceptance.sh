@@ -288,8 +288,8 @@ has "the BFF's calls reached the witness through pipelock" "$(hits web | grep bf
 mkdir -p "$tmp/up/docker"
 cat >"$tmp/up/docker/compose.yml" <<'EOF'
 services:
-  app-server: {image: x}
-  bff: {image: x, network_mode: "service:app-server"}
+  app-server: {image: x, healthcheck: {test: [CMD, app-check], interval: 10s, timeout: 3s, retries: 5}}
+  bff: {image: x, network_mode: "service:app-server", healthcheck: {test: [CMD, bff-check], interval: 15s, timeout: 5s}}
   channel-gateway: {image: x, network_mode: "service:app-server", profiles: [telegram]}
   cloudflared: {image: x}
   searxng: {image: x}
@@ -311,7 +311,8 @@ render() {
     -f "$ROOT/compose/vault.yml" -f "$ROOT/compose/gmail-triggers.yml" -f "$ROOT/compose/news-radar.yml" \
     -f "$ROOT/compose/mini-apps.yml" \
     -f "$ROOT/compose/pipelock.yml" -f "$ROOT/compose/code-server.yml" -f "$ROOT/compose/outlook.yml" -f "$ROOT/compose/browser.yml" \
-    -f "$ROOT/compose/notifications.yml" -f "$ROOT/compose/landing.yml" "${extra[@]}" \
+    -f "$ROOT/compose/notifications.yml" -f "$ROOT/compose/mail-screen.yml" -f "$ROOT/compose/landing.yml" \
+    -f "$ROOT/compose/healthchecks.yml" "${extra[@]}" \
     --env-file "$tmp/stack.env" config --format json 2>/dev/null
 }
 base=cloudflared,lollo-vault,lollo-news-radar,lollo-mini-apps,lollo-browser
@@ -335,6 +336,9 @@ for combo in "lollo-pipelock" "lollo-pipelock,lollo-doc-tools" "" "lollo-doc-too
   has "render (${combo:-neither}): the browser's pipelock is in its role, with no private destination" \
     "$(jq -c '.services["lollo-browser-pipelock"] | [.environment.PIPELOCK_ROLE, (.environment | has("PIPELOCK_ALLOW_PRIVATE")), (.networks | keys)]' <<<"$r")" \
     '^\["browser",false,\["browser","default"\]\]$'
+  has "render (${combo:-neither}): health checks run rarely, and upstream's keep their own command" \
+    "$(jq -c '.services | [.["app-server"], .bff, .["lollo-vault"]] | map(.healthcheck | [.test, .interval, .timeout, .retries, .start_period, .start_interval])' <<<"$r")" \
+    '^\[\[\["CMD","app-check"\],"1m0s","3s",2,"1m0s","2s"\],\[\["CMD","bff-check"\],"5m0s","5s",null,"1m0s","2s"\],\[null,"5m0s",null,null,"1m0s","2s"\]\]$'
   if [[ $combo == lollo-pipelock* ]]; then
     has "render ($combo): lollo-pipelock is the agents' instance, without the browser's deny list" \
       "$(jq -c '.services["lollo-pipelock"] | [.environment.PIPELOCK_ROLE, (.networks | keys), (.environment | has("LOLLO_DENY_HOSTS"))]' <<<"$r")" \

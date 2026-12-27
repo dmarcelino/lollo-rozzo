@@ -492,6 +492,126 @@ test_init_rejects_old_compose() {
   out_has "2.24"
 }
 
+# ── the agents' guide (operator-agent-guide) ─────────────────────────────────
+# lolloctl owns the data directory's AGENTS.md, from lib/operator-agents.md:
+# init writes it, _after-upgrade refreshes it, AGENTS.local.md is the operator's.
+GUIDE_PREFIX='> Written by lolloctl ('
+
+# its_guide -> the data directory holds lolloctl's guide, complete, with the
+# CLAUDE.md symlink beside it
+its_guide() {
+  [[ -f $D/AGENTS.md ]] || fail "no AGENTS.md"
+  [[ $(head -1 "$D/AGENTS.md") == "$GUIDE_PREFIX"* ]] || fail "AGENTS.md lacks lolloctl's first line"
+  ! grep -q '@[A-Z]*@' "$D/AGENTS.md" || fail "a placeholder is left: $(grep -o '@[A-Z]*@' "$D/AGENTS.md" | head -1)"
+  eq "$(stat -c %a "$D/AGENTS.md")" 600
+  [[ -L $D/CLAUDE.md ]] || fail "CLAUDE.md is not a symlink"
+  eq "$(readlink "$D/CLAUDE.md")" AGENTS.md
+}
+
+test_operator_agents_guide_sorts_every_command() {
+  local g="$H/lib/operator-agents.md" c rows cmds
+  ctl help
+  ok_rc
+  # Each command line of `help` starts with two spaces and the command.
+  mapfile -t cmds < <(awk '/^  [a-z]/ { print $1 }' "$OUT" | sort -u)
+  ((${#cmds[@]} > 20)) || fail "only ${#cmds[@]} commands found in help"
+  rows=$(grep '^| ' "$g")
+  for c in help "${cmds[@]}"; do
+    grep -qE "\`${c}[ \`]" <<<"$rows" || fail "the agents' guide does not sort \`$c\` into a tier"
+  done
+  [[ $(head -1 "$g") == "$GUIDE_PREFIX"* ]] || fail "the guide's first line lacks lolloctl's prefix"
+  [[ $(grep -v '^[[:space:]]*$' "$g" | tail -1) == *AGENTS.local.md* ]] || fail "the guide's last line does not name AGENTS.local.md"
+}
+
+# shellcheck disable=SC2016 # the backticks are the guide's Markdown, not bash
+test_operator_agents_guide_keeps_compose_to_ps_and_logs() {
+  local g="$H/lib/operator-agents.md" agent_rows
+  # `compose <name> config` prints stack.env filled in, `cp` copies what the
+  # stacks' agents wrote: the agent's own tiers name only `ps` and `logs`.
+  agent_rows=$(grep -E '^\| (Free to run|Ask first) \|' "$g" | grep 'compose' || :)
+  eq "$agent_rows" '| Free to run | `compose <name> ps`, `compose <name> logs --tail 200 <service>` | a stack'"'"'s containers; a service'"'"'s recent logs |'
+  grep -E '^\| The person'"'"'s \|' "$g" | grep -qF 'any other `compose <name>` command' \
+    || fail "the person's tier does not hold every other compose command"
+  sed -n '/^## Never open the secrets/,/^## /p' "$g" | grep -qF '`lolloctl compose <name> config`' \
+    || fail "the secrets section does not name compose config"
+}
+
+test_init_writes_the_agents_guide() {
+  rm "$D/config.env"
+  ctl init
+  bad_rc
+  out_has "edit"
+  its_guide
+  head -1 "$D/AGENTS.md" | grep -qF "a clone at $H" || fail "the first line does not name the clone: $(head -1 "$D/AGENTS.md")"
+  grep -qF "$H/docs/operations.md" "$D/AGENTS.md" || fail "the guide does not point at the clone's docs"
+}
+
+test_init_in_release_mode_writes_the_release_into_the_agents_guide() {
+  release_on
+  rm "$D/config.env"
+  ctl init
+  its_guide
+  head -1 "$D/AGENTS.md" | grep -qF "lollo-rozzo v1.2.3)" || fail "the first line does not name the release: $(head -1 "$D/AGENTS.md")"
+  grep -qF "https://github.com/example/lollo-rozzo/blob/v1.2.3/docs/operations.md" "$D/AGENTS.md" || fail "the guide does not point at the release's docs"
+}
+
+test_init_points_a_dev_builds_agents_guide_at_main() {
+  release_on
+  sed -i 's/^VERSION=.*/VERSION=1.2.4-dev.feature-x.3/' "$H/RELEASE"
+  rm "$D/config.env"
+  ctl init
+  its_guide
+  grep -qF "https://github.com/example/lollo-rozzo/blob/main/docs/operations.md" "$D/AGENTS.md" || fail "a dev build's guide does not point at main"
+}
+
+test_init_rewrites_its_own_agents_guide() {
+  printf '%sold text)\nolder rules\n' "$GUIDE_PREFIX" >"$D/AGENTS.md"
+  rm "$D/config.env"
+  ctl init
+  its_guide
+  ! grep -q 'older rules' "$D/AGENTS.md" || fail "the older guide was kept"
+  out_lacks "not lolloctl's"
+}
+
+test_init_keeps_a_foreign_agents_guide() {
+  printf '# my own notes\n' >"$D/AGENTS.md"
+  rm "$D/config.env"
+  ctl init
+  [[ -f $D/config.env ]] || fail "init stopped before creating config.env"
+  eq "$(cat "$D/AGENTS.md")" "# my own notes"
+  out_has "$D/AGENTS.md is not lolloctl's"
+}
+
+test_init_keeps_a_foreign_claude_md() {
+  printf '# my claude notes\n' >"$D/CLAUDE.md"
+  rm "$D/config.env"
+  ctl init
+  [[ -f $D/config.env ]] || fail "init stopped before creating config.env"
+  [[ $(head -1 "$D/AGENTS.md") == "$GUIDE_PREFIX"* ]] || fail "AGENTS.md not written"
+  [[ ! -L $D/CLAUDE.md ]] || fail "CLAUDE.md was replaced by a symlink"
+  eq "$(cat "$D/CLAUDE.md")" "# my claude notes"
+  out_has "$D/CLAUDE.md is not lolloctl's"
+}
+
+test_init_never_touches_agents_local_md() {
+  rm "$D/config.env"
+  ctl init
+  [[ ! -e $D/AGENTS.local.md ]] || fail "init created AGENTS.local.md"
+  printf 'hal is a test stack\n' >"$D/AGENTS.local.md"
+  chmod 640 "$D/AGENTS.local.md"
+  touch -d '2026-01-02 03:04:05' "$D/AGENTS.local.md"
+  ctl init
+  eq "$(cat "$D/AGENTS.local.md")" "hal is a test stack"
+  eq "$(stat -c '%a %Y' "$D/AGENTS.local.md")" "640 $(date -d '2026-01-02 03:04:05' +%s)"
+}
+
+test_status_does_not_write_the_agents_guide() {
+  added
+  rm -f "$D/AGENTS.md" "$D/CLAUDE.md"
+  ctl status
+  [[ ! -e $D/AGENTS.md && ! -L $D/CLAUDE.md ]] || fail "status wrote the agents' guide"
+}
+
 # ── add ──────────────────────────────────────────────────────────────────────
 test_add_creates_everything_in_order() {
   ctl add alfred Alfred@Example.com
@@ -2939,6 +3059,66 @@ test_compose_renders_the_notifications_service_with_either_sender_only() {
   done
 }
 
+# health_timing FILE SERVICE KEY -> KEY of the service's health check in the
+# overlay FILE, whether it is written on one line ({interval: 1m, ...}) or over
+# several; empty when the service or the key is not there
+health_timing() {
+  awk -v svc="  $2:" -v key="$3" '
+    /^  [^ #]/ { on = ($0 == svc); hc = 0 }
+    on && /^    [^ #]/ { hc = ($1 == "healthcheck:") }
+    on && hc && match($0, "(^|[ {])" key ": *[^,} ]+") {
+      v = substr($0, RSTART, RLENGTH); sub(/.*: */, "", v); print v; exit
+    }' "$1"
+}
+
+# Every published image with a HEALTHCHECK has its timing set in the overlay, so
+# no new service is left at its image's 30 seconds.
+test_healthchecks_time_every_published_image_with_a_health_check() {
+  local image context services svc n=0 y=$ROOT/compose/healthchecks.yml
+  while read -r image context _ services; do
+    [[ -n $image && $image != \#* && $services != - ]] || continue
+    grep -q '^HEALTHCHECK' "$ROOT/$context/Dockerfile" || continue
+    for svc in ${services//,/ }; do
+      n=$((n + 1))
+      case $(health_timing "$y" "$svc" interval) in
+      1m | 5m) ;;
+      "") fail "$svc: its image ($image) has a HEALTHCHECK, but compose/healthchecks.yml has no interval for it" ;;
+      *) fail "$svc: its health check's interval must be 1m or 5m" ;;
+      esac
+    done
+  done <"$ROOT/release/images"
+  ((n > 0)) || fail "found no published image with a HEALTHCHECK"
+}
+
+# A service others wait for is found broken in about 2 minutes; any interval
+# is long only once the first check passed.
+test_healthchecks_keep_start_up_quick() {
+  local svc y=$ROOT/compose/healthchecks.yml waited
+  waited="app-server lollo-browser-engine lollo-code-server-editor"
+  # What our own overlays wait for is in the list (upstream waits for the app-server).
+  while read -r svc; do
+    [[ " $waited " == *" $svc "* ]] || fail "$svc is waited for (service_healthy): give it a 1m interval and add it here"
+  done < <(awk '$1 == "condition:" && $2 == "service_healthy" { sub(/:$/, "", prev); print prev } { prev = $1 }' "$ROOT"/compose/*.yml)
+  for svc in app-server lollo-browser-engine; do
+    eq "$svc $(health_timing "$y" "$svc" interval) $(health_timing "$y" "$svc" retries)" "$svc 1m 2"
+  done
+  eq "$(health_timing "$ROOT/compose/code-server.yml" lollo-code-server-editor interval)" 1m
+  eq "$(health_timing "$ROOT/compose/code-server.yml" lollo-code-server-editor retries)" 2
+  eq "$(health_timing "$ROOT/compose/shared/gotenberg.yml" gotenberg interval)" 5m
+  eq "$(health_timing "$ROOT/compose/shared/gotenberg.yml" gotenberg start_interval)" 2s
+  while read -r svc; do
+    eq "$svc $(health_timing "$y" "$svc" start_period) $(health_timing "$y" "$svc" start_interval)" "$svc 60s 2s"
+  done < <(sed -n 's/^  \([a-z-]*\):$/\1/p' "$y")
+}
+
+# Timing only: with a `test`, the overlay would replace the image's or
+# upstream's own check.
+test_healthchecks_overlay_sets_timing_only() {
+  local y=$ROOT/compose/healthchecks.yml got
+  got=$(grep -vE '^ *(#|$)' "$y" | grep -vE '^services:$|^  [a-z-]+:$|^    healthcheck: \{interval: [15]m, (retries: 2, )?start_period: 60s, start_interval: 2s\}$') || true
+  [[ -z $got ]] || fail "compose/healthchecks.yml holds more than health check timing: $got"
+}
+
 test_the_notifications_overlay_has_exactly_the_senders_profiles() {
   local senders yml
   senders=$(. "$ROOT/lib/common.sh" && for e in "${NOTIFY_SOURCES[@]}"; do echo "${e#* }"; done | sort | paste -sd,)
@@ -3571,7 +3751,7 @@ test_compose_ignores_the_callers_environment() {
   PUBLIC_ORIGIN=https://evil.example ctl up alfred
   ok_rc
   log_lacks "PUBLIC_ORIGIN=https://evil.example"
-  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml --env-file $D/stacks/alfred/stack.env"
   log_lacks "pipelock-proxy.yml"
 }
 
@@ -3580,7 +3760,7 @@ test_compose_adds_the_proxy_overlay_only_with_pipelock() {
   with_pipelock
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
 }
 
 # The proxy overlay replaces the app-server's networks (agents and
@@ -3592,7 +3772,7 @@ test_compose_merges_doc_tools_after_the_proxy_overlay() {
   ctl compose alfred ps
   ok_rc
   log_has "-f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml"
-  log_has "-f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/pipelock-proxy.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
 }
 
 # PIPELOCK_DIRECT: private destinations the agents' pipelock may reach (a model
@@ -8050,7 +8230,7 @@ test_compose_adds_the_doc_tools_overlay_and_its_values_only_with_the_profile() {
   with_docs
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
   log_has "docker-env DOC_TOOLS_NETWORK=lollo-doc-tools-alfred DOC_TOOLS_VOLUME=lollo-doc-tools-$(docs_tag)"
   grep -q '^DOC_TOOLS' "$D/stacks/alfred/stack.env" && fail "doc-tools values written to stack.env"
   true
@@ -8066,7 +8246,7 @@ test_up_with_doc_tools_builds_creates_and_connects_before_reporting() {
   log_has "docker network create --internal --label lollo.doc-tools.stack=alfred lollo-doc-tools-alfred"
   log_has "docker network connect --alias gotenberg lollo-doc-tools-alfred gotenberg-id"
   # The network exists before the app-server joins it, and Gotenberg joins after.
-  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
+  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
     fail "the network was created after compose up"
   (($(line_of "-p lollo_shared") > $(line_of "up -d --no-build --pull missing --remove-orphans"))) || fail "gotenberg started before the stack"
 }
@@ -9337,7 +9517,7 @@ test_compose_always_merges_the_code_editor_overlay() {
   added
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml --env-file"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml --env-file"
 }
 
 test_profiles_routes_the_code_editor_and_lists_it_on_the_landing_page() {
@@ -9972,6 +10152,42 @@ test_after_upgrade_writes_pipelock_host_yes() {
   eq "$(grep -c "config.env: PIPELOCK_HOST=yes keeps host.docker.internal reachable" "$OUT")" 1
 }
 
+test_after_upgrade_refreshes_the_agents_guide() {
+  added
+  release_on
+  printf '%slollo-rozzo v1.2.2). Replaced on every upgrade\nolder rules\n' "$GUIDE_PREFIX" >"$D/AGENTS.md"
+  ln -s AGENTS.md "$D/CLAUDE.md"
+  printf 'hal is a test stack\n' >"$D/AGENTS.local.md"
+  sed -i 's/^VERSION=.*/VERSION=1.2.4/' "$H/RELEASE"
+  ctl _after-upgrade
+  ok_rc
+  its_guide
+  head -1 "$D/AGENTS.md" | grep -qF "lollo-rozzo v1.2.4)" || fail "the guide does not name the new release: $(head -1 "$D/AGENTS.md")"
+  ! grep -q 'older rules' "$D/AGENTS.md" || fail "the older guide was kept"
+  eq "$(cat "$D/AGENTS.local.md")" "hal is a test stack"
+}
+
+test_after_upgrade_keeps_a_foreign_claude_md_and_completes() {
+  added
+  release_on
+  printf '# my claude notes\n' >"$D/CLAUDE.md"
+  ctl _after-upgrade
+  ok_rc
+  log_has "up -d --no-build"
+  out_has "$D/CLAUDE.md is not lolloctl's"
+  eq "$(cat "$D/CLAUDE.md")" "# my claude notes"
+  [[ $(head -1 "$D/AGENTS.md") == "$GUIDE_PREFIX"* ]] || fail "AGENTS.md not written"
+}
+
+test_after_upgrade_writes_the_agents_guide_without_a_config() {
+  release_on
+  rm "$D/config.env"
+  ctl _after-upgrade
+  ok_rc
+  its_guide
+  log_lacks "up -d"
+}
+
 # ── stacks.conf and apply ───────────────────────────────────────────────────
 conf_line() { grep -E "^$1[[:space:]]" "$D/stacks.conf" | awk '{ print $2 }'; }
 
@@ -10329,6 +10545,15 @@ test_publish_the_lolloctl_image_carries_the_wrapper_template() {
     fail "the lolloctl image lacks the wrapper template"
   grep -qx '!release/lolloctl-wrapper.sh' "$ROOT/release/lolloctl.Dockerfile.dockerignore" ||
     fail "the lolloctl image's .dockerignore leaves out the wrapper template"
+}
+
+# write_agent_guide reads lib/operator-agents.md at run time.
+test_publish_the_lolloctl_image_carries_the_agents_guide() {
+  grep -qx 'COPY lib /opt/lollo-rozzo/lib' "$ROOT/release/lolloctl.Dockerfile" ||
+    fail "the lolloctl image lacks lib/, and with it the agents' guide"
+  grep -qx '!lib' "$ROOT/release/lolloctl.Dockerfile.dockerignore" ||
+    fail "the lolloctl image's .dockerignore leaves out lib/"
+  [[ -f $ROOT/lib/operator-agents.md ]] || fail "no lib/operator-agents.md"
 }
 
 # ── self-upgrade to a dev build (fetch_dev_wrapper) ───────────────────────────

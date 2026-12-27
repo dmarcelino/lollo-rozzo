@@ -1,0 +1,62 @@
+# Merged by lolloctl after compose/landing.yml for every stack: how often Docker
+# runs each health check, and nothing else. No `test`: the check itself stays
+# the image's (its Dockerfile) or upstream's.
+#
+# Every check starts a process in the container, most of them a fresh Python
+# interpreter, so at 10 to 30 seconds apart an idle host spends more CPU on
+# health checks than on the services. Docker takes no action on `unhealthy`; the
+# checks serve `docker compose ps`, and start-up, where a service waits for
+# another to be healthy. So they run every 2 seconds until the first pass
+# (start_interval, within start_period; Docker Engine 25), then rarely.
+#
+# - Nothing waits for the service: every 5 minutes.
+# - A service waits for it (`condition: service_healthy`, or `up --wait` for the
+#   browser's engine): every minute, and unhealthy after 2 failures. `up` waits
+#   until such a service is healthy or unhealthy, so a broken one must be found
+#   out in about 2 minutes, not after several long intervals.
+#
+# The code editor and Gotenberg define their checks in their own files
+# (code-server.yml, shared/gotenberg.yml), with the same timing. A service
+# whose image has a HEALTHCHECK needs an entry here: tests/run.sh
+# (test_healthchecks_) fails without one.
+#
+# This changes the timing of two upstream health checks instead of restricting
+# the services: a named exception in compose/README.md ("Rules"). Entries for
+# services whose profile is off are ignored.
+services:
+  # Waited for: the BFF, cloudflared and channel-gateway wait for the
+  # app-server, lollo-browser and lolloctl for the browser's engine.
+  app-server:
+    healthcheck: {interval: 1m, retries: 2, start_period: 60s, start_interval: 2s}
+  lollo-browser-engine:
+    healthcheck: {interval: 1m, retries: 2, start_period: 60s, start_interval: 2s}
+
+  # Nothing waits for these.
+  bff:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-vault:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-gmail-triggers:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-news-radar:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-mini-apps:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-pipelock:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-code-server:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-outlook:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-outlook-signin:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-browser:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-browser-pipelock:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-notifications:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-mail-screen:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  landing:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
