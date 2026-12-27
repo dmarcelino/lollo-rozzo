@@ -4762,11 +4762,16 @@ test_toolbox_scan_script_reads_every_repository_and_the_directory_above() {
     "a/b/c/d/e/f/g/.gitattributes: filter=leak" \
     "proj/vendor/lib/.git/config: credential.helper" | sort >"$T/expected"
   diff -u "$T/expected" "$T/found" || fail "the scan found something else"
-  # A search that does not finish in time leaves the scan incomplete.
+  # A search that does not finish in time leaves the scan incomplete. This one
+  # hangs until the limit ends it: a real one can beat any limit, however short.
+  mkdir "$T/slow"
+  printf '#!/usr/bin/env bash\n[[ "$*" != *" -name .git -prune -print0" ]] || exec sleep 60\nexec %q "$@"\n' \
+    "$(command -v find)" >"$T/slow/find"
+  chmod +x "$T/slow/find"
   RC=0
-  bash -s -- "$w" 6 50000 0.0001 <<<"$(scan_script)" >"$T/raw" || RC=$?
+  PATH="$T/slow:$PATH" bash -s -- "$w" 6 50000 0.2 <<<"$(scan_script)" >"$T/raw" || RC=$?
   eq "$RC" 4
-  tr '\0' '\n' <"$T/raw" | grep -qx ".: the search for repositories did not finish in 0.0001 seconds, so the scan is incomplete" ||
+  tr '\0' '\n' <"$T/raw" | grep -qxF ".: the search for repositories did not finish in 0.2 seconds, so the scan is incomplete" ||
     fail "a timed-out search was not reported: $(tr '\0' '\n' <"$T/raw")"
 }
 
