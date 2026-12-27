@@ -94,6 +94,9 @@ lollo.onRefresh(reload);                                    // the person came b
   A record in `shared` that holds an email shows it to everyone with access.
 - A **collection** is a name like `items`; an **id** is letters, digits, `_` and `-`, up to 64.
   A value is any JSON (an object is best: migrations work on its top-level fields).
+- **`list` returns at most 5,000 records** of a collection, the first by id, and does not say when
+  it left some out. If a collection can grow past that, split it (one per year, for example), or
+  totals and lists will be wrong.
 - **`put` replaces the whole value**, it does not merge: to change one field, spread the old
   value (`{...rec.value, done: true}`), or the fields you leave out are lost.
 - **Every write passes the `rev` it read** (`null` to create). If someone changed the record
