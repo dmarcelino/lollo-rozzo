@@ -318,7 +318,7 @@ class Poller:
         else:
             results, problems = await self._screen_batch(gmail, batch)
             failures = 0
-        successes, calls, quarantined = 0, 0, []
+        successes, calls, quarantined, gone = 0, 0, [], []
         listed = store.trusted()
         can_write, spam_move = gmail.can_write, store.spam_move()
         for mid in batch if self.screen.available else ():
@@ -328,6 +328,10 @@ class Poller:
                 continue
             if r.full is None or r.skip or r.message is None:
                 done[mid] = Outcome(None, RUN, SKIPPED)
+                if r.full is None or r.message is not None:
+                    # Deleted, or in Spam or Trash by now: no longer arriving mail,
+                    # so what waited for its verdict never runs.
+                    gone.append(mid)
                 continue
             stage.full[mid] = r.full
             calls += r.asked
@@ -365,7 +369,9 @@ class Poller:
                 trusted,
                 outcome,
             )
-        stage.held = store.record_screening(queued=new_queued, done=done, quarantined=quarantined, calls=calls, day=day)
+        stage.held = store.record_screening(
+            queued=new_queued, done=done, quarantined=quarantined, gone=gone, calls=calls, day=day
+        )
         stage.quarantined = len(quarantined)
         unscreened = sum(1 for o in done.values() if o.why in (EXPIRED, OVER_LIMIT))
         if unscreened:

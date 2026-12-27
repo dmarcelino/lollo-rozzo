@@ -279,8 +279,9 @@ def _decode_body(data: str, charset: str, room: int) -> tuple[str, bool]:
         return "", False
     try:
         text = raw.decode(charset, "replace")
-    except (LookupError, TypeError):
-        # An unknown charset, or a codec that isn't a text encoding.
+    except (LookupError, TypeError, ValueError):
+        # An unknown charset, a codec that isn't a text encoding, or one that
+        # raises whatever the error handler (idna, undefined: UnicodeError).
         text = raw.decode("utf-8", "replace")
     if len(text) > room:
         text, cut = text[:room], True
