@@ -140,6 +140,9 @@ async def test_a_forward_marker_is_never_split_by_the_cap(settings, clock, left)
         (b64(b"bad \xff\xfe bytes"), "utf-8", "bad �� bytes"),
         (b64("x"), "no-such-charset", "x"),
         (b64("y"), "zlib", "y"),
+        # Codecs whose errors are not LookupErrors.
+        (b64(b"caf\xc3\xa9"), "idna", "café"),
+        (b64("z"), "undefined", "z"),
         ("!!!not base64!!!", None, ""),
     ],
 )
