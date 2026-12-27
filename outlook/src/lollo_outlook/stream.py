@@ -8,7 +8,8 @@ page's Origin and that ticket, and only one is open at a time.
 - **Out:** the page's picture as JPEG frames (Page.startScreencast, quality 60,
   at most the viewer's size and 1280x900), each acknowledged after it was sent, so
   a slow phone gets fewer frames instead of a queue; and, as JSON text, the address
-  of the page shown, a note when a dialog was dismissed, and how the sign-in ended.
+  of the page shown, which service is being opened once that is SharePoint, a note
+  when a dialog was dismissed, and how the sign-in ended.
 - **In:** a closed set of JSON messages, each checked for type and range: pointer,
   wheel, key, text and viewport size. Anything else closes the stream. Input goes
   only to a sign-in under way, never to a renewal.
@@ -28,7 +29,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .signin import Run, SigninError
+from .signin import OUTLOOK, Run, SigninError
 
 log = logging.getLogger("lollo_outlook.stream")
 
@@ -207,12 +208,14 @@ class Stream:
         self,
         run: Run,
         outcome: Callable[[], str],
+        step: Callable[[], str],
         receive: Callable[[], Awaitable[str | bytes | None]],
         send_text: Callable[[str], Awaitable[None]],
         send_bytes: Callable[[bytes], Awaitable[None]],
     ):
         self._run = run
         self._outcome = outcome
+        self._step = step
         self._receive = receive
         self._send_text = send_text
         self._send_bytes = send_bytes
@@ -242,6 +245,10 @@ class Stream:
             pass
 
     async def run(self) -> None:
+        with self._run.watched():
+            await self._relay()
+
+    async def _relay(self) -> None:
         stop_listening = self._run.browser.listen(self._on_event)
         tasks = [
             asyncio.ensure_future(self._frames_out()),
@@ -276,7 +283,9 @@ class Stream:
         )
 
     async def _watch(self) -> None:
-        """Follow the page shown (a popup until it closes), its address, and the end."""
+        """Follow the page shown (a popup until it closes), its address, the service being
+        opened, and the end."""
+        shown = OUTLOOK
         while True:
             if self._run.ended:
                 await self._send_text(json.dumps({"type": "end", "outcome": self._outcome()}))
@@ -294,6 +303,10 @@ class Stream:
                         page,
                     )
                 self._start_screencast()
+            step = self._step()
+            if step and step != shown:
+                shown = step
+                await self._send_text(json.dumps({"type": "step", "step": step}))
             url = self._run.url
             if url != self._url:
                 self._url = url

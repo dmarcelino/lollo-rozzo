@@ -229,6 +229,34 @@ def test_the_stream_shows_the_page_and_takes_input(page, service, browsers, sign
     assert CANARY not in logged
 
 
+def test_the_viewer_is_told_when_sharepoint_opens(page, service, browsers, signing_key):
+    from .sharepoint import SITES, turn_on
+
+    turn_on(service, "/sites/finance", connected=False)
+    service.use_signin(service.signin)
+    post(page, "/signin/start")
+    wait_for(lambda: browsers and browsers[0].methods("Page.navigate"))
+    html = page.get("/outlook/", headers=NAVIGATE).text
+    # Both texts are on the page, SharePoint's hidden until its step.
+    assert '<span data-step="outlook">Outlook</span><span data-step="sharepoint" hidden>SharePoint</span>' in html
+    assert '<p class="muted" data-step="sharepoint" hidden>Outlook is connected.' in html
+    granted = ticket(page).json()
+    with page.websocket_connect(f"/outlook/signin/ws?ticket={granted['ticket']}", headers=ws_headers(signing_key)) as ws:
+        run = service.signin.run
+        wait_for(lambda: run.unwatched_for() == 0)
+        browsers[0].on_navigate = lambda url: browsers[0].shows_form() if SITES in url else None
+        browsers[0].shows_form = lambda: setattr(browsers[0], "form", True)
+        on_loop(page, browsers[0].page_request, "https://outlook.office.com/api/v2.0/me", outlook_token())
+        while (message := json.loads(ws.receive_text()))["type"] != "step":
+            pass
+        assert message == {"type": "step", "step": "sharepoint"} and service.signin.step == "sharepoint"
+        html = page.get("/outlook/", headers=NAVIGATE).text
+        assert '<span data-step="outlook" hidden>Outlook</span><span data-step="sharepoint">SharePoint</span>' in html
+    wait_for(lambda: run.unwatched_for() > 0)
+    post(page, "/signin/cancel")
+    wait_for(lambda: not service.signin.signing_in)
+
+
 def test_input_after_the_end_reaches_no_browser(page, service, browsers, signing_key):
     post(page, "/signin/start")
     wait_for(lambda: browsers and browsers[0].methods("Page.navigate"))

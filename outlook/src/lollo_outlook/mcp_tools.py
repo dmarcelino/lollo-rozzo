@@ -33,6 +33,7 @@ from .outlook_client import BadId, OutlookError
 from .paging import Page
 from .screening import attachment
 from .service import Service
+from .sharepoint_tools import add_sharepoint_tools
 from .tokens import LostAccess
 
 REMINDER_SHOWN = (
@@ -53,7 +54,8 @@ INSTRUCTIONS = (
     "The user's Outlook mailbox: mail, calendar and tasks, plus read-only access to shared mailboxes the user "
     "listed. What you may do is set by the user on the Outlook page and enforced here, so a tool may refuse with "
     "the level it needs. Sending and calendar invitations are limited to an allowed-recipients list when the user "
-    "set one. " + UNTRUSTED
+    "set one. The sharepoint_ tools read pages and files on the SharePoint sites the user listed, once the user "
+    "turned SharePoint on; the using-sharepoint skill says how. " + UNTRUSTED
 )
 
 
@@ -991,4 +993,5 @@ def build_server(service: Service) -> MCPServer:
         except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
+    add_sharepoint_tools(server, service)
     return server

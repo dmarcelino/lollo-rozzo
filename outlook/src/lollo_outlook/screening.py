@@ -157,6 +157,11 @@ def task_request(task: dict[str, Any]) -> ScreenRequest | None:
     return _request(subject=_text(task.get("title")), body=task.get("body"))
 
 
+def page_request(title: str, text: str) -> ScreenRequest | None:
+    """The request for one part of a SharePoint page, whose text was read already."""
+    return _request(subject=title, body={"contentType": "text", "content": text})
+
+
 def _request(
     subject: str,
     body: Any,

@@ -21,6 +21,7 @@
   margin-bottom: 4px;
 }
 .field select,
+.field input:not([type="checkbox"]):not([type="radio"]),
 .field textarea {
   width: 100%;
   box-sizing: border-box;
@@ -139,8 +140,14 @@ form.inline {
   border: 1px solid var(--border, #d7dbe3);
   border-radius: var(--radius, 8px);
 }
-ul.hosts {
+ul.hosts,
+ul.states {
   padding-left: 18px;
+}
+/* A site's name is a stranger's, and can be one long word. */
+ul.states li,
+ul.hosts code {
+  overflow-wrap: anywhere;
 }
 ul.hosts li {
   margin: 6px 0;

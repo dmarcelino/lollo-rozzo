@@ -15,13 +15,14 @@ import json
 import logging
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit
 
 import jwt
 
 from . import crypto, logs
+from .signinhosts import under
 
 log = logging.getLogger("lollo_outlook.tokens")
 
@@ -38,6 +39,9 @@ OUTLOOK_AUDIENCES = frozenset(
 # A cookie as the sign-in browser gets and sets it (Chromium's DevTools protocol).
 COOKIE_FIELDS = ("name", "value", "domain", "path", "expires", "httpOnly", "secure", "sameSite")
 SAME_SITE = ("Strict", "Lax", "None")
+# Microsoft's own sign-in: the cookies that can sign in to any of its services, which a
+# renewal of one service may refresh for all of them.
+SIGN_IN_DOMAINS = ("microsoftonline.com",)
 MAX_COOKIES = 300
 MAX_COOKIE_BYTES = 8192
 
@@ -152,6 +156,11 @@ def clean_cookies(cookies: Any) -> list[dict[str, Any]]:
     return out[:MAX_COOKIES]
 
 
+def is_sign_in_cookie(cookie: dict[str, Any]) -> bool:
+    """A cookie of Microsoft's sign-in, not of a service or a company's own site."""
+    return under(str(cookie.get("domain") or "").lower().lstrip("."), SIGN_IN_DOMAINS)
+
+
 def session_from_capture(token: str, cookies: Any, now: float | None = None) -> Session:
     """Check a captured bearer token and the browser's cookies into a Session. Fails
     closed: a token that is not Outlook's, has expired, or names no account is refused."""
@@ -224,7 +233,12 @@ class SessionStore:
                 pass
 
     def _protect(self) -> None:
-        logs.SECRET_FILTER.protect(self._session.secrets() if self._session else [])
+        logs.SECRET_FILTER.protect("outlook", self._session.secrets() if self._session else [])
+
+    @property
+    def key(self) -> bytes:
+        """What seals the session: SharePoint's is sealed with it too."""
+        return self._key
 
     @property
     def session(self) -> Session | None:
@@ -267,6 +281,23 @@ class SessionStore:
         self._save(renewed)
         self._protect()
         return renewed
+
+    def refresh_sign_in(self, connection: int, oid: str, tid: str, cookies: Any) -> bool:
+        """Keep the sign-in cookies another service's sign-in or renewal ended with, for
+        later renewals of either service: only Microsoft's sign-in cookies change, never
+        Outlook's token or cookies. False, and nothing stored, when the connection is no
+        longer the one it started from, is another account's, or none came back."""
+        session = self._session
+        if session is None or connection != self._connection or (oid, tid) != (session.oid, session.tid):
+            return False
+        fresh = [c for c in clean_cookies(cookies) if is_sign_in_cookie(c)]
+        if not fresh:
+            return False
+        kept = [c for c in session.cookies if not is_sign_in_cookie(c)]
+        self._session = replace(session, cookies=tuple([*kept, *fresh][:MAX_COOKIES]))
+        self._save(self._session)
+        self._protect()
+        return True
 
     def needs_refresh(self, window_seconds: int, now: float | None = None) -> bool:
         if self._session is None:

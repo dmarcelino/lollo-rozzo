@@ -7,7 +7,9 @@
 <section class="card" id="signin">
   <h1>Outlook</h1>
   {% if signin.signing_in %}
-    <p>Sign in to Outlook in the picture below, as you would in your own browser. Check the address above the
+    {# app.js shows the texts of the step the sign-in is at, when that changes. #}
+    {% set at_sharepoint = signin.step == "sharepoint" %}
+    <p>Sign in to <span data-step="outlook"{{ " hidden" if at_sharepoint }}>Outlook</span><span data-step="sharepoint"{{ " hidden" if not at_sharepoint }}>SharePoint</span> in the picture below, as you would in your own browser. Check the address above the
       picture before you type a password. Press <kbd>Esc</kbd> to leave the picture with the keyboard.</p>
     <div class="stream" id="signin-stream" data-path="{{ base }}/signin">
       <p class="address"><span class="muted">Address:</span> <span id="signin-address">starting…</span></p>
@@ -19,6 +21,9 @@
           enterkeyhint="send">
       </div>
       <p id="signin-status" class="muted" role="status"></p>
+    </div>
+    <div role="status">
+      <p class="muted" data-step="sharepoint"{{ " hidden" if not at_sharepoint }}>Outlook is connected. Now SharePoint opens; Cancel ends only that.</p>
     </div>
     <form method="post" action="{{ base }}/signin/cancel">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -119,6 +124,75 @@
   </form>
 </section>
 
+{% set sharepoint = status_info.sharepoint %}
+<section class="card" id="sharepoint">
+  <h2>SharePoint</h2>
+  {% if sharepoint_error %}<div class="banner bad" role="alert"><p>{{ sharepoint_error }}</p></div>{% endif %}
+  <p>Agents can read pages and files on the SharePoint sites and OneDrives you list here, and nowhere else.
+    They can never change, share or delete anything.</p>
+  <p class="muted">Read-only is this service's own limit, not Microsoft's: what it keeps could do whatever you can do in
+    SharePoint. It uses your own sign-in and not an app your company approved, so for a company account ask your IT
+    department first. Nothing checks the text inside a file before an agent reads it.</p>
+  {% if sharepoint.on %}
+  <ul class="states">
+    {% for host in sharepoint.hosts %}
+    <li><strong>{{ host.what }}</strong> <span class="muted">({{ host.host }})</span>: {{ host.state }}{% if host.why %}. {{ host.why }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if sharepoint.hosts|selectattr("state", "equalto", "connecting")|list %}
+  <p class="muted">Connecting takes up to a minute. Reload the page to see how it ended.</p>
+  {% elif not status_info.connected %}
+  <p class="muted">Sign in to Outlook above: SharePoint opens right after it.</p>
+  {% elif sharepoint.hosts|selectattr("state", "equalto", "not connected")|list and signin.available and not signin.signing_in %}
+  <form method="post" action="{{ base }}/sharepoint/signin">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="button">Sign in to SharePoint</button>
+  </form>
+  {% endif %}
+  {% endif %}
+
+  {% if sharepoint.on and sharepoint.refused_sites %}
+  <h3 id="asked-sites">Sites an agent asked for</h3>
+  <p class="muted">Agents can't read these. A link in anyone's email can make a site appear here, so add only one you know.</p>
+  <ul class="hosts">
+    {% for site in sharepoint.refused_sites %}
+    <li><code>{{ site }}</code>
+      <form method="post" action="{{ base }}/sharepoint/sites/add" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="site" value="{{ site }}">
+        <button class="button small" aria-label="Add {{ site }}">Add</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  <form method="post" action="{{ base }}/sharepoint">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field">
+      <label for="sharepoint_level">What agents may do</label>
+      <select id="sharepoint_level" name="sharepoint_level">
+        <option value="">off</option>
+        <option value="readonly" {% if sharepoint_form.on %}selected{% endif %}>readonly</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="sharepoint_address">Your SharePoint address</label>
+      <p class="muted" id="sharepoint-address-hint">Only the name, as <code>example.sharepoint.com</code>. Your OneDrive's address follows
+        from it. Changing it signs out of the earlier one and empties the list below.</p>
+      <input id="sharepoint_address" name="sharepoint_address" type="text" value="{{ sharepoint_form.address }}"
+        aria-describedby="sharepoint-address-hint" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="sharepoint_sites">Sites agents may read</label>
+      <p class="muted" id="sharepoint-sites-hint">One per line, at most {{ max_sites }}: <code>/sites/name</code>, <code>/teams/name</code>, or a
+        person's OneDrive as <code>/personal/name</code>. Each covers the sites below it. An empty list means none.</p>
+      <textarea id="sharepoint_sites" name="sharepoint_sites" rows="4" aria-describedby="sharepoint-sites-hint" autocomplete="off" spellcheck="false">{{ sharepoint_form.sites }}</textarea>
+    </div>
+    <button class="button">Save SharePoint</button>
+  </form>
+</section>
+
 <section class="card" id="screening">
   <h2>Screen mail before agents read it</h2>
   {% if refused %}<div class="banner bad" role="alert"><p>{{ refused }}</p></div>{% endif %}
@@ -130,7 +204,7 @@
   {% elif screen_problem and not refused %}
     <div class="banner"><p>{{ screen_problem }}</p></div>
   {% endif %}
-  <p class="muted">{{ "Each" if screen_on else "When it is on, each" }} email and invitation an agent lists or reads goes to the model that whoever runs your Lettuce chose for the mail screen.
+  <p class="muted">{{ "Each" if screen_on else "When it is on, each" }} email and invitation an agent lists or reads, and each part of a SharePoint page it reads, goes to the model that whoever runs your Lettuce chose for the mail screen.
     It is detection, not a guarantee: a careful attack can get past it, and some harmless mail is withheld.</p>
   <form method="post" action="{{ base }}/screening/switch">
     <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -146,12 +220,16 @@
     {% for item in withheld %}
     <li class="item">
       <p class="item-subject">{{ item.subject or "(no subject)" }}</p>
+      {% if item.is_page %}
+      <p class="muted">{{ item.kind }} {{ item.mailbox }}, {{ item.date }}</p>
+      {% else %}
       <p class="muted">{{ item.kind }} from {{ item.sender or "an unreadable address" }}, {{ item.date }}{% if item.mailbox %}, in {{ item.mailbox }}{% endif %}</p>
+      {% endif %}
       <p>{{ "Very suspicious" if item.level == "high" else "Suspicious" }}: {{ item.reasons|join("; ") }}.</p>
       <form method="post" action="{{ base }}/screening/release">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="key" value="{{ item.key }}">
-        <button class="button ghost" aria-label="Release: {{ item.subject or '(no subject)' }}, from {{ item.sender or 'an unreadable address' }}">Release to agents</button>
+        <button class="button ghost" aria-label="Release: {{ item.subject or '(no subject)' }}, {% if item.is_page %}at {{ item.mailbox }}{% else %}from {{ item.sender or 'an unreadable address' }}{% endif %}">Release to agents</button>
       </form>
     </li>
     {% endfor %}

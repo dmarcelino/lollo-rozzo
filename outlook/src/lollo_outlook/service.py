@@ -8,6 +8,7 @@ import ipaddress
 import json
 import logging
 import os
+from collections import OrderedDict
 from typing import Any
 
 from lollo_common.screenclient import ScreenClient
@@ -15,12 +16,14 @@ from lollo_common.screenclient import ScreenClient
 from .config import PREFIX, SIGNIN_HOST, Settings
 from .gate import Gate
 from .guard import SigninNetwork
-from .levels import Policy, apply_update, parse_policy, policy_to_json, serving
+from .levels import SHAREPOINT, Policy, apply_update, parse_policy, policy_to_json, serving, site_entry
 from .outlook_client import OutlookClient
 from .paging import PageStore
 from .recipients import AllowedRecipients
 from .screenstore import ScreenStore
-from .signin import SIGN_IN_AGAIN, Signin
+from .sharepoint_client import SharepointClient
+from .sharepoint_session import SharepointSession
+from .signin import SHAREPOINT_AGAIN, SIGN_IN_AGAIN, Signin
 from .signinhosts import SigninHosts
 from .signinproxy import SigninProxy
 from .tokens import Session, SessionStore
@@ -37,8 +40,18 @@ OUTCOMES = {
 }
 
 
+# Sites agents asked for that aren't listed, shown on the page.
+MAX_REFUSED_SITES = 20
+
+
 class Service:
-    def __init__(self, settings: Settings, http: Any | None = None, screen: ScreenClient | None = None):
+    def __init__(
+        self,
+        settings: Settings,
+        http: Any | None = None,
+        screen: ScreenClient | None = None,
+        sharepoint_http: Any | None = None,
+    ):
         self._settings = settings
         self.store = SessionStore(settings)
         self.client = OutlookClient(settings, self.store, http)
@@ -64,7 +77,24 @@ class Service:
         self.hosts = SigninHosts(settings.hosts_path)
         self.proxy = SigninProxy(self.signin_network, self.hosts)
         self.signin = Signin(settings.signin_url, settings.signin_secret, self.store, self.hosts, self.connect)
-        self.client.use_renewer(self.signin.renew)
+        # SharePoint, with a session, a client and cursors of its own, so that nothing
+        # that goes wrong there reaches mail.
+        self.sharepoint = SharepointSession(settings, self.store, self._policy.sharepoint_hosts)
+        self.sharepoint_client = SharepointClient(
+            self.store, self.sharepoint, sharepoint_http, lambda: self._policy.sharepoint_sites
+        )
+        self.sharepoint.use_whoami(self.sharepoint_client.whoami)
+        self.sharepoint_pages = PageStore()
+        self._refused_sites: OrderedDict[str, str] = OrderedDict()
+        self.hosts.use_sharepoint(self._policy.sharepoint_hosts)
+        self.use_signin(self.signin)
+
+    def use_signin(self, signin: Signin) -> None:
+        """What drives the sign-in browser, for both services."""
+        self.signin = signin
+        self.client.use_renewer(signin.renew)
+        signin.use_sharepoint(self.sharepoint)
+        self.sharepoint_client.use_renewer(signin.renew_sharepoint, signin.asks_person)
 
     async def start(self) -> None:
         """What runs beside the app: the sign-in browser's proxy."""
@@ -95,7 +125,40 @@ class Service:
     def update_policy(self, body: Any) -> Policy:
         self._policy = apply_update(self._policy, body)
         self._save_policy(self._policy)
+        self.sharepoint_pages.clear()
+        # Other hosts than before, or none, end the session here and now: a run that is
+        # still opening one finds nothing to store it for.
+        self.hosts.use_sharepoint(self._policy.sharepoint_hosts)
+        self.sharepoint.use_hosts(self._policy.sharepoint_hosts)
         return self._policy
+
+    async def update_sharepoint(self, on: bool, address: str, sites: list[str]) -> Policy:
+        """SharePoint's own settings. Turning it off or another address deletes its
+        session and ends what opens it; turning it on tries the kept sign-in first."""
+        before = self._policy.sharepoint_hosts
+        levels = {SHAREPOINT: "readonly" if on else None}
+        policy = self.update_policy({"levels": levels, "sharepointAddress": address, "sharepointSites": sites})
+        if policy.sharepoint_hosts != before:
+            self._refused_sites.clear()
+            await self.signin.stop_sharepoint()
+            self.signin.connect_sharepoint()
+        return policy
+
+    def add_site(self, site: str) -> Policy:
+        """Add one site to the list: one an agent asked for."""
+        return self.update_policy({"sharepointSites": [*self._policy.sharepoint_sites, site]})
+
+    def note_refused_site(self, site: str) -> None:
+        """An agent asked for a site that isn't listed. Anyone who mails a link can make
+        one appear, so the page only offers it."""
+        if entry := site_entry(site):
+            self._refused_sites[entry.lower()] = entry
+            self._refused_sites.move_to_end(entry.lower())
+            while len(self._refused_sites) > MAX_REFUSED_SITES:
+                self._refused_sites.popitem(last=False)
+
+    def refused_sites(self) -> list[str]:
+        return [site for site in reversed(self._refused_sites.values()) if not self._policy.lists_site(site)]
 
     def allowed_recipients(self) -> AllowedRecipients:
         """The guard for sends and invitations: the list plus the connected account."""
@@ -106,14 +169,18 @@ class Service:
     def connect(self, session: Session) -> None:
         """Keep the session a sign-in on the page ended with (signin.py)."""
         self.store.set(session)
+        self.sharepoint.use_account()
         self.pages.clear()
+        self.sharepoint_pages.clear()
         self.gate.use_account(session.account)
 
     async def disconnect(self) -> None:
         """Delete the sign-in, and end a sign-in or renewal under way."""
         await self.signin.stop()
+        self.sharepoint.clear()
         self.store.disconnect()
         self.pages.clear()
+        self.sharepoint_pages.clear()
         self.gate.disconnect()
 
     # -- screening --------------------------------------------------------
@@ -135,11 +202,28 @@ class Service:
             "signin": {
                 "available": self.signin.available,
                 "signing_in": self.signin.signing_in,
+                "step": self.signin.step,
                 "message": self._signin_message(),
                 "refused": self.hosts.refused(),
                 "allowed": self.hosts.allowed(),
             },
+            "sharepoint": self._sharepoint_status(),
             "policy": policy_to_json(self._policy),
+        }
+
+    def _sharepoint_status(self) -> dict[str, Any]:
+        """Each of the person's SharePoint hosts: connected, connecting or not, and why."""
+        hosts = []
+        for host, what in zip(self.sharepoint.hosts, ("Sites", "OneDrive"), strict=False):
+            asks = self.store.session is not None and self.signin.asks_person(host)
+            connected = self.sharepoint.cookies(host) is not None and not asks
+            state = "connecting" if self.sharepoint.is_opening(host) else "connected" if connected else "not connected"
+            why = self.sharepoint.why(host) or (SHAREPOINT_AGAIN if asks else "")
+            hosts.append({"what": what, "host": host, "state": state, "why": "" if state != "not connected" else why})
+        return {
+            "on": bool(self.sharepoint.hosts),
+            "hosts": hosts,
+            "refused_sites": self.refused_sites(),
         }
 
     def _signin_message(self) -> str:
@@ -153,4 +237,5 @@ class Service:
         await self.proxy.close()
         await self.gate.aclose()
         await self.client.aclose()
+        await self.sharepoint_client.aclose()
         self.screening.close()

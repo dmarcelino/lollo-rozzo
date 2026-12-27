@@ -12,7 +12,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from lollo_outlook import gate as gate_module
-from lollo_outlook import mcp_tools
+from lollo_outlook import mcp_tools, sharepoint_tools
 from lollo_outlook.app import create_app
 from lollo_outlook.config import HTTP_TIMEOUT_SECONDS
 from lollo_outlook.gate import LIST_WAIT_SECONDS, PENDING, READ_WAIT_SECONDS
@@ -715,6 +715,8 @@ def test_no_tool_shows_or_changes_the_sign_in_or_its_hosts(service):
 
 
 THIRD_PARTY = {"subject", "bodyPreview", "body", "uniqueBody", "title", "location", "name", "contentType"}
+# SharePoint's: its client cleans the names and gives a page's markup, the gate the text.
+THIRD_PARTY |= {"Title", "Name", "CanvasContent1", "WikiField", "Path", "HitHighlightedSummary"}
 
 
 def reads_of_third_party_text(source: str) -> list[str]:
@@ -735,7 +737,17 @@ def reads_of_third_party_text(source: str) -> list[str]:
 def test_no_tool_reads_third_party_text_itself():
     assert reads_of_third_party_text('m.get("subject")') and reads_of_third_party_text('m["body"]["content"]')
     assert not reads_of_third_party_text('patch["subject"] = subject')
+    assert reads_of_third_party_text('row.get("CanvasContent1")')
     assert reads_of_third_party_text(inspect.getsource(mcp_tools)) == []
+    assert reads_of_third_party_text(inspect.getsource(sharepoint_tools)) == []
+
+
+def test_a_pages_markup_and_title_go_from_the_tool_only_to_the_gate():
+    """What sharepoint_read_page answers of the page is read from the gate's view."""
+    source = inspect.getsource(sharepoint_tools)
+    assert source.count("source.markup") == 1 and "page_text, source.markup" in source
+    assert source.count("source.title") == 1 and "gate.view_page(source.title" in source
+    assert source.count("text.parts[") == 1 and '"body": view.text.own' in source
 
 
 def test_nothing_of_a_message_is_logged_or_its_text_stored(

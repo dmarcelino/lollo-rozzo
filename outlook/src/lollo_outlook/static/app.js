@@ -27,6 +27,12 @@
   function say(text) {
     status.textContent = text;
   }
+  // Outlook is in, and the picture goes on to SharePoint.
+  function showStep(step) {
+    document.querySelectorAll("[data-step]").forEach(function (part) {
+      part.hidden = part.getAttribute("data-step") !== step;
+    });
+  }
   function send(message) {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify(message));
   }
@@ -154,6 +160,7 @@
         return;
       }
       if (message.type === "address") address.textContent = message.url || "(none yet)";
+      else if (message.type === "step") showStep(message.step);
       else if (message.type === "note") say(message.text || "");
       else if (message.type === "end") {
         say("The sign-in has ended. Reloading…");

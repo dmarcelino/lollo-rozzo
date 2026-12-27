@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "3257da21bfc08b94590918ca0be4425c4421fd98"
+      "revision": "dde8d583ed491b17bbad3fc5f1c5ca0d8933399b"
     }
   },
   "boundaries": [
@@ -110,14 +110,14 @@
       "sources": [
         {
           "path": "lib/cloudflare.sh",
-          "line": 76,
-          "end_line": 91,
+          "line": 108,
+          "end_line": 124,
           "label": "cf_app_body: HttpOnly, SameSite=Lax"
         },
         {
           "path": "lolloctl",
-          "line": 172,
-          "end_line": 188,
+          "line": 196,
+          "end_line": 212,
           "label": "the lollo's own Access app (CF_LOLLO_AUD)"
         }
       ]
@@ -138,8 +138,8 @@
       "sources": [
         {
           "path": "lollo-common/src/lollo_common/auth.py",
-          "line": 66,
-          "end_line": 74,
+          "line": 90,
+          "end_line": 107,
           "label": "JWKS resolver"
         }
       ]
@@ -160,14 +160,14 @@
       "sources": [
         {
           "path": "lib/cloudflare.sh",
-          "line": 114,
-          "end_line": 129,
+          "line": 150,
+          "end_line": 165,
           "label": "lollo routes, /outlook/ included"
         },
         {
           "path": "lib/cloudflare.sh",
-          "line": 159,
-          "end_line": 174,
+          "line": 211,
+          "end_line": 226,
           "label": "cf_tunnel_configure"
         },
         {
@@ -200,8 +200,8 @@
         },
         {
           "path": "landing/src/lollo_landing/app.py",
-          "line": 152,
-          "end_line": 158,
+          "line": 198,
+          "end_line": 204,
           "label": "routes"
         }
       ]
@@ -222,14 +222,14 @@
       "sources": [
         {
           "path": "lib/README.md",
-          "line": 99,
-          "end_line": 99,
+          "line": 129,
+          "end_line": 129,
           "label": "shares the app-server's network namespace"
         },
         {
           "path": "outlook/src/lollo_outlook/app.py",
-          "line": 167,
-          "end_line": 176,
+          "line": 360,
+          "end_line": 370,
           "label": "/mcp: Host lollo-outlook, no Origin"
         }
       ]
@@ -300,7 +300,7 @@
       "id": "volume",
       "type": "database",
       "label": "outlook-data",
-      "sublabel": "session, policy, hosts, screening",
+      "sublabel": "sessions, policy, screening",
       "pos": [
         470,
         640
@@ -318,8 +318,8 @@
         },
         {
           "path": "outlook/src/lollo_outlook/tokens.py",
-          "line": 178,
-          "end_line": 200,
+          "line": 184,
+          "end_line": 206,
           "label": "sealed with OUTLOOK_SECRET"
         },
         {
@@ -334,13 +334,13 @@
       "id": "microsoft",
       "type": "external",
       "label": "Microsoft",
-      "sublabel": "Outlook REST v2.0 + sign-in",
+      "sublabel": "Outlook, SharePoint, sign-in",
       "pos": [
-        240,
+        215,
         640
       ],
       "size": [
-        130,
+        180,
         62
       ],
       "sources": [
@@ -414,8 +414,8 @@
         },
         {
           "path": "outlook/src/lollo_outlook/signin.py",
-          "line": 404,
-          "end_line": 460,
+          "line": 444,
+          "end_line": 547,
           "label": "sign-in and renewal over DevTools"
         }
       ]
@@ -476,12 +476,12 @@
     {
       "from": "outlook",
       "to": "volume",
-      "label": "sealed session"
+      "label": "sealed sessions"
     },
     {
       "from": "outlook",
       "to": "microsoft",
-      "label": "REST v2.0 + proxied sign-in, direct",
+      "label": "REST + proxied sign-in, direct",
       "variant": "security",
       "fromSide": "bottom",
       "toSide": "top"
@@ -513,11 +513,12 @@
       "title": "Boundaries that hold",
       "items": [
         "The Outlook page, its stream and the sign-in hosts need an Access JWT for the lollo's own application (CF_LOLLO_AUD); Lettuce's JWT is refused",
-        "Every tool checks the stored level, allowed recipients, self-events and shared mailboxes when it runs, so calling /mcp directly gains nothing",
+        "Every tool checks the stored level, allowed recipients, self-events, shared mailboxes and SharePoint sites when it runs, so calling /mcp directly gains nothing",
         "The token and cookies are sealed with OUTLOOK_SECRET, which lives only in this service's environment, on a volume nothing else mounts",
-        "The sign-in browser's only network is outlook-signin, and its only way out lollo-outlook's proxy: port 443 of Microsoft's hosts or one the person allowed, public addresses only",
+        "The sign-in browser's only network is outlook-signin, and its only way out lollo-outlook's proxy: port 443 of Microsoft's hosts, the person's two SharePoint hosts while it is on, or one the person allowed, public addresses only",
         "/mcp answers only Host lollo-outlook with no Origin; the tunnel routes only /outlook/ to it",
-        "Outlook is called directly (trust_env off), and lollo-outlook is in NO_PROXY, so pipelock never sees the token or the mail"
+        "Outlook and SharePoint are called directly (trust_env off), and lollo-outlook is in NO_PROXY, so pipelock never sees the token, the cookies or the mail",
+        "SharePoint is off until the person turns it on: GET only, only the sites they listed, its cookies in a sealed file of their own and sent only to the host that set them"
       ]
     },
     {
@@ -527,7 +528,8 @@
         "Screening (the person's switch) withholds a stranger's flagged email or invitation from every tool until the person releases it on the page. It is detection: an email written to pass it passes",
         "BFF and app-server share one network namespace; agents run as root in the app-server and can call /mcp",
         "The allowed recipients guard the account's identity, not what an agent reads within its level",
-        "Outlook REST v2.0 is retired and unsupported by Microsoft; a tenant can refuse a sign-in from a server. Sealing is not encryption against someone with the volume and stack.env"
+        "Outlook REST v2.0 is retired and unsupported by Microsoft; a tenant can refuse a sign-in from a server. Sealing is not encryption against someone with the volume and stack.env",
+        "SharePoint's read-only is this service's limit, not Microsoft's; names and the text in files are not screened, only pages are"
       ]
     },
     {

@@ -6206,7 +6206,7 @@ test_skills_ships_the_repo_skills() {
   local list
   list=$(tar -tf "$T/exec-stdin.log")
   for f in using-vault-secrets/SKILL.md using-vault-secrets/vault-run using-vault-secrets/vault-fill using-vault-secrets/vault-wait \
-    using-the-browser/SKILL.md using-the-browser/browser-screenshot; do
+    using-the-browser/SKILL.md using-the-browser/browser-screenshot using-sharepoint/SKILL.md using-sharepoint/sharepoint-save; do
     grep -qx "$f" <<<"$list" || fail "$f not shipped"
   done
   grep -qx "name: using-vault-secrets" "$ROOT/agent-skills/using-vault-secrets/SKILL.md" || fail "SKILL.md name mismatch"

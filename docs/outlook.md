@@ -1,7 +1,8 @@
 # Outlook
 
 Each stack can connect **one Outlook mailbox** for its agents: mail, calendar and
-tasks, plus read-only access to shared mailboxes. The person signs in to Outlook on
+tasks, plus read-only access to shared mailboxes and, if the person turns it on, to the
+SharePoint sites they list. The person signs in to Outlook on
 their Outlook page, in a browser that runs on the server and is shown on the page,
 and decides there exactly how far agents may go — read only, organise, draft,
 send — and who they may send to. It is opt-in, behind the `lollo-outlook` profile.
@@ -62,6 +63,7 @@ How it is built and wired, for developers: [outlook/README.md](../outlook/README
      them. Leave empty for no restriction.
    - **Shared mailboxes:** one address per line. Agents may *read* these mailboxes
      and never write to them.
+   - **SharePoint** has its own form, further down the page ([SharePoint](#sharepoint)).
 
 **What agents get of a message, event or task** is the text you would see when you open it. Text the sender hid is left out: white on white, a size of zero, comments, the description of an image. Text quoted from earlier mail and a forwarded message come apart from what the sender wrote. A very long part (over 12,000 characters) keeps its start and its end; the middle is left out, and the agent is told.
 
@@ -81,7 +83,42 @@ An email can be written to steer an agent that reads it. With **Screen mail befo
 - **A long list takes longer.** An email not yet checked after about a minute is listed as `pending`, without its subject; listing again a little later shows it. A list of up to 100 can send up to 100 emails to the model, which counts against its daily limit, and so does every further page: an agent that reads a long folder or search to its end can use up much of it. Once that limit is used up, new mail reaches agents `unscreened` until the next day: if people ask agents to read far back or through long searches, set the limit higher ([Running it](#running-it)).
 - **When the check fails** (the mail screen or its model is down, slow or over its daily limit), agents get the mail marked `unscreened`, and the page says how many in the last day. If a fixed check had already found something, a stranger's email is still withheld, and an email withheld earlier stays withheld.
 
-To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off. Disconnecting ends a sign-in under way and deletes the kept sign-in.
+### SharePoint
+Agents can also read pages and files on your company's SharePoint and on OneDrive, for example a document someone linked in an email. It is **off until you turn it on**, it is **read only**, and agents can read only the sites you list.
+
+> **Not yet tried on a real company's SharePoint.** This was built and tested against a made-up one. Parts of it may not work with yours.
+
+> **Ask your IT department first.** This uses your own sign-in, not an app your company approved, so its usual approval of apps doesn't see it. For a company account, get their agreement before you turn it on.
+
+1. Under **SharePoint** on the Outlook page, choose **readonly**, enter your company's address, only the name, such as `example.sharepoint.com`, and list the sites agents may read, one per line: `/sites/name`, `/teams/name`, or a OneDrive as `/personal/name`. You see these in the address when you open the site. Press **Save SharePoint**. You can list at most 50. A site covers the sites below it, and an empty list means none.
+2. The page connects SharePoint with the sign-in it already has, which takes up to a minute; reload to see how it ended. If Microsoft asks for you, press **Sign in to SharePoint**. SharePoint and OneDrive each show whether they are connected, and one can work without the other. A problem with SharePoint never disconnects your mail. If your company doesn't let you open its main SharePoint site, list a site you can open before you connect. If you leave a sign-in to SharePoint unfinished and close the page, it ends when your mail needs the sign-in browser.
+
+It doesn't work for a company that opens SharePoint through Microsoft Defender for Cloud Apps (an address ending in `.mcas.ms`). The page then says so.
+
+From then on, signing in to Outlook also connects SharePoint, right after your mailbox.
+
+#### Opening documents
+Give an agent a link, or let it find one in an email. It can open:
+- the document's own address, and the one your browser shows while the document is open;
+- links with `/:w:/r/`, `/:x:/r/` or the like in them.
+
+It can't open a **sharing link** (with `/:w:/s/`, `/:x:/g/` or the like, and a code at the end), because opening one could change who has access. Open the document yourself and give the agent the address from your browser.
+
+- **A site you didn't list.** The agent is refused and tells you which site it is. The page lists it under **Sites an agent asked for**, with **Add**. A link in anyone's email can make a site appear there, so add only one you know.
+- **Pages** come as the text you would see, without text that is hidden. A long page comes in numbered parts, and the agent is told how many, and when the page changed in between. A page too long to read to its end says so.
+- **Files** can be at most 8 MB. The agent saves a copy in its workspace; the original can't be changed from here.
+- **Nothing checks the text inside a file** before an agent reads it, whether screening is on or off. A document can hold text written to mislead an agent, also in a place you wouldn't see it.
+- **With screening on**, every part of a page an agent reads is checked like an email from a stranger. A flagged part is withheld, and listed under **Withheld from agents** as a SharePoint page, with its path. Names of sites, folders and files are not checked.
+
+#### Finding documents
+Agents can list your sites, a site's document libraries and a folder's files, and search by words in a name or text. A search covers only the sites you listed, and says nothing about matches anywhere else. Long lists are cut, and the agent is told.
+
+A file in a **site below another site** may be answered as not found, because its path doesn't show which site it belongs to. It opens once the agent has listed that lower site's libraries, so tell it which site that is. A page of that lower site always opens, and so does the address your browser shows while the document is open there.
+
+To stop, set SharePoint to **off** and save. This deletes the SharePoint sign-in from the server and keeps your address and list.
+
+### Disconnecting
+To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off. Disconnecting ends a sign-in under way and deletes the kept sign-in, SharePoint's included.
 
 ## Running it
 - **Turn it on:**
@@ -95,10 +132,11 @@ To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off. Di
   ```
   `add` does this for a new stack, and `profiles` prints, for each stack, whether it is registered or the entry to add by hand. `mcp` adds `{"name": "outlook", "transport": "http", "url": "http://lollo-outlook:8000/mcp"}` once per stack (`OUTLOOK_MCP_REGISTERED` in `stack.env`), so a person who removes it keeps it removed; `mcp <name> --force` adds it again. An HTTP entry with that exact URL counts as Outlook whatever its name; a different server named `outlook` is left alone, and nothing is added (it says so). It then restarts the stack's BFF alone so agents see it. With `lollo-outlook` dropped from the list, `up` and `profiles` remove the entry they registered; if that fails, the next `up` or `profiles` retries it.
 - **Mail screening** needs a model you choose; until you set one, people can't turn screening on. The profile also starts `lollo-mail-screen`, the one Gmail triggers uses, one per stack. Set `MAIL_SCREEN_URL`, `MAIL_SCREEN_MODEL`, the key and the daily limit as [Gmail triggers' guide](gmail-triggers.md#running-it) says; the limit counts Outlook and Gmail triggers apart. Every email and invitation an agent lists or reads then goes to that model, once for the same content: choose a provider you trust with that mail, or a model server on this host. The first `up` after the upgrade makes `SCREEN_TOKEN_OUTLOOK` in `stack.env` and recreates `lollo-outlook` and `lollo-mail-screen` once. Neither service logs a sender, a subject or text.
-- **Data:** the sealed sign-in (Outlook's token and the sign-in browser's Microsoft cookies), the policy, the sign-in hosts people allowed, and screening's settings, results and withheld items (with their senders and subjects, never their text) live in the Docker volume `lollo-<name>_outlook-data`, not under `stacks/<name>/`. `lolloctl backup` deliberately does **not** copy it: signing in again is cheap, and a backup should not carry a live mail credential. After a restore, the person signs in again, sets the policy again and turns screening on again. Signing in as another account deletes the first one's results, withheld items and releases.
+- **SharePoint** needs nothing from you: no profile, no setting, and no other address or container. Each person turns it on for their own stack, and the page tells them to ask the IT department first. Agents learn to use it from the `using-sharepoint` skill, which `lolloctl skills all` installs (`apply` and `self-upgrade` run it). The Outlook service reads SharePoint directly, never through pipelock. With screening on, each part of a page an agent reads counts against Outlook's daily limit.
+- **Data:** the sealed sign-in (Outlook's token and the sign-in browser's Microsoft cookies), SharePoint's own sealed cookies while it is on, the policy with the listed sites, the sign-in hosts people allowed, and screening's settings, results and withheld items (with their senders and subjects, never their text) live in the Docker volume `lollo-<name>_outlook-data`, not under `stacks/<name>/`. `lolloctl backup` deliberately does **not** copy it: signing in again is cheap, and a backup should not carry a live mail credential. After a restore, the person signs in again, sets the policy again and turns screening on again. Signing in as another account deletes the first one's results, withheld items and releases.
 - **The first `up` after the upgrade** from the earlier version, where people connected with a bookmark, makes `OUTLOOK_SIGNIN_SECRET`, starts the sign-in browser and recreates `lollo-outlook`. The connection from before reads as none: each person signs in once on the page. Their levels, recipients, shared mailboxes and screening settings stay as they were. The old bookmark does nothing any more; they can delete it.
 - **Removal:** `lolloctl remove <name>` deletes the volume, so removing a stack deletes its Outlook session and policy.
-- **Isolation:** the Outlook container has a read-only root filesystem, no capabilities, no host mounts, and only the stack's default network (to Microsoft), its internal `agents` network (where agents reach it) and the internal `outlook-signin` network, which it shares with the sign-in browser alone. Its volume is mounted by nothing else. The sign-in browser has no volume, the `outlook-signin` network only, Chromium's sandbox on and the browser engine's seccomp profile; its only way out is the Outlook service's proxy, which lets it reach port 443 of Microsoft's sign-in and Outlook hosts and the hosts people allowed, never a private address. With `lollo-pipelock`, agents' calls to the Outlook service bypass the proxy (`NO_PROXY`), and the service itself calls Microsoft directly, so pipelock never sees the token or the mail. `lolloctl check` refuses a stack where any of that is not true.
+- **Isolation:** the Outlook container has a read-only root filesystem, no capabilities, no host mounts, and only the stack's default network (to Microsoft), its internal `agents` network (where agents reach it) and the internal `outlook-signin` network, which it shares with the sign-in browser alone. Its volume is mounted by nothing else. The sign-in browser has no volume, the `outlook-signin` network only, Chromium's sandbox on and the browser engine's seccomp profile; its only way out is the Outlook service's proxy, which lets it reach port 443 of Microsoft's sign-in and Outlook hosts, the person's own two SharePoint hosts while they have SharePoint on, and the hosts people allowed, never a private address. With `lollo-pipelock`, agents' calls to the Outlook service bypass the proxy (`NO_PROXY`), and the service itself calls Microsoft directly, so pipelock never sees the token or the mail. `lolloctl check` refuses a stack where any of that is not true.
 
 ## Security model
 What the Outlook connection protects, and what it does not.
@@ -113,7 +151,23 @@ What the Outlook connection protects, and what it does not.
   keeps the sign-in browser's Microsoft cookies. Like a browser where you stay signed
   in, they can sign in to your other Microsoft 365 apps (Teams, OneDrive, SharePoint)
   as you, for as long as Microsoft accepts them. The service uses them only to renew
-  its Outlook access.
+  its Outlook access and, while you have SharePoint on, to connect SharePoint.
+- **SharePoint's read-only is ours, not Microsoft's.** With SharePoint on, the service
+  also keeps SharePoint's own cookies, sealed the same way. They could do whatever you can
+  do there, on every site you can open, writing and deleting included. The service only
+  ever reads, and only the sites you listed; someone who took the cookies would not be
+  held to that.
+- **Your company's approval of apps doesn't see this.** It acts as you in a browser, not
+  as an app your IT department can allow, limit or withdraw. For a company account, get
+  their agreement first. They can still end it, by signing you out everywhere or refusing
+  sign-ins from a server.
+- **Documents can mislead an agent.** Anyone who can edit a listed site, or a file on it,
+  can write text for an agent to read. Pages are screened when screening is on; the text
+  inside files never is. List only the sites an agent needs, and not one that outsiders
+  can write to.
+- **What an agent read, it has.** Agents have their own network access, so a listed site's
+  content can leave through an agent that was misled. Taking a site off the list stops
+  further reading, and brings nothing back.
 - **Sealing is not encryption against the admin.** It stops a copy of the volume from
   being read. Someone holding both the volume and the stack's `stack.env`, the server's
   admin for one, can unseal it.
@@ -140,7 +194,7 @@ What the Outlook connection protects, and what it does not.
   model will give other numbers. The level and the recipient list stay the limits, and
   no result relaxes them.
 - **What screening does not cover.** What is inside an attachment is not checked, only
-  its name and type. Mail an agent read before you turned screening on, or marked
+  its name and type. Nor is the text inside a SharePoint file, or the name of one. Mail an agent read before you turned screening on, or marked
   `unscreened`, has been read. An agent can ask you to release an item: look at the
   item in Outlook before you do.
 - **The sender check has not been tried on a real mailbox yet.** It follows Microsoft's

@@ -1,6 +1,7 @@
-"""Logging with a last line of defence: the access and refresh tokens are
-registered here and scrubbed from any log record that happens to contain one.
-Nothing is supposed to log a token; this catches mistakes, not design."""
+"""Logging with a last line of defence: the tokens and cookies of each kept session
+(Outlook's, SharePoint's) are registered here and scrubbed from any log record that
+happens to contain one. Nothing is supposed to log one; this catches mistakes, not
+design."""
 
 from __future__ import annotations
 
@@ -17,17 +18,20 @@ class SecretFilter(logging.Filter):
     def __init__(self) -> None:
         super().__init__()
         self._lock = threading.Lock()
+        self._of: dict[str, set[str]] = {}
         self._forms: list[str] = []
 
-    def protect(self, values: object) -> None:
-        """Replace the set of strings to scrub (the current tokens)."""
+    def protect(self, session: str, values: object) -> None:
+        """Replace the strings to scrub of one session, by its name (its current token
+        and cookies). Every other session's stay."""
         collected: set[str] = set()
         if isinstance(values, (list, tuple, set)):
             for value in values:
                 if isinstance(value, str) and len(value) >= MIN_REDACT_LENGTH:
                     collected.add(value)
         with self._lock:
-            self._forms = sorted(collected, key=len, reverse=True)
+            self._of[session] = collected
+            self._forms = sorted(set().union(*self._of.values()), key=len, reverse=True)
 
     def filter(self, record: logging.LogRecord) -> bool:
         with self._lock:

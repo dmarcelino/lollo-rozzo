@@ -3,7 +3,7 @@
 # outlook/, browser/, notifications/, mini-apps/, mail-screen/) or the document tools (doc-tools/). They run in a container built from the image's
 # `test` stage, so the host needs only Docker.
 # agent-skills/ is mounted for the vault's helper tests (vault-run, vault-fill,
-# vault-wait) and the browser's (browser-screenshot), and agent-skills/mini-apps/
+# vault-wait), the browser's (browser-screenshot) and Outlook's (sharepoint-save), and agent-skills/mini-apps/
 # for Mini Apps' check that the skill's example gives no save warnings. For landing,
 # the lollo executor's tests (landing/executor/) also run in a Node image,
 # unless pytest arguments narrow the run. Node 22's --test takes files or globs, not a
@@ -20,7 +20,9 @@
 # browser/engine/tests/run.sh, also runs, unless pytest arguments narrow the run;
 # it needs Docker on Linux with unprivileged user namespaces (browser/README.md).
 # For outlook, the sign-in browser's image script, outlook/signin/tests/run.sh,
-# also runs, unless pytest arguments narrow the run; it needs the same.
+# also runs, unless pytest arguments narrow the run; it needs the same. Then
+# outlook/tests/memory_downloads.py runs too: ten SharePoint downloads at once, in a
+# container with the service's own memory limit (compose/outlook.yml).
 #   tests/run-sidecar.sh <dir> [pytest args...]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -41,7 +43,7 @@ docker build -q --target test --build-context "lollo-common=$ROOT/lollo-common" 
   -t "$image" "$context" >/dev/null
 
 mounts=()
-if [[ $dir == vault || $dir == browser ]]; then
+if [[ $dir == vault || $dir == browser || $dir == outlook ]]; then
   mounts+=(-v "$ROOT/agent-skills:/agent-skills:ro")
 fi
 if [[ $dir == mini-apps ]]; then
@@ -79,5 +81,6 @@ if [[ $dir == browser && $# -eq 0 ]]; then
 fi
 
 if [[ $dir == outlook && $# -eq 0 ]]; then
+  docker run --rm --network none --memory 256m --memory-swap 256m "$image" python -m tests.memory_downloads
   "$ROOT/outlook/signin/tests/run.sh"
 fi

@@ -1,4 +1,4 @@
-"""Encrypt the stored Outlook session at rest.
+"""Encrypt the stored Outlook session, and SharePoint's (sharepoint_session.py), at rest.
 
 The session (the bearer token, the sign-in browser's Microsoft cookies and the
 account) is sealed with
@@ -64,15 +64,16 @@ def derive_key(secret: str, salt: bytes) -> bytes:
     )
 
 
-def seal(key: bytes, plaintext: bytes) -> bytes:
+def seal(key: bytes, plaintext: bytes, kind: bytes | None = None) -> bytes:
+    """`kind` names what is sealed: one kind of file never opens as another."""
     nonce = os.urandom(NONCE_BYTES)
-    return nonce + AESGCM(key).encrypt(nonce, plaintext, _AAD)
+    return nonce + AESGCM(key).encrypt(nonce, plaintext, kind or _AAD)
 
 
-def open_sealed(key: bytes, blob: bytes) -> bytes:
+def open_sealed(key: bytes, blob: bytes, kind: bytes | None = None) -> bytes:
     if len(blob) < NONCE_BYTES + 16:
         raise CryptoError("ciphertext too short")
     try:
-        return AESGCM(key).decrypt(blob[:NONCE_BYTES], blob[NONCE_BYTES:], _AAD)
+        return AESGCM(key).decrypt(blob[:NONCE_BYTES], blob[NONCE_BYTES:], kind or _AAD)
     except InvalidTag as error:
         raise CryptoError("wrong key or tampered data") from error

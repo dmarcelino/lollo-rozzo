@@ -3,6 +3,10 @@ D4): Microsoft's fixed list, the hosts the person allowed on the page, kept in
 /data/signin-hosts.json apart from the policy, and the hosts the proxy refused
 during the current sign-in, kept in memory for the page.
 
+SharePoint's hosts are apart (openspec sharepoint-read-only, D4): the person's two, by
+their exact names, and only while SharePoint is on. No other name under sharepoint.com
+is ever reached, not even one allowed by hand.
+
 Only the page changes the person's list. No MCP tool shows or changes it.
 """
 
@@ -41,6 +45,7 @@ FIXED = (
     "static.microsoft",
     "mcas.ms",
 )
+SHAREPOINT_DOMAINS = ("sharepoint.com",)
 HOST = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
 MAX_ALLOWED = 50
 MAX_REFUSED = 30
@@ -63,6 +68,11 @@ class SigninHosts:
         self._path = path
         self._allowed: list[str] = self._load()
         self._refused: OrderedDict[str, None] = OrderedDict()
+        self._sharepoint: frozenset[str] = frozenset()
+
+    def use_sharepoint(self, hosts: tuple[str, ...]) -> None:
+        """The person's SharePoint hosts; none while SharePoint is off."""
+        self._sharepoint = frozenset(hosts)
 
     def _load(self) -> list[str]:
         try:
@@ -84,14 +94,17 @@ class SigninHosts:
 
     def allows(self, host: str) -> bool:
         host = normalize(host)
+        if under(host, SHAREPOINT_DOMAINS):
+            return host in self._sharepoint
         return bool(HOST.fullmatch(host)) and (under(host, FIXED) or under(host, self._allowed))
 
     def allowed(self) -> list[str]:
         return list(self._allowed)
 
     def refused(self) -> list[str]:
-        """Hosts refused since the current sign-in started, not since allowed."""
-        return [h for h in self._refused if not self.allows(h)]
+        """Hosts refused since the current sign-in started, not since allowed, that the
+        person can allow."""
+        return [h for h in self._refused if not self.allows(h) and not under(h, SHAREPOINT_DOMAINS)]
 
     def note_refused(self, host: str) -> None:
         host = normalize(host)
@@ -109,6 +122,8 @@ class SigninHosts:
         host = normalize(host)
         if not HOST.fullmatch(host):
             raise HostError("That is not a host name.")
+        if under(host, SHAREPOINT_DOMAINS):
+            raise HostError("SharePoint is turned on in its own section, with your SharePoint address.")
         if under(host, FIXED) or host in self._allowed:
             return host
         if len(self._allowed) >= MAX_ALLOWED:

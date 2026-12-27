@@ -28,7 +28,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-lollo_outlook = ["templates/*.html", "static/*", "NOTICE-outlook-access.txt"]
+lollo_outlook = ["templates/*.html", "static/*", "NOTICE-outlook-access.txt", "NOTICE-sharepoint-access.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

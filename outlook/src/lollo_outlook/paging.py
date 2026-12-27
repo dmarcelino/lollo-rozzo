@@ -1,10 +1,11 @@
-"""The cursors a mail list or search gives for its next page (openspec
-outlook-mail-cursor-paging).
+"""The cursors a mail list or search, or a SharePoint search, gives for its next page
+(openspec outlook-mail-cursor-paging, sharepoint-read-only D8).
 
 Outlook answers a page with a link to the next one, which holds the query, the range
 and the mailbox. An agent gets a random id instead, and the link stays here: in memory
 only, for an hour at most, never logged. A cursor continues the call it came from, for
-the tool, the connection and the screening switch it was made with.
+the tool, the connection and the screening switch it was made with. SharePoint has no
+link: its next page is a row to start from, kept here so that no agent chooses one.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ class Page:
     call: dict[str, Any] = field(repr=False)
     # The links followed to get here.
     followed: frozenset[str] = field(default=frozenset(), repr=False)
+    # SharePoint: the first row of the page, instead of a link.
+    start: int = 0
 
 
 class PageStore:

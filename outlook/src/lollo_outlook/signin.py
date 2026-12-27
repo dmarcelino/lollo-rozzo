@@ -17,8 +17,16 @@ NOTICE-outlook-access.txt), which learned them on real tenants.
   50 seconds in all, and then the person must sign in again.
 
 One at a time. A tool call that needs a renewal while the person is signing in is
-answered at once; calls that need one at the same time share it. Nothing here logs
-a token, a cookie, a URL's path or what the person types.
+answered at once; one that needs it while another service is renewed waits its turn;
+calls that need the same one share it.
+
+With SharePoint on (openspec sharepoint-read-only, D4), a sign-in goes on to open the
+person's two SharePoint hosts once Outlook is stored, and SharePoint has renewals of its
+own. What it got is confirmed and kept by the `SharePoint` this is given
+(sharepoint_session.py). Each service has its own mark for "Microsoft asked for the
+person", so one never takes the other down.
+
+Nothing here logs a token, a cookie, a URL's path or what the person types.
 """
 
 from __future__ import annotations
@@ -29,16 +37,25 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable
-from typing import Any
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import InvalidStatus, WebSocketException
 
-from .signinhosts import SigninHosts, under
-from .tokens import ConnectError, LostAccess, Session, SessionStore, SignInAgain, session_from_capture
+from .signinhosts import SHAREPOINT_DOMAINS, SigninHosts, under
+from .tokens import (
+    ConnectError,
+    LostAccess,
+    Session,
+    SessionStore,
+    SignInAgain,
+    is_sign_in_cookie,
+    session_from_capture,
+)
 
 log = logging.getLogger("lollo_outlook.signin")
 
@@ -52,7 +69,14 @@ CALL_SECONDS = 15.0
 # How long a page may say nothing before the next of MAIL_URLS is tried.
 SETTLE_SECONDS = 6.0
 AFTER_SIGNIN_SECONDS = 8.0
+# A sign-in at SharePoint's step whose picture nobody has open for this long gives way to
+# a renewal mail needs. Longer than the page takes to load, or to load again.
+UNWATCHED_SECONDS = 30.0
 HOLD_POLL_SECONDS = 2.0
+# How often a renewal looks whether its turn has come, and SharePoint's step whether the
+# page is back.
+TURN_POLL_SECONDS = 0.1
+STEP_POLL_SECONDS = 0.5
 MAX_MESSAGE = 32 * 2**20
 MAX_TRACKED = 2000
 
@@ -99,6 +123,23 @@ NOT_RUNNING = (
 SIGNING_IN = "The person is signing in to Outlook on the Outlook page; try again in a few minutes."
 SIGN_IN_AGAIN = "The saved sign-in has expired; sign in again on the Outlook page."
 BUSY = "The sign-in browser is busy; try again in a minute."
+# What the lock is held for: the person's sign-in, or the renewal of a service.
+PERSON, OUTLOOK, SHAREPOINT = "person", "outlook", "sharepoint"
+# SharePoint, as the page and the tools say it. The page opened on each host is the one
+# sharepoint-access opens (MIT; NOTICE-sharepoint-access.txt).
+SHAREPOINT_START = "https://{host}/_layouts/15/sharepoint.aspx"
+SHAREPOINT_COOKIE = "FedAuth"
+SHAREPOINT_AGAIN = "Microsoft asks for you: sign in to SharePoint on the Outlook page."
+SHAREPOINT_SLOW = "SharePoint did not open in time."
+SHAREPOINT_ELSEWHERE = "SharePoint did not open: Microsoft showed another page."
+SHAREPOINT_CANCELLED = "The sign-in to SharePoint was cancelled."
+SHAREPOINT_LEFT = "The sign-in to SharePoint ended: nobody had it open, and your mail needed the sign-in browser."
+SHAREPOINT_DEFENDER = (
+    "Your company opens SharePoint through Microsoft Defender for Cloud Apps, which isn't supported here."
+)
+# Microsoft's apps, where an account without SharePoint or OneDrive may end up: no
+# sign-in page, so nothing there is waited for.
+MICROSOFT_APPS = ("office.com", "office365.com", "office.net", "cloud.microsoft", "static.microsoft")
 # The supervisor answers 409 while it is still stopping the last run's Chromium
 # (up to 10 s after its SIGKILL): opening is retried for this long.
 BUSY_SECONDS = 15.0
@@ -133,7 +174,10 @@ def bearer(headers: Any) -> str:
 
 
 def kept_cookie(domain: str, allowed: list[str]) -> bool:
+    """The cookies kept in session.enc: never SharePoint's, which have a file of their own."""
     d = domain.lower().lstrip(".")
+    if under(d, SHAREPOINT_DOMAINS):
+        return False
     return under(d, COOKIE_DOMAINS) or under(d, allowed)
 
 
@@ -160,6 +204,31 @@ def refused_host(host: str) -> str:
 
 class SigninError(Exception):
     """A sign-in or renewal that ended without a token; the message is for the person."""
+
+
+class NeedsPerson(SigninError):
+    """Microsoft asked for the person, or answered as someone else: trying again
+    without them does not help."""
+
+
+class SharePoint(Protocol):
+    """What SharePoint's step needs from the rest (sharepoint_session.py)."""
+
+    @property
+    def hosts(self) -> tuple[str, ...]:
+        """The person's two hosts, the sites' first; none while SharePoint is off."""
+
+    def cookies(self, host: str) -> tuple[dict[str, Any], ...] | None: ...
+
+    async def confirm(self, host: str, cookies: list[dict[str, Any]]) -> None:
+        """SigninError unless the host answers these cookies as the connected account."""
+
+    def keep(self, connection: int, host: str, cookies: list[dict[str, Any]]) -> None:
+        """Store them; LostAccess when the connection or the hosts changed meanwhile."""
+
+    def opening(self, hosts: tuple[str, ...]) -> None: ...
+
+    def note(self, host: str, why: str) -> None: ...
 
 
 class Browser:
@@ -287,7 +356,25 @@ class Run:
         self._bearers: dict[tuple[str | None, str], str] = {}
         self.changed = asyncio.Event()
         self.ended = False
+        # The hosts of the service being opened: another host is a sign-in page.
+        self.home: frozenset[str] = OUTLOOK_HOSTS
+        self._viewers = 0
+        self._left = time.monotonic()  # when the last viewer left; until one came, the start
         browser.listen(self._on_event)
+
+    @contextmanager
+    def watched(self) -> Iterator[None]:
+        """While someone has the picture open (stream.py)."""
+        self._viewers += 1
+        try:
+            yield
+        finally:
+            self._viewers -= 1
+            self._left = time.monotonic()
+
+    def unwatched_for(self) -> float:
+        """For how many seconds nobody has had the picture open."""
+        return 0.0 if self._viewers else time.monotonic() - self._left
 
     @property
     def page(self) -> str | None:
@@ -398,12 +485,27 @@ class Run:
         page = await self.wait_page()
         await self.browser.call("Page.navigate", {"url": url}, page)
 
+    def leave_for(self, home: frozenset[str]) -> None:
+        """The next navigation opens another service: what the page showed says nothing
+        about it."""
+        self.home = home
+        if self.page is not None:
+            self.urls[self.page] = ""
+
+    def at_home(self) -> bool:
+        """Whether the page shown is one of the service being opened."""
+        try:
+            host = urlsplit(self.url).hostname
+        except ValueError:
+            return False
+        return host in self.home and not SIGNIN_URL.search(self.url)
+
     def off_site(self) -> str:
-        """The host of the page shown when it is neither Outlook's nor Microsoft's own
-        sign-in (a company's sign-in site, say), else ''."""
+        """The host of the page shown when it is neither the service's being opened nor
+        Microsoft's own sign-in (a company's sign-in site, say), else ''."""
         parts = urlsplit(self.url)
         host = (parts.hostname or "").lower()
-        if parts.scheme not in ("http", "https") or not host or host in OUTLOOK_HOSTS or SIGNIN_URL.search(self.url):
+        if parts.scheme not in ("http", "https") or not host or host in self.home or SIGNIN_URL.search(self.url):
             return ""
         return host
 
@@ -420,12 +522,16 @@ class Run:
             return False
         return (answer.get("result") or {}).get("value") is True
 
+    async def cookies(self) -> list[dict[str, Any]]:
+        """Every cookie the browser holds."""
+        cookies = (await self.browser.call("Storage.getCookies")).get("cookies") or []
+        return [c for c in cookies if isinstance(c, dict)]
+
     async def session(self, token: str) -> Session:
         """The token and the kept cookies as a Session; ConnectError when the token is
         not a usable Outlook one."""
-        cookies = (await self.browser.call("Storage.getCookies")).get("cookies") or []
         allowed = self._hosts.allowed()
-        kept = [c for c in cookies if isinstance(c, dict) and kept_cookie(str(c.get("domain") or ""), allowed)]
+        kept = [c for c in await self.cookies() if kept_cookie(str(c.get("domain") or ""), allowed)]
         return session_from_capture(token, kept)
 
     async def next_token(self, until: float) -> str:
@@ -458,15 +564,40 @@ class Signin:
         self._on_connected = on_connected
         self._secret = secret
         self._open = opener or (lambda purpose: Browser.open(url, secret, purpose))
+        self._sharepoint: SharePoint | None = None
+        # One Chromium: whoever drives it holds the lock, and _holder says for what.
         self._lock = asyncio.Lock()
-        self._renewal: tuple[int, asyncio.Task[None]] | None = None
+        self._holder = ""
+        self._person_waits = False
+        # Per service, the renewal under way: its connection, the host it is for
+        # (SharePoint's has two) and its task.
+        self._renewals: dict[str, tuple[int, str, asyncio.Task[None]]] = {}
         self.run: Run | None = None
         self._task: asyncio.Task[None] | None = None
         self.outcome = ""  # what the last sign-in ended with, for the page
+        self._step = OUTLOOK  # which service a sign-in is opening
         self.agent = ""
-        # The connection whose renewal Microsoft refused (it asked for the person):
-        # later calls answer at once instead of starting Chromium again each time.
-        self.expired: int | None = None
+        # The connection whose renewal Microsoft refused (it asked for the person), for
+        # Outlook and for each SharePoint host: later calls answer at once instead of
+        # starting Chromium again each time.
+        self._refused: dict[str, int] = {}
+
+    @property
+    def step(self) -> str:
+        """Which service the sign-in under way is opening."""
+        return self._step if self.signing_in else ""
+
+    def use_sharepoint(self, sharepoint: SharePoint) -> None:
+        self._sharepoint = sharepoint
+
+    @property
+    def expired(self) -> int | None:
+        """The connection whose Outlook renewal Microsoft refused."""
+        return self._refused.get(OUTLOOK)
+
+    def asks_person(self, host: str) -> bool:
+        """Whether Microsoft refused to renew this SharePoint host without the person."""
+        return self._refused.get(host) == self._store.connection
 
     @property
     def available(self) -> bool:
@@ -475,10 +606,6 @@ class Signin:
     @property
     def signing_in(self) -> bool:
         return self.run is not None and self.run.purpose == "signin" and not self.run.ended
-
-    @property
-    def renewing(self) -> bool:
-        return self._renewal is not None and not self._renewal[1].done()
 
     async def _start(self, purpose: str) -> Run:
         browser = await self._open(purpose)
@@ -494,34 +621,59 @@ class Signin:
 
     # -- sign-in, with the person --------------------------------------------
 
-    async def begin(self) -> Run:
+    async def begin(self, service: str = OUTLOOK) -> Run:
         """Start a sign-in for the page; SigninError when one can't start. A renewal
-        under way is waited for."""
+        under way is waited for. For SharePoint alone it starts from the kept sign-in."""
         if not self.available:
             raise SigninError("The sign-in browser isn't set up on this stack yet. Ask whoever runs your Lettuce to run lolloctl up.")
         if self.signing_in:
             assert self.run is not None
             return self.run
+        if service == SHAREPOINT and self._store.session is None:
+            raise SigninError("Sign in to Outlook first.")
+        self._person_waits = True
         try:
             await asyncio.wait_for(self._lock.acquire(), RENEW_SECONDS + 10)
         except TimeoutError:
             raise SigninError("Outlook is busy; try again in a minute.") from None
+        finally:
+            self._person_waits = False
+        self._holder = PERSON
         try:
             self._hosts.forget_refused()
             run = await self._start("signin")
+            if service == SHAREPOINT:
+                try:
+                    await self._use_kept_sign_in(run)
+                except BaseException:
+                    await run.browser.close()
+                    raise
         except BaseException:
-            self._lock.release()
+            self._release()
             raise
         self.run = run
         self.outcome = ""
-        self._task = asyncio.create_task(self._sign_in(run))
+        self._step = service
+        self._task = asyncio.create_task(self._sign_in(run, service))
         # Cleanup runs however the task ends, even cancelled before it started.
         self._task.add_done_callback(lambda task: self._after_sign_in(run, task))
         log.info("a sign-in started")
         return run
 
-    async def _sign_in(self, run: Run) -> None:
+    def _release(self) -> None:
+        self._holder = ""
+        self._lock.release()
+
+    async def _sign_in(self, run: Run, service: str) -> None:
         until = time.monotonic() + SIGNIN_SECONDS
+        if service == OUTLOOK:
+            await self._sign_in_outlook(run, until)
+        else:
+            self.outcome = "connected"  # SharePoint's own words are on its hosts
+        if self.outcome == "connected":
+            await self._sign_in_sharepoint(run, until)
+
+    async def _sign_in_outlook(self, run: Run, until: float) -> None:
         try:
             session = await self._capture(run, until, hold=True)
             self._on_connected(session)
@@ -544,7 +696,7 @@ class Signin:
         run.ended = True
         run.changed.set()
         asyncio.ensure_future(run.browser.close())
-        self._lock.release()
+        self._release()
 
     async def cancel(self) -> None:
         if self._task is not None and not self._task.done():
@@ -608,18 +760,153 @@ class Signin:
                 run.refuse_token()
         return None
 
+    # -- SharePoint, after Outlook or alone -----------------------------------
+
+    async def _use_kept_sign_in(self, run: Run) -> None:
+        """Microsoft's sign-in cookies, and never SharePoint's own old ones, so that a
+        SharePoint cookie seen afterwards is a new one."""
+        session = self._store.session
+        kept = tuple(c for c in session.cookies if is_sign_in_cookie(c)) if session else ()
+        await run.browser.call("Storage.setCookies", {"cookies": _settable(kept)})
+
+    async def _sign_in_sharepoint(self, run: Run, until: float) -> None:
+        """SharePoint's step of a sign-in. Whatever happens here, Outlook stays as it is.
+        Nothing is stored before the step is over, so that Cancel stores nothing."""
+        sharepoint, session = self._sharepoint, self._store.session
+        hosts = sharepoint.hosts if sharepoint is not None else ()
+        if sharepoint is None or session is None or not hosts:
+            return
+        connection = self._store.connection
+        self._step = SHAREPOINT
+        sharepoint.opening(hosts)
+        got: list[tuple[str, list[dict[str, Any]]]] = []
+        failed: dict[str, SigninError] = {}
+        try:
+            await self._open_hosts(
+                run, hosts, until, True, SigninError(SHAREPOINT_SLOW), lambda h, c: got.append((h, c)), failed
+            )
+            for host, cookies in got:
+                try:
+                    self._keep(connection, session, host, cookies)
+                except LostAccess as error:
+                    failed[host] = SigninError(str(error))
+        except asyncio.CancelledError:
+            for host in hosts:
+                failed[host] = SigninError(SHAREPOINT_CANCELLED)
+            raise
+        except Exception as error:  # a bug here must not read as Outlook's
+            log.error("SharePoint's sign-in failed: %s", type(error).__name__)
+            for host in hosts:
+                failed.setdefault(host, SigninError("The sign-in to SharePoint failed."))
+        finally:
+            sharepoint.opening(())
+            for host, error in failed.items():
+                sharepoint.note(host, str(error))
+            log.info("a sign-in connected %d of %d SharePoint hosts", len(hosts) - len(failed), len(hosts))
+
+    def _keep(self, connection: int, session: Session, host: str, cookies: list[dict[str, Any]]) -> None:
+        """Store what a host gave, and the sign-in cookies it refreshed, for the
+        connection and the account the run started from."""
+        assert self._sharepoint is not None
+        self._sharepoint.keep(connection, host, cookies)
+        self._refused.pop(host, None)
+        self._store.refresh_sign_in(connection, session.oid, session.tid, cookies)
+
+    async def _open_hosts(
+        self,
+        run: Run,
+        hosts: tuple[str, ...],
+        until: float,
+        hold: bool,
+        slow: SigninError,
+        got: Callable[[str, list[dict[str, Any]]], None],
+        failed: dict[str, SigninError],
+    ) -> None:
+        """Open each host in turn. `got` gets a host and the browser's cookies once the
+        host answered them as the connected account; `failed` why another did not. `slow`
+        is what running out of time means."""
+        assert self._sharepoint is not None
+        for host in hosts:
+            try:
+                cookies = await self._host_cookies(run, host, until, hold)
+                await self._sharepoint.confirm(host, cookies)
+                got(host, cookies)
+            except TimeoutError:
+                # The first host may have used up the second one's time.
+                failed[host] = slow if host == hosts[0] else SigninError(str(slow))
+            except SigninError as error:
+                failed[host] = error
+            except LostAccess as error:
+                failed[host] = SigninError(str(error))
+
+    async def _host_cookies(self, run: Run, host: str, until: float, hold: bool) -> list[dict[str, Any]]:
+        """The browser's cookies once the page is back on the host with its session cookie.
+        With hold (a sign-in) a form is waited for; without (a renewal) it ends there."""
+        run.leave_for(frozenset({host}))
+        try:
+            await run.navigate(SHAREPOINT_START.format(host=host))
+        except SigninError:
+            pass  # the page says what came of it
+        settle = time.monotonic() + SETTLE_SECONDS
+        quiet = 0.0  # since when the page is neither SharePoint's nor a sign-in
+        while True:
+            if run.browser.closed.done():
+                raise SigninError("The sign-in browser closed.")
+            if run.at_home():
+                cookies = await run.cookies()
+                if any(c.get("name") == SHAREPOINT_COOKIE and covers(str(c.get("domain") or ""), host) for c in cookies):
+                    return cookies
+            now = time.monotonic()
+            if now >= until:
+                raise TimeoutError
+            # Microsoft signs in through pages of its own that send themselves on: a form
+            # is one only if it stays.
+            if now >= settle:
+                off_site = run.off_site()
+                if off_site == f"{host}.mcas.ms":  # not a sign-in page: nothing there to wait for
+                    raise SigninError(SHAREPOINT_DEFENDER)
+                if (off_site and not under(off_site, MICROSOFT_APPS)) or await run.on_sign_in():
+                    if not hold:
+                        raise NeedsPerson(SHAREPOINT_AGAIN)
+                    if off_site and off_site in self._hosts.refused():
+                        raise SigninError(refused_host(off_site))
+                    quiet = 0.0
+                else:
+                    quiet = quiet or now
+                    if now - quiet >= AFTER_SIGNIN_SECONDS:
+                        raise SigninError(SHAREPOINT_ELSEWHERE)
+            await asyncio.sleep(min(STEP_POLL_SECONDS, max(0.01, until - now)))
+
     # -- renewal, without the person -----------------------------------------
 
-    async def renew(self, connection: int) -> None:
-        """Renew the token of `connection`, sharing a renewal under way. LostAccess
-        when it can't: the person signs in again."""
-        if self.signing_in:
-            raise LostAccess(SIGNING_IN)
-        if self.expired == connection:
-            raise SignInAgain(SIGN_IN_AGAIN)
-        if self._renewal is None or self._renewal[0] != connection or self._renewal[1].done():
-            self._renewal = (connection, asyncio.create_task(self._renew_within(connection)))
-        task = self._renewal[1]
+    async def _in_turn(self, service: str, work: Callable[[float, bool], Awaitable[None]]) -> None:
+        """Run a renewal once the browser is free, all within RENEW_TOTAL_SECONDS. The
+        person's sign-in is not waited for: LostAccess at once. `work` gets when it must
+        end (monotonic), and whether waiting took a part of its time: then running out
+        of it says nothing about Microsoft, and is "busy"."""
+        end = time.monotonic() + RENEW_TOTAL_SECONDS
+        waited = False
+        while True:
+            if self.signing_in or self._person_waits or self._holder == PERSON:
+                raise LostAccess(SIGNING_IN)
+            if not self._lock.locked():
+                break
+            if time.monotonic() >= end:
+                raise LostAccess(BUSY)
+            waited = True
+            await asyncio.sleep(TURN_POLL_SECONDS)
+        async with self._lock:
+            self._holder = service
+            try:
+                await asyncio.wait_for(work(end, waited), max(0.01, end - time.monotonic()))
+            except TimeoutError:
+                log.info("a renewal ended at its cap of %ds", RENEW_TOTAL_SECONDS)
+                raise (LostAccess(BUSY) if waited else SignInAgain(SIGN_IN_AGAIN)) from None
+            finally:
+                self._holder = ""
+
+    async def _shared(self, task: asyncio.Task[None]) -> None:
+        """Wait for a renewal other calls may wait for too."""
         try:
             await asyncio.shield(task)
         except asyncio.CancelledError:
@@ -627,36 +914,64 @@ class Signin:
                 raise LostAccess("not connected") from None
             raise
 
-    async def _renew_within(self, connection: int) -> None:
+    def _under_way(self, service: str, connection: int) -> tuple[str, asyncio.Task[None]] | None:
+        """The renewal of this service and connection that is running, and its host."""
+        found = self._renewals.get(service)
+        if found is None or found[0] != connection or found[2].done():
+            return None
+        return found[1], found[2]
+
+    def _begin_renewal(self, service: str, connection: int, host: str, work: Awaitable[None]) -> asyncio.Task[None]:
+        task = asyncio.ensure_future(work)
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())  # seen, also when no call waits
+        self._renewals[service] = (connection, host, task)
+        return task
+
+    async def renew(self, connection: int) -> None:
+        """Renew the token of `connection`, sharing a renewal under way. LostAccess
+        when it can't: the person signs in again."""
+        if self.signing_in:
+            if self.expired == connection or not self._left_open():
+                raise LostAccess(SIGNING_IN)
+            await self._end_left_open()
+        if self.expired == connection:
+            raise SignInAgain(SIGN_IN_AGAIN)
+        running = self._under_way(OUTLOOK, connection)
+        task = running[1] if running else self._begin_renewal(OUTLOOK, connection, "", self._renew_outlook(connection))
+        await self._shared(task)
+
+    def _left_open(self) -> bool:
+        """Whether the sign-in under way is only SharePoint's by now, and nobody looks at it."""
+        return self._step == SHAREPOINT and self.run is not None and self.run.unwatched_for() >= UNWATCHED_SECONDS
+
+    async def _end_left_open(self) -> None:
+        log.info("a sign-in to SharePoint that nobody watched gave way to Outlook")
+        await self.cancel()
+        for host in self._sharepoint.hosts if self._sharepoint is not None else ():
+            self._sharepoint.note(host, SHAREPOINT_LEFT)
+
+    async def _renew_outlook(self, connection: int) -> None:
         try:
-            await asyncio.wait_for(self._renew(connection), RENEW_TOTAL_SECONDS)
-        except TimeoutError:
-            log.info("a renewal ended at its cap of %ds", RENEW_TOTAL_SECONDS)
-            self.expired = connection
-            raise SignInAgain(SIGN_IN_AGAIN) from None
+            await self._in_turn(OUTLOOK, lambda end, waited: self._renew(connection, end, waited))
         except SignInAgain:
-            self.expired = connection
+            self._refused[OUTLOOK] = connection
             raise
 
-    async def _renew(self, connection: int) -> None:
+    async def _renew(self, connection: int, end: float, waited: bool) -> None:
         session = self._store.session
         if session is None or connection != self._store.connection:
             raise LostAccess("the connection changed; try again")
         if not self.available:
             raise LostAccess(NOT_RUNNING)
-        if self._lock.locked():
-            raise LostAccess(SIGNING_IN)
-        async with self._lock:
-            started = time.monotonic()
-            try:
-                run = await self._start("renew")
-            except SigninError as error:
-                raise LostAccess(str(error)) from None
-            self.run = run
+        started = time.monotonic()
+        async with self._renewal_run() as run:
+            until, short = _until(end)
             try:
                 await run.browser.call("Storage.setCookies", {"cookies": _settable(session.cookies)})
-                renewed = await self._capture(run, time.monotonic() + RENEW_SECONDS, hold=False)
+                renewed = await self._capture(run, until, hold=False)
             except TimeoutError:
+                if waited and short:
+                    raise LostAccess(BUSY) from None
                 log.info("a renewal found no token in %ds", RENEW_SECONDS)
                 raise SignInAgain(SIGN_IN_AGAIN) from None
             except SigninError as error:
@@ -664,22 +979,153 @@ class Signin:
                 if str(error) == SIGN_IN_AGAIN:
                     raise SignInAgain(SIGN_IN_AGAIN) from None
                 raise LostAccess(str(error)) from None
-            finally:
-                run.ended = True
-                await run.browser.close()
-                self.run = None
-            self._store.apply_renewal(connection, renewed)
-            log.info("the token was renewed in %ds", time.monotonic() - started)
+        self._store.apply_renewal(connection, renewed)
+        log.info("the token was renewed in %ds", time.monotonic() - started)
+
+    @asynccontextmanager
+    async def _renewal_run(self) -> AsyncIterator[Run]:
+        """A browser for one renewal, closed at its end."""
+        try:
+            run = await self._start("renew")
+        except SigninError as error:
+            raise LostAccess(str(error)) from None
+        self.run = run
+        try:
+            yield run
+        finally:
+            run.ended = True
+            await run.browser.close()
+            self.run = None
+
+    async def renew_sharepoint(self, host: str, connection: int, used: Any) -> None:
+        """Renew SharePoint for a call that `host` refused with the cookies `used`,
+        sharing a renewal under way. LostAccess when it can't."""
+        assert self._sharepoint is not None
+        while self._sharepoint.cookies(host) is used:
+            if self.signing_in:
+                raise LostAccess(SIGNING_IN)
+            if self._refused.get(host) == connection:
+                raise SignInAgain(SHAREPOINT_AGAIN)
+            running = self._under_way(SHAREPOINT, connection)
+            if running is None or running[0] == host:
+                task = running[1] if running else self._begin_renewal(
+                    SHAREPOINT, connection, host, self._renew_hosts(connection, host)
+                )
+                await self._shared(task)
+                return
+            try:
+                await self._shared(running[1])  # the other host's, which may renew this one too
+            except LostAccess:
+                pass
+
+    def connect_sharepoint(self) -> None:
+        """Try to connect every SharePoint host with the kept sign-in, in the background:
+        the person just turned SharePoint on."""
+        if self._sharepoint is not None and self._store.session is not None and self._sharepoint.hosts:
+            connection = self._store.connection
+            self._sharepoint.opening(self._sharepoint.hosts)
+            self._begin_renewal(SHAREPOINT, connection, "", self._renew_hosts(connection, ""))
+
+    async def _renew_hosts(self, connection: int, needed: str) -> None:
+        """Renew the host a call needs, then the other one if it is connected; without
+        `needed`, connect them all."""
+        sharepoint = self._sharepoint
+        assert sharepoint is not None
+        others = [h for h in sharepoint.hosts if h != needed and (not needed or sharepoint.cookies(h) is not None)]
+        hosts = (needed, *others) if needed else tuple(others)
+        kept: list[str] = []
+        failed: dict[str, SigninError] = {}
+        late: LostAccess | None = None
+        sharepoint.opening(hosts)
+        try:
+            await self._in_turn(
+                SHAREPOINT, lambda end, waited: self._renew_each(connection, hosts, end, waited, kept, failed)
+            )
+        except LostAccess as error:
+            late = error
+        finally:
+            sharepoint.opening(())
+        for host in hosts:
+            if host in kept:
+                continue
+            if host not in failed and isinstance(late, SignInAgain):  # the cap of it all
+                failed[host] = (NeedsPerson if host == hosts[0] else SigninError)(SHAREPOINT_SLOW)
+            elif host not in failed:
+                failed[host] = SigninError(str(late or SHAREPOINT_SLOW))
+            # The other host's kept session may still hold: a call that needs it finds out.
+            if host == needed or sharepoint.cookies(host) is None:
+                if isinstance(failed[host], NeedsPerson):
+                    self._refused[host] = connection
+                sharepoint.note(host, str(failed[host]))
+        log.info("SharePoint was renewed for %d of %d hosts", len(kept), len(hosts))
+        if needed and needed not in kept:
+            error = failed[needed]
+            raise (SignInAgain if isinstance(error, NeedsPerson) else LostAccess)(str(error))
+
+    async def _renew_each(
+        self,
+        connection: int,
+        hosts: tuple[str, ...],
+        end: float,
+        waited: bool,
+        kept: list[str],
+        failed: dict[str, SigninError],
+    ) -> None:
+        session = self._store.session
+        if session is None or connection != self._store.connection:
+            raise LostAccess("the connection changed; try again")
+        if not self.available:
+            raise LostAccess(NOT_RUNNING)
+
+        def got(host: str, cookies: list[dict[str, Any]]) -> None:
+            self._keep(connection, session, host, cookies)
+            kept.append(host)
+
+        async with self._renewal_run() as run:
+            until, short = _until(end)
+            slow = SigninError(BUSY) if waited and short else NeedsPerson(SHAREPOINT_SLOW)
+            try:
+                await self._use_kept_sign_in(run)
+            except SigninError as error:
+                raise LostAccess(str(error)) from None
+            await self._open_hosts(run, hosts, until, False, slow, got, failed)
 
     async def stop(self) -> None:
         """End a sign-in or renewal under way (Disconnect, or the service stopping)."""
         await self.cancel()
-        if self._renewal is not None and not self._renewal[1].done():
-            self._renewal[1].cancel()
-            try:
-                await self._renewal[1]
-            except (asyncio.CancelledError, LostAccess):
-                pass
+        for service in list(self._renewals):
+            await self._stop_renewal(service)
+
+    async def stop_sharepoint(self) -> None:
+        """End what opens SharePoint: its renewal, or a sign-in that is at its step."""
+        if self.signing_in and self._step == SHAREPOINT:
+            await self.cancel()
+        await self._stop_renewal(SHAREPOINT)
+
+    async def _stop_renewal(self, service: str) -> None:
+        _, _, task = self._renewals.pop(service, (0, "", None))
+        if task is None or task.done():
+            return
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, LostAccess):
+            pass
+
+
+def covers(domain: str, host: str) -> bool:
+    """Whether a cookie of `domain` is sent to `host`, as a browser decides: a domain with
+    a leading dot covers the names under it, one without only itself."""
+    domain = domain.lower()
+    if domain.startswith("."):
+        return host == domain[1:] or host.endswith(domain)
+    return host == domain
+
+
+def _until(end: float) -> tuple[float, bool]:
+    """When a renewal that starts now stops looking, and whether `end` made that sooner."""
+    full = time.monotonic() + RENEW_SECONDS
+    return min(full, end), end < full
 
 
 def _settable(cookies: tuple[dict[str, Any], ...]) -> list[dict[str, Any]]:

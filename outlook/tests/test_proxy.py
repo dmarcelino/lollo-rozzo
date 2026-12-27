@@ -242,3 +242,49 @@ def test_detection_learns_the_network_from_the_browsers_address():
 
 def test_refused_is_an_exception_with_a_status():
     assert Refused(403, "x", "h").status == 403
+
+
+async def test_sharepoint_is_reached_only_by_the_persons_two_names_while_it_is_on(tmp_path):
+    proxy, hosts, opened = make_proxy(tmp_path)
+
+    async def tunnelled(host):
+        return (await through(proxy, f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode())).startswith(b"HTTP/1.1 200")
+
+    mine = ("example.sharepoint.com", "example-my.sharepoint.com")
+    others = (
+        "other.sharepoint.com",
+        "other-my.sharepoint.com",
+        "example-admin.sharepoint.com",
+        "a.example.sharepoint.com",
+        "sharepoint.com",
+        "example.sharepoint.com.example.net",
+    )
+    for host in mine + others:
+        assert not await tunnelled(host), host
+    hosts.use_sharepoint(mine)
+    for host in mine:
+        assert await tunnelled(host), host
+    for host in others:
+        assert not await tunnelled(host), host
+    # Neither by hand, nor from a file written when that was possible.
+    for host in ("other.sharepoint.com", "example.sharepoint.com"):
+        with pytest.raises(HostError, match="its own section"):
+            hosts.allow(host)
+    assert not [h for h in hosts.refused() if h.endswith("sharepoint.com")], "which the page would offer to allow"
+    (tmp_path / "signin-hosts.json").write_text(json.dumps({"allowed": ["other.sharepoint.com"]}))
+    assert not SigninHosts(str(tmp_path / "signin-hosts.json")).allows("other.sharepoint.com")
+    hosts.use_sharepoint(())
+    for host in mine:
+        assert not await tunnelled(host), host
+
+
+def test_the_service_opens_the_way_only_while_sharepoint_is_on(service, settings):
+    from lollo_outlook.service import Service
+
+    on = {"levels": {"sharepoint": "readonly"}, "sharepointAddress": "example.sharepoint.com"}
+    assert not service.hosts.allows("example.sharepoint.com")
+    service.update_policy(on)
+    assert service.hosts.allows("example.sharepoint.com") and service.hosts.allows("example-my.sharepoint.com")
+    assert Service(settings).hosts.allows("example.sharepoint.com"), "after a restart too"
+    service.update_policy({"levels": {"sharepoint": None}})
+    assert not service.hosts.allows("example.sharepoint.com")

@@ -32,6 +32,12 @@ REFRESH_WINDOW_SECONDS = 300
 HTTP_TIMEOUT_SECONDS = 45
 # An attachment larger than this is described, not returned inline.
 MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
+# SharePoint (openspec sharepoint-read-only). One request; a whole tool call, which ends
+# before `letta mcp call` gives up on it at 60 s (the bridge would wait 120 s), so that the
+# agent gets a reason; a renewal it started goes on, for the next call; a file, delivered whole or not at all.
+SHAREPOINT_HTTP_SECONDS = 30
+SHAREPOINT_TOOL_SECONDS = 55
+MAX_SHAREPOINT_FILE_BYTES = 8 * 1024 * 1024
 # The most messages/events/tasks a list tool returns in one call.
 MAX_PAGE = 100
 
@@ -69,6 +75,10 @@ class Settings:
     @property
     def token_path(self) -> str:
         return os.path.join(self.data_dir, "session.enc")
+
+    @property
+    def sharepoint_path(self) -> str:
+        return os.path.join(self.data_dir, "sharepoint.enc")
 
     @property
     def policy_path(self) -> str:

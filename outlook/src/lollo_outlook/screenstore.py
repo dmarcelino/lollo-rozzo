@@ -48,8 +48,9 @@ class TrustedError(ValueError):
 
 @dataclass(frozen=True)
 class Withheld:
-    """One item the page lists. kind is "message" or "event"; mailbox is a shared
-    mailbox's address, or "" for the person's own; date is Outlook's."""
+    """One item the page lists. kind is "message", "event" or "page" (a part of a
+    SharePoint page); mailbox is a shared mailbox's address, or "" for the person's own,
+    or a page's path; date is Outlook's or SharePoint's."""
 
     key: str
     kind: str

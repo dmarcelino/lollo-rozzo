@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "69289e033814feb94ace4e44fa4cd19ab2834046"
+      "revision": "dde8d583ed491b17bbad3fc5f1c5ca0d8933399b"
     }
   },
   "participants": [
@@ -57,14 +57,14 @@
       "sources": [
         {
           "path": "outlook/src/lollo_outlook/signin.py",
-          "line": 404,
-          "end_line": 460,
+          "line": 444,
+          "end_line": 547,
           "label": "sign-in and renewal"
         },
         {
           "path": "outlook/src/lollo_outlook/mcp_tools.py",
-          "line": 182,
-          "end_line": 200,
+          "line": 325,
+          "end_line": 352,
           "label": "every tool checks the policy"
         }
       ]
@@ -79,7 +79,7 @@
       "id": "microsoft",
       "type": "external",
       "label": "Microsoft",
-      "sublabel": "sign-in and Outlook",
+      "sublabel": "Outlook, SharePoint",
       "sources": [
         {
           "path": "outlook/src/lollo_outlook/outlook_client.py",
@@ -169,7 +169,7 @@
       "from": "you",
       "to": "lollo",
       "y": 425,
-      "label": "levels, allowed recipients, shared mailboxes",
+      "label": "levels, recipients, shared mailboxes, SharePoint sites",
       "variant": "security",
       "note": "signed in to your lollo pages; agents can't change these"
     },
@@ -197,7 +197,7 @@
       "to": "microsoft",
       "y": 610,
       "label": "only what the policy allows",
-      "note": "level, recipients and self-events checked first"
+      "note": "level, recipients, self-events and listed sites checked first"
     },
     {
       "id": "result",
@@ -214,7 +214,7 @@
       "y": 705,
       "label": "screening on: is this an attack?",
       "variant": "security",
-      "note": "emails and invitations, before the agent gets them"
+      "note": "mail, invitations, SharePoint pages"
     },
     {
       "id": "verdict",
@@ -251,6 +251,7 @@
         "Mail: off, readonly, drafts, organize, send or full",
         "Calendar: off, readonly, self-events (your own time, no invitations) or full",
         "Tasks: off, readonly or manage",
+        "SharePoint: off, or readonly on the sites you list",
         "Sends and invitations only to your allowed recipients; shared mailboxes read-only",
         "Screening, off until you turn it on: flagged mail from anyone you don't trust is withheld until you release it"
       ]
@@ -261,7 +262,8 @@
       "items": [
         "It limits who the account mails or invites, not what an agent reads within its level",
         "Mail, event and task text can still mislead an agent: screening is detection, and an email written to pass it passes",
-        "Outlook REST v2.0 is retired and unsupported by Microsoft, and your tenant can refuse a sign-in from a server"
+        "Outlook REST v2.0 is retired and unsupported by Microsoft, and your tenant can refuse a sign-in from a server",
+        "Nothing checks the text inside a SharePoint file; read-only is this service's limit, not Microsoft's"
       ]
     },
     {

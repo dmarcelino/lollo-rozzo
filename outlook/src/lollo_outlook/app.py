@@ -2,7 +2,7 @@
 host only) and the Outlook page at /outlook/ (every route needs a verified Access
 JWT of the lollo's application). The page signs the person in to Outlook through
 the sign-in browser's stream (signin.py, stream.py), sets the policy and
-screening, and releases withheld mail."""
+screening, sets SharePoint's address and sites, and releases withheld mail."""
 
 from __future__ import annotations
 
@@ -29,10 +29,12 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from . import icons
 from .config import PREFIX
 from .guard import Guard
-from .levels import InvalidPolicy, LEVELS, SERVICES
+from .levels import InvalidPolicy, LEVELS, MAX_SITES, SERVICES, SHAREPOINT
 from .mcp_tools import build_server
 from .service import Service
 from .screenstore import MAX_TRUSTED, TrustedError
+from .sharepoint_tools import AfterAnswer
+from .signin import SHAREPOINT as SHAREPOINT_ALONE
 from .signin import SigninError
 from .signinhosts import HostError
 from .stream import Stream, Tickets
@@ -90,6 +92,10 @@ def reasons(verdict: Verdict) -> list[str]:
 
 
 Handler = Callable[[HttpRequest, str], Awaitable[Response]]
+# The services of the page's one policy form, which sends every one of them: a missing
+# one means off. SharePoint has a form of its own, so saving the others leaves it alone.
+PAGE_SERVICES = tuple(service for service in SERVICES if service != SHAREPOINT)
+KIND_WORDS = {"event": "Invitation", "page": "SharePoint page"}
 # How agents address the sidecar on the stack network (compose/outlook.yml).
 INTERNAL_NAME = "lollo-outlook"
 
@@ -102,7 +108,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         html = env.get_template(name).render(
             email=email,
             csrf=authenticator.csrf_token(email) if email else "",
-            services=SERVICES,
+            services=PAGE_SERVICES,
             levels=LEVELS,
             **ctx,
         )
@@ -145,13 +151,20 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         return "" if status.model_configured else SCREEN_NO_MODEL
 
     async def show(
-        email: str, status: int = 200, refused: str = "", trusted_text: str | None = None, signin_error: str = ""
+        email: str,
+        status: int = 200,
+        refused: str = "",
+        trusted_text: str | None = None,
+        signin_error: str = "",
+        sharepoint_error: str = "",
+        sharepoint_form: dict[str, Any] | None = None,
     ) -> Response:
         store = service.screening
         items = [
             {
                 "key": w.key,
-                "kind": "Invitation" if w.kind == "event" else "Email",
+                "kind": KIND_WORDS.get(w.kind, "Email"),
+                "is_page": w.kind == "page",
                 "mailbox": w.mailbox,
                 "sender": w.sender,
                 "date": w.date[:16].replace("T", " "),
@@ -172,6 +185,15 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             signin_error=signin_error,
             trusted_text="\n".join(store.trusted()) if trusted_text is None else trusted_text,
             max_trusted=MAX_TRUSTED,
+            sharepoint_error=sharepoint_error,
+            # What the person typed, when it was refused.
+            sharepoint_form=sharepoint_form
+            or {
+                "on": bool(service.policy.sharepoint_hosts),
+                "address": service.policy.sharepoint_address,
+                "sites": "\n".join(service.policy.sharepoint_sites),
+            },
+            max_sites=MAX_SITES,
             withheld=items,
             unscreened=store.unscreened_last_day(),
         )
@@ -187,7 +209,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
     async def update_policy(request: HttpRequest, email: str) -> Response:
         form = await request.form()
         body: dict[str, Any] = {"levels": {}}
-        for svc in SERVICES:
+        for svc in PAGE_SERVICES:
             value = form.get(f"level_{svc}")
             body["levels"][svc] = value if isinstance(value, str) and value else None
         body["allowedRecipients"] = _lines(form.get("allowed_recipients"))
@@ -198,6 +220,40 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             return error(str(e), 400, email)
         log.info("%s updated the Outlook policy", email)
         return back()
+
+    # ── SharePoint ───────────────────────────────────────────────────────
+    async def update_sharepoint(request: HttpRequest, email: str) -> Response:
+        form = await request.form()
+        level, address, sites = (form.get(name) for name in ("sharepoint_level", "sharepoint_address", "sharepoint_sites"))
+        on = level == "readonly"
+        address = address if isinstance(address, str) else ""
+        try:
+            await service.update_sharepoint(on, address, _lines(sites))
+        except InvalidPolicy as e:
+            typed = {"on": on, "address": address[:300], "sites": sites[:20_000] if isinstance(sites, str) else ""}
+            return await show(email, 400, sharepoint_error=f"Nothing was changed. {e}", sharepoint_form=typed)
+        log.info("the SharePoint settings were saved on=%s", on)
+        return signin_section("sharepoint")
+
+    async def add_site(request: HttpRequest, email: str) -> Response:
+        """One site an agent asked for: only one that is offered can be added here."""
+        site = (await request.form()).get("site")
+        if site not in service.refused_sites():
+            return await show(email, 404, sharepoint_error="That site is not offered any more.")
+        try:
+            service.add_site(str(site))
+        except InvalidPolicy as e:
+            return await show(email, 400, sharepoint_error=f"The site was not added. {e}")
+        log.info("a site an agent asked for was added")
+        return signin_section("sharepoint")
+
+    async def sharepoint_signin(request: HttpRequest, email: str) -> Response:
+        try:
+            await service.signin.begin(SHAREPOINT_ALONE)
+        except SigninError as e:
+            return await show(email, 409, sharepoint_error=str(e))
+        log.info("a SharePoint sign-in was started on the page")
+        return signin_section()
 
     # ── sign-in ──────────────────────────────────────────────────────────
     tickets = Tickets()
@@ -260,7 +316,12 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         try:
             await websocket.accept()
             await Stream(
-                run, lambda: service.signin.outcome, receive, websocket.send_text, websocket.send_bytes
+                run,
+                lambda: service.signin.outcome,
+                lambda: service.signin.step,
+                receive,
+                websocket.send_text,
+                websocket.send_bytes,
             ).run()
         except (WebSocketDisconnect, RuntimeError, OSError) as e:
             log.info("the stream closed: %s", type(e).__name__)
@@ -342,6 +403,9 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         Route("/", page(index)),
         Route("/disconnect", page(disconnect, post=True), methods=["POST"]),
         Route("/policy", page(update_policy, post=True), methods=["POST"]),
+        Route("/sharepoint", page(update_sharepoint, post=True), methods=["POST"]),
+        Route("/sharepoint/sites/add", page(add_site, post=True), methods=["POST"]),
+        Route("/sharepoint/signin", page(sharepoint_signin, post=True), methods=["POST"]),
         Route("/signin/start", page(signin_start, post=True), methods=["POST"]),
         Route("/signin/cancel", page(signin_cancel, post=True), methods=["POST"]),
         Route("/signin/ticket", page(signin_ticket, post=True), methods=["POST"]),
@@ -386,7 +450,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             Route("/healthz", healthz),
             Route(PREFIX, outlook_root),
             Mount(PREFIX, routes=ui),
-            Mount("/", app=mcp_app),
+            Mount("/", app=AfterAnswer(mcp_app)),
         ],
         lifespan=lifespan,
         # Nothing on the sign-in browser's network gets an answer (guard.py).

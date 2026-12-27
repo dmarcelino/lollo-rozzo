@@ -51,7 +51,7 @@ Lettuce's and the lollo's applications share the stack's Access policy, so `loll
 | `agents` | yes | the app-server's namespace and the services agents, the BFF and the executor call (`lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-outlook`, `lollo-mini-apps`, `lollo-browser`, `landing`, `searxng`, `ddg-mcp`, `google-mcp`), and `lollo-pipelock`: with that profile, the namespace's only way out ([pipelock/README.md](pipelock/README.md#pipelock-is-the-agents-only-way-out-and-checks-hosts-only)) | Compose (`compose/networks.yml`) |
 | `lettuce-ingress` | yes | `cloudflared` and the app-server only: the tunnel's way to the BFF | Compose (`compose/networks.yml`) |
 | `browser` | yes | the browser's engine, `lollo-browser` and `lollo-browser-pipelock`: the engine's only way out is its own pipelock, which never reaches a private address and refuses every stack's Lettuce and lollo hosts and the Access team domain (`LOLLO_DENY_HOSTS`) | Compose |
-| `outlook-signin` | yes | `lollo-outlook` and its sign-in browser, `lollo-outlook-signin`: the browser's only way out is `lollo-outlook`'s proxy, to Microsoft's hosts and those the person allowed, never a private address; `lollo-outlook` answers nothing else from this network | Compose |
+| `outlook-signin` | yes | `lollo-outlook` and its sign-in browser, `lollo-outlook-signin`: the browser's only way out is `lollo-outlook`'s proxy, to Microsoft's hosts (the person's SharePoint included, while it is on) and those the person allowed, never a private address; `lollo-outlook` answers nothing else from this network | Compose |
 | `code-exec` | yes | the editor and the shell | Compose |
 | `code-egress` | no | the shell: its only way out | Compose |
 | `lollo-doc-tools-<name>` | yes | the app-server and Gotenberg (alias `gotenberg`) | lolloctl (`sync_doc_tools`) |
@@ -62,7 +62,7 @@ Lettuce's and the lollo's applications share the stack's Access policy, so `loll
 |---|---|---|
 | `vault-data` | `lollo-vault` | the encrypted vault; `backup` copies it read-only, `restore` puts it back |
 | `news-radar-data` | `lollo-news-radar` | monitors, sources, items, reports; `backup` copies it read-only, `restore` puts it back |
-| `outlook-data` | `lollo-outlook` | the sealed Outlook session (token and Microsoft cookies), the policy, the allowed sign-in hosts, and screening's settings, verdicts and withheld items; `backup` does not copy it |
+| `outlook-data` | `lollo-outlook` | the sealed Outlook session (token and Microsoft cookies), SharePoint's sealed cookies while it is on, the policy, the allowed sign-in hosts, and screening's settings, verdicts and withheld items; `backup` does not copy it |
 | `mini-apps-data` | `lollo-mini-apps` | apps, versions, their data, sharing, access requests and data copies; `backup` copies it read-only, `restore` puts it back |
 | `browser-data` | `lollo-browser` | kept sign-ins (per site), settings, hand-offs, audit log; never backed up, so sign-ins and settings are made again after a restore |
 | `notifications-data` | `lollo-notifications` | every device's push subscription for the lollo's notifications; `backup` copies it read-only, `restore` puts it back |
@@ -100,8 +100,9 @@ Named volumes of a stack are deleted with it by `lolloctl remove` (`compose down
 | `lollo-browser` | the browser's engine | Playwright's WebSocket at a path made from `BROWSER_ENGINE_SECRET`, and the display (VNC), which it relays to the person's page at `/browser/` |
 | The browser's engine | `lollo-browser-pipelock` | every request Chromium makes, loopback included: its only way out, so its pipelock refuses private addresses for it ([pipelock/README.md](pipelock/README.md#rules)) |
 | `lollo-outlook` | `outlook.office.com` | Outlook REST v2.0 with the token of the person's sign-in; directly, never through pipelock |
+| `lollo-outlook` | the person's `<tenant>.sharepoint.com` and `<tenant>-my.sharepoint.com` | SharePoint's classic REST API, `GET` only, with the cookies each host set; only while the person has SharePoint on, only the sites they listed; directly, never through pipelock |
 | `lollo-outlook` | `lollo-outlook-signin` | DevTools at `ws://lollo-outlook-signin:9000/<OUTLOOK_SIGNIN_SECRET>`, only while a sign-in or a renewal runs: it takes the token and cookies, and relays the page to the person at `/outlook/` |
-| `lollo-outlook-signin` | Microsoft's sign-in hosts, and those the person allowed | through `lollo-outlook`'s proxy on port 8888 (CONNECT to port 443 only, public addresses only): its only way out |
+| `lollo-outlook-signin` | Microsoft's sign-in hosts, the person's two SharePoint hosts while SharePoint is on, and those the person allowed | through `lollo-outlook`'s proxy on port 8888 (CONNECT to port 443 only, public addresses only): its only way out |
 | `lollo-news-radar` | public websites | the sources agents set up: public addresses only, robots.txt honoured (a feed's own URL excepted); through `lollo-pipelock` with that profile (`NEWS_RADAR_PROXY`) |
 | The gate | the editor | the editor's Unix socket |
 | The editor | the shell | SSH, for terminals and every git call |

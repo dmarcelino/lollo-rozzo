@@ -15,13 +15,20 @@ Three differences from Google's model:
   * Shared mailboxes are not a level but a list of addresses, always read-only
     (`shared_mailboxes`); the mail read tools accept one only if it is listed.
 
-Allowed recipients live alongside the levels (recipients.py).
+Allowed recipients live alongside the levels (recipients.py). So do SharePoint's
+address and the sites agents may read (openspec sharepoint-read-only, D7): SharePoint
+has the one level `readonly`, and is off without an address. A site is
+`/sites/<name>` or `/teams/<name>`, a person's OneDrive `/personal/<name>`, compared
+whole and without regard to case.
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+
+from lollo_common.text import one_line
 
 from .recipients import InvalidRecipientEntry, normalize_entries, validate_entries
 
@@ -31,8 +38,20 @@ LEVELS: dict[str, tuple[str, ...]] = {
     "mail": ("readonly", "drafts", "organize", "send", "full"),
     "calendar": ("readonly", "self-events", "full"),
     "tasks": ("readonly", "manage"),
+    "sharepoint": ("readonly",),
 }
 SERVICES: tuple[str, ...] = tuple(LEVELS)
+SHAREPOINT = "sharepoint"
+
+# At most this many sites: the list goes into the address of a search.
+MAX_SITES = 50
+MAX_SITE_NAME = 128
+SHAREPOINT_FORM = "Give your SharePoint address as example.sharepoint.com, with nothing before or after it."
+SITE_FORM = "Give a site as /sites/name or /teams/name, or a person's OneDrive as /personal/name"
+_TENANT = re.compile(r"([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.sharepoint\.com")
+# What no site's name holds, and what would mean something else in an address or a
+# search: a quote above all, which would end a search's list of sites.
+_SITE = re.compile(r"/(sites|teams|personal)/([^/\\\"%*?#|:\x00-\x1f\x7f-\x9f]+)", re.IGNORECASE)
 
 
 def is_level(service: str, value: object) -> bool:
@@ -62,6 +81,9 @@ class Policy:
     levels: dict[str, str | None] = field(default_factory=dict)
     allowed_recipients: tuple[str, ...] = ()
     shared_mailboxes: tuple[str, ...] = ()
+    # SharePoint: the tenant's address, or "", and the sites agents may read.
+    sharepoint_address: str = ""
+    sharepoint_sites: tuple[str, ...] = ()
 
     def level(self, service: str) -> str | None:
         return self.levels.get(service)
@@ -78,9 +100,58 @@ class Policy:
         own-calendar, no-invite."""
         return self.permits("calendar", "full")
 
+    @property
+    def sharepoint_hosts(self) -> tuple[str, ...]:
+        """The tenant's SharePoint and OneDrive hosts; none while SharePoint is off."""
+        if not self.sharepoint_address or not self.permits(SHAREPOINT, "readonly"):
+            return ()
+        return self.sharepoint_address, onedrive_host(self.sharepoint_address)
+
+    def lists_site(self, path: str) -> bool:
+        """Whether a server-relative path is on a listed site, or below one."""
+        site = site_of(path)
+        return bool(site) and site.lower() in {listed.lower() for listed in self.sharepoint_sites}
+
     def allows_shared(self, mailbox: str) -> bool:
         value = mailbox.strip().lower()
         return value in self.shared_mailboxes
+
+
+def onedrive_host(address: str) -> str:
+    return address.removesuffix(".sharepoint.com") + "-my.sharepoint.com"
+
+
+def sharepoint_address(value: object) -> str:
+    """A tenant's SharePoint address, lowercase, or "" for anything else: its OneDrive or
+    admin host, a longer name that only holds it, a path."""
+    text = value.strip().lower() if isinstance(value, str) else ""
+    found = _TENANT.fullmatch(text)
+    return text if found and not found[1].endswith(("-my", "-admin")) else ""
+
+
+def site_entry(value: object) -> str:
+    """One site or OneDrive as the list keeps it, or "" for anything else."""
+    text = value.strip() if isinstance(value, str) else ""
+    found = _SITE.fullmatch(text)
+    if not found or len(found[2]) > MAX_SITE_NAME or found[2] in (".", "..") or found[2] != one_line(found[2], MAX_SITE_NAME):
+        return ""
+    return f"/{found[1].lower()}/{found[2]}"
+
+
+def site_of(path: str) -> str:
+    """The site a server-relative path is on: its first two segments, or ""."""
+    segments = path.split("/")
+    if len(segments) < 3 or segments[0] or segments[1].lower() not in ("sites", "teams", "personal") or not segments[2]:
+        return ""
+    return f"/{segments[1].lower()}/{segments[2]}"
+
+
+def _sites_of(value: object) -> tuple[str, ...]:
+    out: dict[str, str] = {}
+    for item in value if isinstance(value, list) else []:
+        if entry := site_entry(item):
+            out.setdefault(entry.lower(), entry)
+    return tuple(out.values())[:MAX_SITES]
 
 
 def _levels_of(value: object) -> dict[str, str | None]:
@@ -104,10 +175,15 @@ def parse_policy(value: object) -> Policy:
     """Read a stored policy leniently: anything unrecognised loads as off/empty,
     never as more access (as Lettuce's settings parser does)."""
     raw = value if isinstance(value, dict) else {}
+    levels, address = _levels_of(raw.get("levels")), sharepoint_address(raw.get("sharepointAddress"))
+    if not address:
+        levels[SHAREPOINT] = None
     return Policy(
-        levels=_levels_of(raw.get("levels")),
+        levels=levels,
         allowed_recipients=tuple(normalize_entries(raw.get("allowedRecipients") or [])),
         shared_mailboxes=_mailboxes_of(raw.get("sharedMailboxes")),
+        sharepoint_address=address,
+        sharepoint_sites=_sites_of(raw.get("sharepointSites")),
     )
 
 
@@ -116,6 +192,8 @@ def policy_to_json(policy: Policy) -> dict[str, object]:
         "levels": {service: policy.level(service) for service in SERVICES},
         "allowedRecipients": list(policy.allowed_recipients),
         "sharedMailboxes": list(policy.shared_mailboxes),
+        "sharepointAddress": policy.sharepoint_address,
+        "sharepointSites": list(policy.sharepoint_sites),
     }
 
 
@@ -164,7 +242,45 @@ def apply_update(current: Policy, body: object) -> Policy:
             raise InvalidPolicy("Not a mailbox address: " + ", ".join(invalid))
         next_mailboxes = _mailboxes_of(raw)
 
-    return replace(current, levels=next_levels, allowed_recipients=next_recipients, shared_mailboxes=next_mailboxes)
+    address, sites = _sharepoint_update(current, body)
+    if next_levels.get(SHAREPOINT) and not address:
+        raise InvalidPolicy(f"SharePoint needs your address. {SHAREPOINT_FORM}")
+
+    return replace(
+        current,
+        levels=next_levels,
+        allowed_recipients=next_recipients,
+        shared_mailboxes=next_mailboxes,
+        sharepoint_address=address,
+        sharepoint_sites=sites,
+    )
+
+
+def _sharepoint_update(current: Policy, body: dict[object, object]) -> tuple[str, tuple[str, ...]]:
+    """The address and the sites after an update. Another address drops the earlier
+    one's sites, also where the update repeats them."""
+    address, sites = current.sharepoint_address, current.sharepoint_sites
+    if "sharepointAddress" in body:
+        raw = body["sharepointAddress"]
+        if not isinstance(raw, str):
+            raise InvalidPolicy("sharepointAddress must be text")
+        address = sharepoint_address(raw)
+        if raw.strip() and not address:
+            raise InvalidPolicy(f"That is not a SharePoint address. {SHAREPOINT_FORM}")
+    if "sharepointSites" in body:
+        raw = body["sharepointSites"]
+        if not isinstance(raw, list) or not all(isinstance(entry, str) for entry in raw):
+            raise InvalidPolicy("sharepointSites must be a list of text")
+        invalid = [one_line(entry, 80) for entry in raw if entry.strip() and not site_entry(entry)]
+        if invalid:
+            raise InvalidPolicy(f"{SITE_FORM}, not as: " + ", ".join(invalid))
+        if len({site_entry(entry).lower() for entry in raw if entry.strip()}) > MAX_SITES:
+            raise InvalidPolicy(f"At most {MAX_SITES} sites can be listed.")
+        sites = _sites_of(raw)
+    if address != current.sharepoint_address:
+        before = {site.lower() for site in current.sharepoint_sites}
+        sites = tuple(site for site in sites if site.lower() not in before)
+    return address, sites
 
 
 def serving(policy: Policy) -> bool:

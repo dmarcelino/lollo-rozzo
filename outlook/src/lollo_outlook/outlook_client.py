@@ -21,11 +21,12 @@ recipients, attendees) is NOT enforced here; that is the tool layer (mcp_tools.p
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import logging
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -69,6 +70,16 @@ _RENEWAL_SECONDS: contextvars.ContextVar[float] = contextvars.ContextVar("renewa
 
 def renewal_seconds() -> float:
     return _RENEWAL_SECONDS.get()
+
+
+@contextlib.contextmanager
+def counted_renewal() -> Iterator[None]:
+    """Counts what a renewal takes, the wait for its turn included, for renewal_seconds()."""
+    started = time.monotonic()
+    try:
+        yield
+    finally:
+        _RENEWAL_SECONDS.set(_RENEWAL_SECONDS.get() + time.monotonic() - started)
 
 
 class OutlookError(Exception):
@@ -249,11 +260,8 @@ class OutlookClient:
     async def _renew(self, connection: int) -> Session:
         if self._renewer is None:
             raise LostAccess("the sign-in has ended; sign in again on the Outlook page")
-        started = time.monotonic()
-        try:
+        with counted_renewal():
             await self._renewer(connection)
-        finally:
-            _RENEWAL_SECONDS.set(_RENEWAL_SECONDS.get() + time.monotonic() - started)
         session = self._store.session
         if session is None or connection != self._store.connection:
             raise LostAccess("the connection changed; try again")

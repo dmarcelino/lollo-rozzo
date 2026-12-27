@@ -48,11 +48,13 @@ from lollo_common.text import one_line
 
 from .outlook_client import OutlookClient, OutlookError, renewal_seconds
 from .screening import (
+    NO_TEXT,
     Readable,
     address,
     event_request,
     location,
     message_request,
+    page_request,
     read_reply_to,
     readable,
     task_request,
@@ -309,6 +311,22 @@ class Gate:
             return View(None, "", {"taskNote": TASK_NOTE})
         return await _plain(task, task_request, _no_place)
 
+    # -- SharePoint pages -------------------------------------------------
+
+    async def view_page(self, title: str, text: str, path: str, label: str, date: str) -> View:
+        """One part of a page, judged as a stranger's: nothing in SharePoint's answer
+        makes an author trusted. `text` is what a reader sees of it (sharepoint_pages.py),
+        so the screen reads exactly what the agent gets. The person's list names the page
+        by its title, `label` (which part) and path."""
+        read = Readable(subject=title, own=text, note="" if text else NO_TEXT)
+        if not self.on:
+            return View(read)
+        request = page_request(title, text)
+        raw = {"subject": title, "body": text}
+        item = _item("page", raw, request, path, "", date, False, self._account())
+        view = await self._view(*await self._judge(replace(item, subject=f"{item.subject}{label}"), None))
+        return view if view.text is None else replace(view, text=read)
+
     # -- from a verdict to a view -----------------------------------------
 
     async def _view_all(
@@ -533,7 +551,7 @@ def _item(
     place: str = "",
     unread: tuple[str, ...] = (),
 ) -> _Item:
-    key = content_key(request, raw, unread)
+    key = content_key(request, raw, unread, page=kind == "page")
     if request is not None:
         request = replace(request, caller_ref=key[:32])
     return _Item(
@@ -551,11 +569,14 @@ def _item(
     )
 
 
-def content_key(request: ScreenRequest | None, raw: dict[str, Any], unread: tuple[str, ...] = ()) -> str:
+def content_key(
+    request: ScreenRequest | None, raw: dict[str, Any], unread: tuple[str, ...] = (), page: bool = False
+) -> str:
     """The SHA-256 of what the screen is asked about, whoever asks and whatever the
     item's id: sender, its check, subject, bodies, attachments. Of the raw fields when
     no request could be made. With the reply-to addresses that can't be read, so that a
-    release covers only those the message had."""
+    release covers only those the message had. A SharePoint page's differs from that of
+    an email with the same text, so releasing one never releases the other."""
     if request is None:
         content: Any = [raw.get(name) for name in ("from", "organizer", "subject", "body")]
     else:
@@ -563,4 +584,6 @@ def content_key(request: ScreenRequest | None, raw: dict[str, Any], unread: tupl
         del content["caller_ref"], content["own_part_trusted"]
     if unread:
         content = [content, unread]
+    if page:
+        content = [content, "page"]
     return hashlib.sha256(json.dumps(content, sort_keys=True, default=str).encode()).hexdigest()

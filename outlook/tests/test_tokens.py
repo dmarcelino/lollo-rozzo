@@ -141,3 +141,56 @@ def test_logs_filter_scrubs_the_token_and_the_cookies(settings):
         record = logger.makeRecord("x", logging.INFO, __file__, 1, f"token is {secret}", None, None)
         assert logs.SECRET_FILTER.filter(record) is True
         assert secret not in record.getMessage() and "[REDACTED]" in record.getMessage()
+
+
+def test_two_sessions_are_scrubbed_apart():
+    kept = logs.SecretFilter()
+
+    def scrubbed(text):
+        record = logging.getLogger("x").makeRecord("x", logging.INFO, __file__, 1, text, None, None)
+        kept.filter(record)
+        return "[REDACTED]" in record.getMessage() and text.split()[-1] not in record.getMessage()
+
+    kept.protect("outlook", ["outlook-value-1234567890"])
+    kept.protect("sharepoint", ["sharepoint-value-1234567890"])
+    kept.protect("outlook", ["outlook-value-new-1234567890"])
+    assert scrubbed("got outlook-value-new-1234567890") and scrubbed("got sharepoint-value-1234567890")
+    # What was replaced is a secret no more, and ending one leaves the other.
+    kept.protect("outlook", [])
+    assert not scrubbed("got outlook-value-new-1234567890") and scrubbed("got sharepoint-value-1234567890")
+
+
+# ── the sign-in cookies another service refreshed ────────────────────────────
+
+FRESH = [
+    {"name": "ESTSAUTHPERSISTENT", "value": "sign-in-cookie-fresh-1234567890", "domain": ".login.microsoftonline.com"},
+    {"name": "OutlookSession", "value": "not-outlooks-business-1234567890", "domain": "outlook.office.com"},
+    {"name": "FedAuth", "value": "fedauth-1234567890", "domain": "example.sharepoint.com"},
+]
+
+
+def test_only_microsofts_sign_in_cookies_are_refreshed(settings):
+    store = SessionStore(settings)
+    store.set(session())
+    before = store.session
+    assert store.refresh_sign_in(store.connection, "oid-1", "tid-1", FRESH)
+    after = SessionStore(settings).session  # as written, too
+    assert after == store.session
+    assert {c["name"]: c["value"] for c in after.cookies} == {
+        "OutlookSession": COOKIE,
+        "ESTSAUTHPERSISTENT": "sign-in-cookie-fresh-1234567890",
+    }
+    assert (after.token, after.expires_at, after.account) == (before.token, before.expires_at, before.account)
+
+
+def test_nothing_is_refreshed_for_another_connection_account_or_without_cookies(settings):
+    store = SessionStore(settings)
+    store.set(session())
+    started, before = store.connection, store.session
+    assert not store.refresh_sign_in(started, "oid-2", "tid-1", FRESH)
+    assert not store.refresh_sign_in(started, "oid-1", "tid-1", FRESH[1:])
+    assert store.session == before
+    store.set(session(account="hal@example.com", oid="oid-2"))
+    assert not store.refresh_sign_in(started, "oid-1", "tid-1", FRESH)
+    store.disconnect()
+    assert not store.refresh_sign_in(store.connection, "oid-1", "tid-1", FRESH) and store.session is None
