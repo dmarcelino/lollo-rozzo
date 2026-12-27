@@ -26,7 +26,7 @@ from lollo_common.text import one_line
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
-from .config import MAX_ATTACHMENT_BYTES, MAX_PAGE
+from .config import MAX_ATTACHMENT_BYTES, MAX_EVENTS, MAX_LISTED_PEOPLE, MAX_MESSAGES, MAX_TASKS
 from .freebusy import FREE_TIME_EVENT_CAP, free_gaps, parse_dt
 from .gate import View, Withholding
 from .outlook_client import BadId, OutlookError
@@ -47,6 +47,16 @@ PAGING = (
     "more is true when there is a further page: to get it, call again with the cursor returned, alone or with the "
     "same arguments, and go on while more is true, even if a page is short or empty. When a cursor is refused, start "
     "again without it. Mail that arrives or moves between pages can come twice or be missed. "
+)
+
+# Outlook answers in UTC unless a request names another zone (`Prefer:
+# outlook.timezone`), which outlook_client.py never does. An all-day event is at midnight.
+EVENT_TIMES = "start and end are in UTC; an all-day event's are its dates, not to be converted. "
+
+# What a list leaves out of a message's recipients, in both mail tools' descriptions.
+RECIPIENTS_SHOWN = (
+    f"to holds at most {MAX_LISTED_PEOPLE} recipients, and moreRecipients is how many more there are: read_message "
+    "gives everyone. "
 )
 
 INSTRUCTIONS = (
@@ -89,12 +99,12 @@ def _items(data: Any) -> list[dict[str, Any]]:
 DEFAULT_MESSAGES = 20
 
 
-def _top(limit: Any) -> int:
+def _top(limit: Any, cap: int) -> int:
     try:
         value = int(limit)
     except (TypeError, ValueError):
         return DEFAULT_MESSAGES
-    return max(1, min(MAX_PAGE, value))
+    return max(1, min(cap, value))
 
 
 RANGE_FORMAT = "an ISO 8601 date or date-time, such as 2026-12-01 or 2026-12-01T09:00:00Z"
@@ -165,7 +175,7 @@ def _next_link(data: Any, followed: frozenset[str]) -> str | None:
 _READ: dict[str, Callable[[Any], Any]] = {
     "query": lambda value: str(value).strip(),
     "folder": str,
-    "limit": _top,
+    "limit": lambda value: _top(value, MAX_MESSAGES),
     "mailbox": lambda value: str(value).strip().lower(),
     "since": lambda value: _received_bound("since", value),
     "before": lambda value: _received_bound("before", value),
@@ -241,9 +251,19 @@ def _shown_all(recipients: Any) -> list[str]:
     return [one_line(address, MAX_ADDRESS) for address in _addresses(recipients)]
 
 
+def _people(key: str, more: str, recipients: Any, most: int | None) -> dict[str, Any]:
+    """The addresses under `key`: all of them, or the first `most` and, under `more`, how
+    many were left out."""
+    shown = _shown_all(recipients)
+    if most is None or len(shown) <= most:
+        return {key: shown}
+    return {key: shown[:most], more: len(shown) - most}
+
+
 # Each summary takes the item's view (gate.py): its text, or none when it is withheld or
 # still being screened. Then it holds no word of the item but the sender's address.
-def _msg_summary(message: dict[str, Any], view: View) -> dict[str, Any]:
+# `most` is how many recipients or attendees it shows, for a list; left out, all.
+def _msg_summary(message: dict[str, Any], view: View, most: int | None = None) -> dict[str, Any]:
     text = view.text
     if text is None:
         return {
@@ -257,7 +277,7 @@ def _msg_summary(message: dict[str, Any], view: View) -> dict[str, Any]:
         "id": message.get("id"),
         "subject": text.subject,
         "from": _shown(message.get("from") or message.get("sender")),
-        "to": _shown_all(message.get("toRecipients")),
+        **_people("to", "moreRecipients", message.get("toRecipients"), most),
         "received": message.get("receivedDateTime"),
         "preview": text.preview(),
         "isRead": message.get("isRead"),
@@ -266,7 +286,7 @@ def _msg_summary(message: dict[str, Any], view: View) -> dict[str, Any]:
     }
 
 
-def _event_summary(event: dict[str, Any], view: View) -> dict[str, Any]:
+def _event_summary(event: dict[str, Any], view: View, most: int | None = None) -> dict[str, Any]:
     start = event.get("start") or {}
     end = event.get("end") or {}
     times = {
@@ -283,7 +303,7 @@ def _event_summary(event: dict[str, Any], view: View) -> dict[str, Any]:
         **times,
         "location": text.location or None,
         "organizer": _shown(event.get("organizer")),
-        "attendees": _shown_all(event.get("attendees")),
+        **_people("attendees", "moreAttendees", event.get("attendees"), most),
         # Outlook keeps a number of minutes on an event whose reminder is off.
         "reminderMinutes": event.get("reminderMinutesBeforeStart") if event.get("isReminderOn") is True else None,
         **view.screen,
@@ -352,7 +372,8 @@ def build_server(service: Service) -> MCPServer:
 
     async def message_list(messages: list[dict[str, Any]], mailbox: str | None, on: bool) -> dict[str, Any]:
         views = await gate.view_messages(messages, mailbox, on)
-        return {"note": UNTRUSTED, "messages": [_msg_summary(m, v) for m, v in zip(messages, views, strict=True)]}
+        found = [_msg_summary(m, v, MAX_LISTED_PEOPLE) for m, v in zip(messages, views, strict=True)]
+        return {"note": UNTRUSTED, "messages": found}
 
     async def mail_page(
         tool: str,
@@ -389,7 +410,8 @@ def build_server(service: Service) -> MCPServer:
     # -- mail: read -------------------------------------------------------
 
     @server.tool(
-        description="List the mail folders of the mailbox (name, id, unread and total counts). "
+        description="List the mail folders at the top level of the mailbox (name, id, unread and total counts). A "
+        "folder inside another one is not listed: search_messages also finds the mail in it. "
         "mailbox: a listed shared mailbox address, or leave empty for the user's own mailbox.",
         annotations=ToolAnnotations(title="List mail folders", read_only_hint=True, open_world_hint=True),
     )
@@ -412,9 +434,10 @@ def build_server(service: Service) -> MCPServer:
 
     @server.tool(
         description="Search the mailbox for messages matching a query (sender, subject or body words). Returns "
-        f"summaries, newest first, up to limit ({DEFAULT_MESSAGES} when left out, <= {MAX_PAGE}). mailbox: a listed "
-        "shared mailbox, or empty for the user's own. " + PAGING + "A search ends where Outlook stops giving results, "
-        "which can be before everything that matches: to find more, narrow the query. " + UNTRUSTED,
+        f"summaries, newest first, up to limit ({DEFAULT_MESSAGES} when left out, <= {MAX_MESSAGES}). mailbox: a "
+        "listed shared mailbox, or empty for the user's own. " + RECIPIENTS_SHOWN + PAGING + "A search ends where "
+        "Outlook stops giving results, which can be before everything that matches: to find more, narrow the query. "
+        + UNTRUSTED,
         annotations=ToolAnnotations(title="Search messages", read_only_hint=True, open_world_hint=True),
     )
     async def search_messages(
@@ -424,7 +447,7 @@ def build_server(service: Service) -> MCPServer:
             words = _READ["query"](query or "")
             if not words:
                 raise BadArgument("give a query, or the cursor of an earlier search")
-            return {"query": words, "limit": _top(limit), "mailbox": shared(mailbox)}
+            return {"query": words, "limit": _top(limit, MAX_MESSAGES), "mailbox": shared(mailbox)}
 
         try:
             require("mail", "readonly")
@@ -440,11 +463,12 @@ def build_server(service: Service) -> MCPServer:
 
     @server.tool(
         description="List messages in a folder (default the inbox), newest received first, up to limit "
-        f"({DEFAULT_MESSAGES} when left out, <= {MAX_PAGE}). folder: a folder id from list_folders, or empty for the "
-        "inbox. mailbox: a listed shared mailbox, or empty for the user's own. " + PAGING + "since and before are for "
-        "jumping to a period: they limit the list to when a message was received; since is included, before is left "
-        "out, either may be given alone. Each is an ISO 8601 date or date-time (2026-12-01, 2026-12-01T09:00:00Z, "
-        "2026-12-01T10:00:00+01:00); without an offset it is UTC, as are the received times returned. " + UNTRUSTED,
+        f"({DEFAULT_MESSAGES} when left out, <= {MAX_MESSAGES}). folder: a folder id from list_folders, or empty "
+        "for the inbox. mailbox: a listed shared mailbox, or empty for the user's own. " + RECIPIENTS_SHOWN + PAGING
+        + "since and before are for jumping to a period: they limit the list to when a message was received; since is "
+        "included, before is left out, either may be given alone. Each is an ISO 8601 date or date-time (2026-12-01, "
+        "2026-12-01T09:00:00Z, 2026-12-01T10:00:00+01:00); without an offset it is UTC, as are the received times "
+        "returned. " + UNTRUSTED,
         annotations=ToolAnnotations(title="List messages", read_only_hint=True, open_world_hint=True),
     )
     async def list_messages(
@@ -459,7 +483,7 @@ def build_server(service: Service) -> MCPServer:
             start, end = _received_range(since, before)
             return {
                 "folder": folder or "inbox",
-                "limit": _top(limit),
+                "limit": _top(limit, MAX_MESSAGES),
                 "mailbox": shared(mailbox),
                 "since": start,
                 "before": end,
@@ -529,12 +553,14 @@ def build_server(service: Service) -> MCPServer:
         try:
             require("mail", "readonly")
             view = await gate.open_message(message_id, shared(mailbox))
+            # The size first: a large file's content would not fit in this container's memory.
+            size = await client.attachment_size(message_id, attachment_id, shared(mailbox))
+            if isinstance(size, int) and size > MAX_ATTACHMENT_BYTES:
+                return {"error": f"attachment is {size} bytes, over the {MAX_ATTACHMENT_BYTES} byte limit"}
             found = await client.get_attachment(message_id, attachment_id, shared(mailbox))
             if not isinstance(found, dict):
                 return {"error": "attachment not found"}
             size = found.get("size") or 0
-            if isinstance(size, int) and size > MAX_ATTACHMENT_BYTES:
-                return {"error": f"attachment is {size} bytes, over the {MAX_ATTACHMENT_BYTES} byte limit"}
             return {**_file(found, view), "size": size, "contentBytes": found.get("contentBytes")}
         except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
@@ -669,21 +695,25 @@ def build_server(service: Service) -> MCPServer:
 
     @server.tool(
         description="List calendar events between start and end (ISO 8601, e.g. 2026-01-20T00:00:00). Returns "
-        f"summaries ordered by start, up to limit (<= {MAX_PAGE}). " + REMINDER_SHOWN + UNTRUSTED,
+        f"summaries ordered by start, up to limit (<= {MAX_EVENTS}). When it returns as many as the limit, there "
+        f"may be more: ask for a shorter window. attendees holds at most {MAX_LISTED_PEOPLE}, and moreAttendees is how "
+        "many more there are: read_event gives everyone. " + EVENT_TIMES + REMINDER_SHOWN + UNTRUSTED,
         annotations=ToolAnnotations(title="List events", read_only_hint=True, open_world_hint=True),
     )
     async def list_events(start: str, end: str, limit: int = 25) -> dict[str, Any]:
         try:
             require("calendar", "readonly")
-            data = await client.calendar_view(start, end, _top(limit))
+            data = await client.calendar_view(start, end, _top(limit, MAX_EVENTS))
             events = _items(data)
             views = await gate.view_events(events)
-            return {"note": UNTRUSTED, "events": [_event_summary(e, v) for e, v in zip(events, views, strict=True)]}
+            found = [_event_summary(e, v, MAX_LISTED_PEOPLE) for e, v in zip(events, views, strict=True)]
+            return {"note": UNTRUSTED, "events": found}
         except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
         description="Read one event in full: times, location, attendees, reminder and the body as text. "
+        + EVENT_TIMES
         + REMINDER_SHOWN
         + UNTRUSTED,
         annotations=ToolAnnotations(title="Read an event", read_only_hint=True, open_world_hint=True),
@@ -887,7 +917,7 @@ def build_server(service: Service) -> MCPServer:
 
     @server.tool(
         description=f"List tasks in a To Do list (the default list unless list_id is given), up to limit "
-        f"(<= {MAX_PAGE}). " + UNTRUSTED,
+        f"(<= {MAX_TASKS}). When it returns as many as the limit, there may be more. due is in UTC. " + UNTRUSTED,
         annotations=ToolAnnotations(title="List tasks", read_only_hint=True, open_world_hint=True),
     )
     async def list_tasks(limit: int = 25, list_id: str | None = None) -> dict[str, Any]:
@@ -895,14 +925,14 @@ def build_server(service: Service) -> MCPServer:
             require("tasks", "readonly")
             where = await resolve_list(list_id)
             from_mail = await gate.has_mail_text(where)
-            tasks = _items(await client.list_tasks(where, _top(limit)))
+            tasks = _items(await client.list_tasks(where, _top(limit, MAX_TASKS)))
             return {"note": UNTRUSTED, "tasks": [_task_summary(t, await gate.view_task(t, from_mail)) for t in tasks]}
         except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)
 
     @server.tool(
-        description="Read one task in full: title, status, due date and the body as text. list_id defaults to the "
-        "default list. " + UNTRUSTED,
+        description="Read one task in full: title, status, due date (in UTC) and the body as text. list_id defaults to "
+        "the default list. " + UNTRUSTED,
         annotations=ToolAnnotations(title="Read a task", read_only_hint=True, open_world_hint=True),
     )
     async def read_task(task_id: str, list_id: str | None = None) -> dict[str, Any]:

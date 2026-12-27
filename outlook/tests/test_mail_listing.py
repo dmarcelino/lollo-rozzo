@@ -53,12 +53,12 @@ def listed(fake_outlook):
 # ── the limit ────────────────────────────────────────────────────────────────
 
 
-def test_a_limit_above_the_cap_gets_the_newest_100(tools, fake_outlook):
+def test_a_limit_above_the_cap_gets_the_newest_30(tools, fake_outlook):
     times = every_second(300)
     deliver(fake_outlook, *times)
     out = tools("list_messages", limit=500)
-    assert received(out) == times[::-1][:100] and out["more"] is True
-    assert listed(fake_outlook)[-1].url.params["$top"] == "100"
+    assert received(out) == times[::-1][:30] and out["more"] is True
+    assert listed(fake_outlook)[-1].url.params["$top"] == "30"
 
 
 def test_a_limit_below_one_gets_one_and_none_given_gets_20(tools, fake_outlook):
@@ -197,21 +197,84 @@ def test_going_further_back(tools, fake_outlook):
 
 
 def test_a_page_that_ends_inside_a_second_loses_nothing(tools, fake_outlook, service):
-    """A bulk send puts 150 messages in one second: the cursor goes on inside it, so the
+    """A bulk send puts 50 messages in one second: the cursor goes on inside it, so the
     description no longer tells agents to list that second again."""
     description = next(t for t in service_tools(service) if t.name == "list_messages").description
     assert "cursor" in description and "second" not in description
-    deliver(fake_outlook, *["2026-12-01T09:00:00Z"] * 150)
-    first = tools("list_messages", limit=100)
+    deliver(fake_outlook, *["2026-12-01T09:00:00Z"] * 50)
+    first = tools("list_messages", limit=30)
     then = tools("list_messages", cursor=first["cursor"])
-    assert len(first["messages"]) == 100 and len(then["messages"]) == 50 and then["more"] is False
-    assert len({m["id"] for m in first["messages"] + then["messages"]}) == 150
+    assert len(first["messages"]) == 30 and len(then["messages"]) == 20 and then["more"] is False
+    assert len({m["id"] for m in first["messages"] + then["messages"]}) == 50
 
 
 def test_a_list_without_a_range_says_more_too(tools, fake_outlook):
     deliver(fake_outlook, *every_second(3))
     assert tools("list_messages", limit=2)["more"] is True
     assert tools("list_messages", limit=3)["more"] is False
+
+
+# ── recipients ───────────────────────────────────────────────────────────────
+
+LISTS = pytest.mark.parametrize(
+    ("tool", "args"), [("list_messages", {}), ("search_messages", {"query": "hi"})], ids=["list", "search"]
+)
+
+
+def people(count):
+    return [f"person{i}@example.com" for i in range(count)]
+
+
+@LISTS
+def test_a_list_shows_three_recipients_and_how_many_more(tools, fake_outlook, tool, args):
+    many = people(200)
+    sent_to = {"toRecipients": [mail.person(a) for a in many], "ccRecipients": [mail.person("cc@example.com")]}
+    mid = fake_outlook.put(mail.outside(**sent_to))
+    [row] = tools(tool, **args)["messages"]
+    assert row["to"] == many[:3] and row["moreRecipients"] == 197
+    read = tools("read_message", message_id=mid)
+    assert read["to"] == many and read["cc"] == ["cc@example.com"] and "moreRecipients" not in read
+
+
+@LISTS
+def test_three_recipients_or_fewer_are_all_there(tools, fake_outlook, tool, args):
+    for count in (0, 1, 3):
+        fake_outlook.put(mail.outside(toRecipients=[mail.person(a) for a in people(count)]))
+    rows = tools(tool, **args)["messages"]
+    assert [row["to"] for row in rows] == [people(3), people(1), []]
+    assert not [row for row in rows if "moreRecipients" in row]
+
+
+def test_an_event_list_shows_three_attendees_and_how_many_more(tools, service, fake_outlook):
+    service.update_policy({"levels": {"calendar": "readonly"}})
+    window = {"start": "2026-01-20T00:00:00", "end": "2026-01-21T00:00:00"}
+    for count, more in ((20, 17), (3, None)):
+        fake_outlook.event = {"attendees": [mail.person(a) for a in people(count)]}
+        [event] = tools("list_events", **window)["events"]
+        assert event["attendees"] == people(3) and event.get("moreAttendees") == more
+        assert ("moreAttendees" in event) == (more is not None)
+        read = tools("read_event", event_id="e1")
+        assert read["attendees"] == people(count) and "moreAttendees" not in read
+
+
+@pytest.mark.parametrize(
+    ("name", "words"),
+    [
+        ("list_messages", ("at most 3", "moreRecipients", "read_message", "<= 30")),
+        ("search_messages", ("at most 3", "moreRecipients", "read_message", "<= 30")),
+        ("list_events", ("at most 3", "moreAttendees", "read_event", "<= 30", "shorter window")),
+        ("list_tasks", ("<= 50", "there may be more")),
+        ("list_folders", ("top level", "search_messages")),
+    ],
+)
+def test_the_descriptions_say_what_a_list_leaves_out(service, name, words):
+    description = next(t for t in service_tools(service) if t.name == name).description
+    assert not [word for word in words if word not in description]
+
+
+@pytest.mark.parametrize("name", ["list_events", "read_event", "list_tasks", "read_task"])
+def test_the_descriptions_say_which_time_zone_the_times_are_in(service, name):
+    assert "in UTC" in next(t for t in service_tools(service) if t.name == name).description
 
 
 # ── access ───────────────────────────────────────────────────────────────────

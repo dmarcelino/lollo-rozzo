@@ -74,14 +74,14 @@ def test_a_range_carries_a_cursor_for_the_rest_of_the_range(tools, fake_outlook)
 
 @BOTH
 def test_to_the_end(tools, fake_outlook, tool, first):
-    times = every_second(250)
+    times = every_second(70)
     deliver(fake_outlook, *times)
-    pages = [tools(tool, **first, limit=100)]
+    pages = [tools(tool, **first, limit=30)]
     while pages[-1]["more"]:
         pages.append(tools(tool, cursor=pages[-1]["cursor"]))
-    assert [len(p["messages"]) for p in pages] == [100, 100, 50]
+    assert [len(p["messages"]) for p in pages] == [30, 30, 10]
     assert [t for p in pages for t in received(p)] == times[::-1]
-    assert len({i for p in pages for i in ids(p)}) == 250
+    assert len({i for p in pages for i in ids(p)}) == 70
     assert "cursor" not in pages[-1]
 
 
@@ -196,11 +196,11 @@ def test_the_same_arguments_may_be_repeated(tools, fake_outlook, tool, first, ag
 
 
 def test_a_limit_is_repeated_as_it_was_read(tools, fake_outlook):
-    deliver(fake_outlook, *every_second(120))
+    deliver(fake_outlook, *every_second(50))
     cursor = tools("list_messages")["cursor"]
     assert len(tools("list_messages", limit=20, cursor=cursor)["messages"]) == 20
     cursor = tools("list_messages", limit=500)["cursor"]
-    for limit in (500, 100):
+    for limit in (500, 30):
         assert len(tools("list_messages", limit=limit, cursor=cursor)["messages"]) == 20
 
 
