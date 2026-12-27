@@ -100,6 +100,7 @@ class _Screened:
     trusted: bool = False
     verdict: Verdict | None = None
     asked: bool = False  # the screen was called
+    moved: bool = False  # screening moved it to Spam before, and stopped before that was kept
     skip: bool = False  # not screened: moved to Spam or Trash meanwhile, or the account's own mail
     unfetched: bool = False  # Gmail failed: stays queued for the next poll
 
@@ -226,7 +227,7 @@ class Poller:
         # Mail screening moved to Spam is matched as it arrived, without what the
         # move added: after a poll that stopped once screening had committed,
         # its rules are still noted on its quarantine entry for a release.
-        moved = {m for m, o in store.outcomes(to_fetch).items() if o.outcome == QUARANTINE} if screening else set()
+        moved = {m for m, o in store.outcomes(candidates).items() if o.outcome == QUARANTINE} if screening else set()
         ours = {"SPAM", store.get("label_quarantined") or ""}
         messages: list[Message] = []
         for mid in candidates:
@@ -334,7 +335,9 @@ class Poller:
             calls += r.asked
             if r.verdict is None:
                 failures += 1
-                done[mid] = Outcome(None, RUN, FAILED_SCREEN)
+                done[mid] = Outcome(None, QUARANTINE if r.moved else RUN, FAILED_SCREEN)
+                if r.moved:
+                    quarantined.append(Held(mid, r.message.sender, r.message.subject))
                 log.info("screened message=%s level=unscreened", mid)
                 continue
             if not_screened(r.verdict):
@@ -346,14 +349,24 @@ class Poller:
             trusted = is_trusted(r.message, self.allowed_users, listed)
             decision = decide(r.verdict, trusted, can_write, spam_move)
             outcome = QUARANTINE if decision.action is Action.QUARANTINE else HOLD if decision.hold else RUN
-            if decision.writes:
+            if r.moved:
+                # In Spam already, whatever the screen says this time: listed for release.
+                outcome = QUARANTINE
+            elif decision.writes:
                 kind = "quarantine" if outcome == QUARANTINE else "label"
                 try:
                     await write(store, gmail, mid, kind)
-                except WriteFailed:
-                    # Still in the inbox: its runs wait for the person instead.
+                except WriteFailed as e:
                     if outcome == QUARANTINE:
-                        outcome = HOLD
+                        try:
+                            in_spam = e.unsure and self._moved(await gmail.labels_of(mid) or ())
+                        except GoogleUnavailable as problem:
+                            # Not known where it is: it stays queued, and the next poll sees.
+                            problems.append(problem)
+                            continue
+                        if not in_spam:
+                            # Still in the inbox: its runs wait for the person instead.
+                            outcome = HOLD
             if outcome == QUARANTINE:
                 quarantined.append(Held(mid, r.message.sender, r.message.subject))
             done[mid] = Outcome(r.verdict, outcome)
@@ -378,6 +391,10 @@ class Poller:
             await self._stage_notices(stage)
             raise problems[0]
         return stage
+
+    def _moved(self, label_ids: Iterable[str]) -> bool:
+        """Whether a message carries what a quarantine adds: SPAM and Lollo/Quarantined."""
+        return {"SPAM", self.store.get("label_quarantined") or "?"} <= set(label_ids)
 
     async def _screen_batch(
         self, gmail: Gmail, batch: list[str]
@@ -408,9 +425,12 @@ class Poller:
                     r.skip = True
                     return
                 r.message = message
+                r.moved = self._moved(r.full.label_ids)
                 # Moved to Spam or Trash meanwhile, or the account's own mail:
                 # never "arriving mail" (matcher.is_ignored).
-                if set(r.full.label_ids) & IGNORED_LABELS or is_ignored(message, gmail.email):
+                if r.moved:
+                    pass  # by screening itself: asked again for the codes a release shows
+                elif set(r.full.label_ids) & IGNORED_LABELS or is_ignored(message, gmail.email):
                     r.skip = True
                     return
                 r.trusted = is_trusted(message, self.allowed_users, listed)

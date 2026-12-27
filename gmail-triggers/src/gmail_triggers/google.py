@@ -100,13 +100,15 @@ class HistoryExpired(Exception):
 
 
 class WriteFailed(Exception):
-    """A Gmail change that did not happen. `status_code` is Gmail's answer, 0
-    when there was none (no write scope, the network). Never marks Google as
+    """A Gmail change that did not happen, as far as is known. `status_code` is
+    Gmail's answer, 0 when there was none (no write scope, the network). `unsure`:
+    it was sent and Gmail may have made it all the same. Never marks Google as
     unavailable: a failed write leaves mail where it is."""
 
-    def __init__(self, reason: str, status_code: int = 0):
+    def __init__(self, reason: str, status_code: int = 0, unsure: bool = False):
         super().__init__(reason)
         self.status_code = status_code
+        self.unsure = unsure or status_code >= 500
 
 
 @dataclass(frozen=True)
@@ -567,7 +569,7 @@ class Gmail:
         try:
             resp = await self._send("POST", path, body=body, mark=False)
         except httpx.HTTPError as e:
-            raise WriteFailed("could not reach Gmail") from e
+            raise WriteFailed("could not reach Gmail", unsure=True) from e
         except GoogleUnavailable as e:
             # The token's refresh failed: the write didn't happen, nothing more.
             raise WriteFailed("the Google token could not be refreshed") from e
