@@ -48,7 +48,7 @@
 ## 8. The whole stack
 
 - [x] 8.1 Run every check in the Build and test sections of `outlook/`, `outlook/signin/`, `lib/`, `compose/`, `release/` and `tests/`, plus the ten suites of `lollo-common/README.md`, `shellcheck`, the doc link check and `openspec validate outlook-rest-streamed-signin --strict`. Verify that all pass, and report any that fail or could not run.
-- [ ] 8.2 On a `lollito` stack on a separate Colima VM (`tests/local-stack.md`), with the person signing in: the sign-in from the container, the refused hosts (to finalize the proxy's fixed list), a renewal after the token's expiry, a renewal with a cookie removed, each tool against the real API (tasks, a shared mailbox and the transport headers included), and the image's idle memory. Record findings in general terms in `design.md`, with no address, subject or text. If v2.0, the sign-in or the sender check doesn't hold, stop and take it to the person.
+- [ ] 8.2 (Partly done, see design.md, "Results on a real mailbox".) On a `lollito` stack on a separate Colima VM (`tests/local-stack.md`), with the person signing in: the sign-in from the container, the refused hosts (to finalize the proxy's fixed list), a renewal after the token's expiry, a renewal with a cookie removed, each tool against the real API (tasks, a shared mailbox and the transport headers included), and the image's idle memory. Record findings in general terms in `design.md`, with no address, subject or text. If v2.0, the sign-in or the sender check doesn't hold, stop and take it to the person.
 
 ## Workflow follow-up
 

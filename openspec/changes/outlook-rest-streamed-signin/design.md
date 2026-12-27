@@ -133,7 +133,7 @@ A popup opened by the sign-in becomes the streamed page until it closes. File ch
 ## Open Questions
 
 - The final fixed host list for the proxy. It comes from the refused hosts logged during the lollito run.
-- Whether `X-AnchorMailbox: SMTP:<address>` is what v2.0 needs for a shared mailbox, or the account's own anchor works. Both are one line in the client.
+- ~~Whether `X-AnchorMailbox: SMTP:<address>` is what v2.0 needs for a shared mailbox.~~ It works (see "Results on a real mailbox"). Whether the account's own anchor would too was not tried.
 
 ## Decisions during implementation
 
@@ -177,3 +177,16 @@ A popup opened by the sign-in becomes the streamed page until it closes. File ch
   - Only a sign-in page or a company's sign-in site counts as a refusal now. A renewal that reaches either of its caps (35 s for a token, 50 s in all) raises `LostAccess`: the token serves while it has 30 s left, and no call starts another renewal for `RENEW_RETRY_SECONDS`. So calls still don't spend up to 50 s each.
   - The spec stays as it is: the tool and the page still say that the person can sign in again, and add that it is tried again.
   - Rejected: trying again at every call, which would make each one wait during an outage.
+
+## Results on a real mailbox (task 8.2)
+
+Done on a stack that runs a dev build, not on `lollito`: the streamed sign-in is that build's only way to connect.
+
+- **The tools work against the real API** (the person's report, 2026-12-27, from an agent's run on test items):
+  - tasks: list the lists, create, read, change, complete and delete;
+  - calendar: create, read, change and delete an event without attendees, and find free time;
+  - mail: create and send a draft, find and read it, flag, set a category, mark unread, reply and forward drafts, and move;
+  - a shared mailbox: list folders and messages, search and read.
+- **Checked earlier on such a build:** mail lists, ranges, search and their pages, and attachments (`outlook-mail-cursor-paging`, `outlook-list-messages-date-range`), and event reminders (`outlook-event-reminders`).
+- **Not tried:** `respond_to_invite`, and events with attendees.
+- **Still open:** the transport headers and the sender check, the refused hosts and the proxy's fixed list, a renewal after the token's expiry, a renewal with a cookie removed, and the idle memory.
