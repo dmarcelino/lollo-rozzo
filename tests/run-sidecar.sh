@@ -9,8 +9,7 @@
 # unless pytest arguments narrow the run. Node 22's --test takes files or globs, not a
 # directory; the quoted glob is expanded by node inside the container. For
 # notifications, its service worker's tests (notifications/tests/*.test.mjs) also
-# run in that Node image, unless pytest arguments narrow the run; so does the
-# connect bookmarklet's test (outlook/tests/*.test.mjs); and so do
+# run in that Node image, unless pytest arguments narrow the run; and so do
 # Mini Apps' shell, SDK and check-app.mjs tests (mini-apps/tests/*.test.mjs, with the skill's folder). For
 # code-server (the gate), the editor image's own tests also run, unless pytest
 # arguments narrow the run; its first build downloads code-server. For
@@ -20,6 +19,8 @@
 # pytest image is the service's (browser/service/), and the engine's own script,
 # browser/engine/tests/run.sh, also runs, unless pytest arguments narrow the run;
 # it needs Docker on Linux with unprivileged user namespaces (browser/README.md).
+# For outlook, the sign-in browser's image script, outlook/signin/tests/run.sh,
+# also runs, unless pytest arguments narrow the run; it needs the same.
 #   tests/run-sidecar.sh <dir> [pytest args...]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -58,11 +59,6 @@ if [[ $dir == notifications && $# -eq 0 ]]; then
     "$NODE_IMAGE" node --test '/notifications/tests/*.test.mjs'
 fi
 
-if [[ $dir == outlook && $# -eq 0 ]]; then
-  docker run --rm --network none -v "$ROOT/outlook:/outlook:ro" \
-    "$NODE_IMAGE" node --test '/outlook/tests/*.test.mjs'
-fi
-
 if [[ $dir == mini-apps && $# -eq 0 ]]; then
   docker run --rm --network none -v "$ROOT/mini-apps:/mini-apps:ro" \
     -v "$ROOT/agent-skills/mini-apps:/agent-skills/mini-apps:ro" \
@@ -80,4 +76,8 @@ fi
 
 if [[ $dir == browser && $# -eq 0 ]]; then
   "$ROOT/browser/engine/tests/run.sh"
+fi
+
+if [[ $dir == outlook && $# -eq 0 ]]; then
+  "$ROOT/outlook/signin/tests/run.sh"
 fi

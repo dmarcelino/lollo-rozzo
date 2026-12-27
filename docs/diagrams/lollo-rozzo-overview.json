@@ -472,8 +472,8 @@
         {
           "path": "compose/outlook.yml",
           "line": 1,
-          "end_line": 63,
-          "label": "service, hardening and volume"
+          "end_line": 121,
+          "label": "services, hardening, network and volume"
         },
         {
           "path": "outlook/src/lollo_outlook/mcp_tools.py",
@@ -697,6 +697,28 @@
           "end_line": 67
         }
       ]
+    },
+    {
+      "id": "outlook-signin",
+      "type": "security",
+      "label": "lollo-outlook-signin",
+      "sublabel": "sign-in browser, sandbox on",
+      "pos": [
+        840,
+        1100
+      ],
+      "size": [
+        170,
+        62
+      ],
+      "sources": [
+        {
+          "path": "compose/outlook.yml",
+          "line": 82,
+          "end_line": 115,
+          "label": "its one network, no volume, seccomp"
+        }
+      ]
     }
   ],
   "boundaries": [
@@ -768,6 +790,14 @@
         "mini-apps"
       ],
       "pad": 14
+    },
+    {
+      "kind": "security-group",
+      "label": "outlook-signin network (internal)",
+      "wraps": [
+        "outlook-signin"
+      ],
+      "pad": 12
     }
   ],
   "connections": [
@@ -980,6 +1010,12 @@
       "from": "outlook",
       "to": "mail-screen",
       "label": "own token"
+    },
+    {
+      "from": "outlook",
+      "to": "outlook-signin",
+      "label": "DevTools; its only proxy",
+      "variant": "security"
     }
   ],
   "cards": [
@@ -1004,7 +1040,7 @@
         "lollo-mail-screen (no page, no route) answers Gmail triggers and Outlook, which each post an email with a token only they and it hold, with a level and reason codes, never text from the email. It calls the operator's model, any OpenAI-compatible endpoint (host.docker.internal for one on the Docker host), directly, not through lollo-pipelock. Detection, not a boundary.",
         "With lollo-pipelock, the app-server's namespace is on internal networks only and lollo-pipelock is its one way out, SSH included; the browser's engine leaves only through its own pipelock, which reaches no private host.",
         "lollo-news-radar fetches public websites through lollo-pipelock, public addresses only (not drawn).",
-        "lollo-outlook calls Microsoft Graph directly, never through pipelock (not drawn).",
+        "lollo-outlook calls Outlook REST v2.0 directly, never through pipelock (not drawn). Its sign-in browser's only way out is lollo-outlook's proxy, to Microsoft's sign-in hosts and those the person allowed.",
         "Chromium's sandbox stays on in the browser's engine, which holds no data and obeys only lollo-browser."
       ]
     },

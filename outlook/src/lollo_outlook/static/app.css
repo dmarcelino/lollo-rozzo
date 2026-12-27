@@ -92,3 +92,64 @@ details summary {
 .item-subject {
   font-weight: 600;
 }
+
+/* The sign-in stream. */
+form.inline {
+  display: inline-block;
+  margin: 8px 8px 0 0;
+}
+.stream {
+  margin: 12px 0;
+}
+.stream .address {
+  margin: 0 0 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#signin-screen {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #f3f4f6;
+  border: 1px solid var(--border, #d7dbe3);
+  border-radius: var(--radius, 8px);
+  touch-action: none;
+  cursor: default;
+}
+#signin-screen:focus-visible {
+  outline: 3px solid var(--accent, #2f6fde);
+  outline-offset: 2px;
+}
+.stream-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.stream-tools .keyboard {
+  font-size: 14px;
+}
+.stream-tools input {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 8px 10px;
+  font: inherit;
+  border: 1px solid var(--border, #d7dbe3);
+  border-radius: var(--radius, 8px);
+}
+ul.hosts {
+  padding-left: 18px;
+}
+ul.hosts li {
+  margin: 6px 0;
+}
+ul.hosts form.inline {
+  margin: 0 0 0 8px;
+}
+@media (min-width: 900px) {
+  .card#signin {
+    max-width: 1000px;
+  }
+}

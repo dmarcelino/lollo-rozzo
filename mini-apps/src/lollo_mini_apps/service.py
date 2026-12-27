@@ -615,9 +615,13 @@ class Service:
             raise Problem("rev must be the record's revision number")
         try:
             text = json.dumps(value, ensure_ascii=False, allow_nan=False)
+            size = len(text.encode())
+        except UnicodeEncodeError as e:
+            # What slice() leaves of an emoji it cut in two.
+            raise Problem("the value holds half a character; cut text between whole characters") from e
         except (TypeError, ValueError) as e:
             raise Problem("the value must be plain JSON") from e
-        if len(text.encode()) > MAX_RECORD_BYTES:
+        if size > MAX_RECORD_BYTES:
             raise Limit(f"a record is limited to {MAX_RECORD_BYTES // 1024} KiB")
         if not _depth(value, MAX_RECORD_DEPTH):
             raise Limit(f"a record nests at most {MAX_RECORD_DEPTH} levels deep")
@@ -632,7 +636,7 @@ class Service:
             if (current.rev if current else None) != rev:
                 raise Conflict("this record changed since it was read", current)
             used = self.store.data_size(app_id, space) - self.store.record_size(app_id, space, s, person, c, rid)
-            if used + len(text.encode()) > MAX_APP_DATA_BYTES:
+            if used + size > MAX_APP_DATA_BYTES:
                 raise Limit(f"this app has reached its data limit of {MAX_APP_DATA_BYTES // (1024 * 1024)} MiB")
             new_rev = self.store.next_rev(app_id)
             self.store.write_record(app_id, space, s, person, c, rid, text, new_rev)

@@ -49,7 +49,7 @@ class TrustedError(ValueError):
 @dataclass(frozen=True)
 class Withheld:
     """One item the page lists. kind is "message" or "event"; mailbox is a shared
-    mailbox's address, or "" for the person's own; date is Graph's."""
+    mailbox's address, or "" for the person's own; date is Outlook's."""
 
     key: str
     kind: str

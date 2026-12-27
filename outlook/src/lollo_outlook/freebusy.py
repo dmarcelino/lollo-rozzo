@@ -1,28 +1,25 @@
-"""Free/busy maths for the find_free_time tool: parse Graph date-times and turn a
+"""Free/busy maths for the find_free_time tool: parse Outlook's date-times and turn a
 set of busy intervals into the free gaps within a window. Kept dependency-free so
 it is unit-testable on its own."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 # The most events find_free_time pages through before giving up on completeness.
 FREE_TIME_EVENT_CAP = 500
 
 
 def parse_dt(value: object) -> datetime | None:
-    """Parse a Graph dateTime (naive, e.g. '2026-01-20T09:00:00.0000000') or a
-    user-supplied ISO string. Returns None if unparseable."""
-    if not isinstance(value, str) or not value.strip():
+    """Parse an Outlook dateTime (naive UTC, e.g. '2026-01-20T09:00:00.0000000') or a
+    user-supplied ISO string, as naive UTC so that any two compare. One without an
+    offset is UTC. Returns None if unparseable."""
+    if not isinstance(value, str):
         return None
-    text = value.strip().replace("Z", "")
-    if "." in text:
-        head, frac = text.split(".", 1)
-        digits = "".join(ch for ch in frac if ch.isdigit())[:6]
-        text = f"{head}.{digits}" if digits else head
     try:
-        return datetime.fromisoformat(text)
-    except ValueError:
+        moment = datetime.fromisoformat(value.strip())
+        return moment.astimezone(UTC).replace(tzinfo=None) if moment.tzinfo else moment
+    except (ValueError, OverflowError):
         return None
 
 

@@ -405,6 +405,119 @@ async def test_a_failed_spam_move_holds_the_run_instead(env):
     assert [f.id for f in env.store.held_for_review()] == [mid] and env.store.quarantined() == []
 
 
+def loses_the_answer(env, then=lambda: None):
+    """Gmail makes the change, and its answer never comes."""
+    real = env.fake._post
+
+    def post(path, body):
+        answer = real(path, body)
+        if path.endswith("/modify"):
+            then()
+            raise httpx.ReadTimeout("slow")
+        return answer
+
+    env.fake._post = post
+    return real
+
+
+async def test_a_spam_move_whose_answer_was_lost_is_listed_for_release(env):
+    rule = add_rule(env)
+    await screening(env)
+    mid = env.fake.add()
+    env.screen.verdicts[mid] = HIGH
+    loses_the_answer(env)
+    await env.poller.run_once()
+    assert "SPAM" in env.fake.labels_of(mid) and env.requests() == []
+    assert env.store.held_for_review() == []
+    [entry] = env.store.quarantined()
+    assert (entry.id, entry.rule_ids) == (mid, [rule.id]) and same(entry.verdict, HIGH)
+
+
+async def test_a_spam_move_gmail_never_got_still_holds(env):
+    add_rule(env)
+    await screening(env)
+    mid = env.fake.add()
+    env.screen.verdicts[mid] = HIGH
+    real = env.fake._post
+
+    def unreached(path, body):
+        if path.endswith("/modify"):
+            raise httpx.ConnectError("down")
+        return real(path, body)
+
+    env.fake._post = unreached
+    await env.poller.run_once()
+    assert "INBOX" in env.fake.labels_of(mid) and env.requests() == [] and env.store.quarantined() == []
+    assert [f.id for f in env.store.held_for_review()] == [mid]
+
+
+async def test_a_spam_move_that_cannot_be_checked_is_settled_by_the_next_poll(env):
+    """The answer is lost and Gmail can't be asked either: the message waits, and the
+    next poll finds it in Spam. Its verdict is asked again, so a release still tells
+    the agent what was found."""
+    rule = add_rule(env)
+    await screening(env)
+    mid = env.fake.add()
+    env.screen.verdicts[mid] = HIGH
+
+    def down(message_id):
+        raise httpx.ConnectError("Gmail down")
+
+    real = loses_the_answer(env, lambda: setattr(env.fake, "on_message", down))
+    await env.poller.run_once()
+    assert env.store.outcomes([mid]) == {} and [m for m, _ in env.store.queued()] == [mid]
+    assert env.requests() == []
+    env.fake._post, env.fake.on_message = real, None
+    env.clock.t += 120
+    await env.poller.run_once()
+    [entry] = env.store.quarantined()
+    assert (entry.id, entry.rule_ids) == (mid, [rule.id]) and same(entry.verdict, HIGH)
+    assert env.requests() == [] and env.store.held_for_review() == [] and env.store.queued() == []
+
+
+@pytest.mark.parametrize("again", ["high", "clean", "down"])
+async def test_mail_moved_just_before_a_stop_is_listed_by_the_next_poll(env, monkeypatch, again):
+    """The service stops after Gmail's move and before the commit. Whatever the screen
+    says the second time, the mail is in Spam, so it is listed for release."""
+    rule = add_rule(env)
+    await screening(env)
+    mid = env.fake.add()
+    env.screen.verdicts[mid] = HIGH
+    real = env.store.record_screening
+
+    def stopped(**kwargs):
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(env.store, "record_screening", stopped)
+    with pytest.raises(RuntimeError):
+        await env.poller.run_once()
+    assert "SPAM" in env.fake.labels_of(mid) and env.store.quarantined() == []
+    monkeypatch.setattr(env.store, "record_screening", real)
+    if again == "clean":
+        env.screen.verdicts[mid] = verdict("clean")
+    if again == "down":
+        env.screen.verdicts[mid] = None
+    writes = len(env.fake.writes)
+    env.clock.t += 120
+    await env.poller.run_once()
+    assert [(f.id, f.rule_ids) for f in env.store.quarantined()] == [(mid, [rule.id])]
+    assert env.requests() == [] and len(env.fake.writes) == writes
+    assert env.store.released(mid)
+    env.clock.t += 120
+    await env.poller.run_once()
+    [req] = env.requests()
+    assert rows(req["prompt"])[0].startswith(f"{mid};")
+
+
+async def test_mail_the_person_moved_to_spam_is_not_ours(env):
+    add_rule(env)
+    await screening(env)
+    mid = env.fake.add()
+    env.fake.messages[mid]["labelIds"] = ["SPAM"]
+    await env.poller.run_once()
+    assert env.screen.checks == [] and env.store.quarantined() == [] and env.requests() == []
+
+
 async def test_a_renamed_or_deleted_label_is_found_again_or_made(env):
     await screening(env)
     first = env.fake.add()

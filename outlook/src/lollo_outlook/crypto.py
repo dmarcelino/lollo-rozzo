@@ -1,14 +1,16 @@
 """Encrypt the stored Outlook session at rest.
 
-The session (access token, refresh token, account, authority) is sealed with
+The session (the bearer token, the sign-in browser's Microsoft cookies and the
+account) is sealed with
 AES-256-GCM under a key derived by scrypt from ``OUTLOOK_SECRET`` and a random
 salt kept beside the file. The secret lives only in the environment
 (compose/outlook.yml, from lolloctl), never on the data volume, so reading the
 volume alone — a stray copy, a mounted backup — does not reveal the token.
 
-Unlike the vault, there is no passphrase and no lock: the sidecar must refresh
+Unlike the vault, there is no passphrase and no lock: the sidecar must renew
 the token unattended, so the key is available whenever the process runs. This is
-encryption at rest, not an approval gate.
+encryption at rest, not an approval gate, and someone holding both the volume and
+the stack's environment can open it (docs/outlook.md says so).
 """
 
 from __future__ import annotations
@@ -22,7 +24,9 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 KEY_BYTES = 32
 NONCE_BYTES = 12
 SALT_BYTES = 16
-_AAD = b"lollo-outlook-session-v1"
+# v2: the REST session. A file sealed by the Graph version (v1) fails to open and
+# counts as no connection.
+_AAD = b"lollo-outlook-session-v2"
 
 # 2^15 * 8 * 128 bytes = 32 MiB per derivation; done once at startup, not per call.
 _N, _R, _P = 2**15, 8, 1

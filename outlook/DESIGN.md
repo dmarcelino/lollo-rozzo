@@ -1,5 +1,7 @@
 # Outlook: implementation plan
 
+Note (2026-12-17): the sidecar no longer uses Microsoft Graph or the bookmarklet. It calls Outlook REST v2.0 with the token of a sign-in on the page, in the sign-in browser `lollo-outlook-signin`: openspec change `outlook-rest-streamed-signin`. The record below is kept as it was.
+
 Note (2026-11-11): moved here from `docs/outlook-plan.md` when the design records moved next to their code. The sidecar has since been built on `outlook-mcp` (the status line below is from when the plan was written); [README.md](README.md) describes it as built. The record below is unchanged.
 
 Status: design. Branch `outlook-mcp`. Not yet implemented beyond the enforcement
@@ -118,10 +120,10 @@ Levels are cumulative, lowest first; `off` (null) means the service is absent.
 | Service | Levels (low -> high) | What each adds |
 |---|---|---|
 | Mail | readonly | read folders, search, read a message, list/download attachments |
-| | organize | move, mark read, flag, categories |
 | | drafts | create a draft, a reply draft, a forward draft |
-| | send | send a draft, send a reply |
-| | full | mailbox settings (e.g. automatic replies) |
+| | organize | move, mark read, flag, categories |
+| | send | send a draft |
+| | full | nothing more than send today |
 | Calendar | readonly | read events, free/busy |
 | | self-events | create/update/delete events on the own calendar **with no attendees** |
 | | full | events with attendees/invitations, respond to invitations |
@@ -145,7 +147,9 @@ Levels are cumulative, lowest first; `off` (null) means the service is absent.
   - **Empty list = no recipient restriction** (the level still gates whether
     sending exists at all).
   - Applies to every address the account would deliver to or notify: `To`/`Cc`/`Bcc`
-    of a send or reply, and the attendees of a calendar event at `full`.
+    of a send or reply, the attendees of a calendar event at `full` (those a
+    change brings and those the event already has), and the organizer an
+    invitation is answered to.
   - **Fails closed:** a send/reply/event whose recipients cannot be parsed cleanly
     is refused, not guessed at. `recipients.py` holds this logic and its tests.
 
@@ -168,15 +172,22 @@ Each tool is marked read-only or writing (MCP `readOnlyHint`), so Lettuce's MCP
 bridge shows the right verb and applies its approval mode to writes. Every tool
 that returns mail or event text prefixes it with the untrusted-content note.
 
-- **Mail** — `list_folders`, `search_messages`, `read_message` (the text a
-  reader would see, length-capped), `list_attachments`, `download_attachment` (content returned
-  inline, never a server path), `move_message`, `set_flag`, `set_categories`,
-  `mark_read`, `create_draft`, `create_reply_draft`, `create_forward_draft`,
-  `send_draft`, `send_reply`.
+- **Mail** — `list_folders`, `list_messages` (a folder newest first, up to
+  100, optionally only what was received from `since` (kept) to `before` (left
+  out)), `search_messages` (up to 100), both page by page: `more` when Outlook
+  has a further page, and a `cursor` that returns it, `read_message` (the text
+  a reader would see, length-capped), `list_attachments`,
+  `download_attachment` (content returned inline, never a server path),
+  `move_message`, `set_flag`, `set_categories`, `mark_read`, `create_draft`,
+  `create_reply_draft`, `create_forward_draft`, `send_draft`, `send_reply`.
 - **Shared mailbox** — the mail read tools take an optional `mailbox` address,
   accepted only for a listed shared mailbox and only for reads.
-- **Calendar** — `list_events`, `read_event`, `find_free_time`, `create_event`,
-  `update_event`, `delete_event`, `respond_to_invite` (full only).
+- **Calendar** — `list_events` and `read_event` (each event's reminder as
+  `reminderMinutes`: the minutes before the start, `null` when it is off, left
+  out of an event without its text), `find_free_time`, `create_event` and
+  `update_event` (both take an optional `reminder`: 0 to 40320 whole minutes
+  before the start, or `"off"`; left out, nothing about it is sent),
+  `delete_event`, `respond_to_invite` (full only).
 - **Tasks** — `list_task_lists`, `list_tasks`, `read_task`, `create_task`,
   `update_task`, `complete_task`, `delete_task`.
 

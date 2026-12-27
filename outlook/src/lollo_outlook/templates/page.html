@@ -3,38 +3,87 @@
 {% block content %}
 {% set policy = status_info.policy %}
 
-<section class="card">
+{% set signin = status_info.signin %}
+<section class="card" id="signin">
   <h1>Outlook</h1>
-  {% if status_info.connected %}
-    <div class="banner good"><p>Connected as <strong>{{ status_info.account }}</strong>.
-      {% if not status_info.can_refresh %}
-        <br>This session has no refresh token, so it will stop working when the access token expires
-        (about an hour). Reconnect then.
-      {% endif %}
-    </p></div>
-    <form method="post" action="{{ base }}/disconnect">
+  {% if signin.signing_in %}
+    <p>Sign in to Outlook in the picture below, as you would in your own browser. Check the address above the
+      picture before you type a password. Press <kbd>Esc</kbd> to leave the picture with the keyboard.</p>
+    <div class="stream" id="signin-stream" data-path="{{ base }}/signin">
+      <p class="address"><span class="muted">Address:</span> <span id="signin-address">starting…</span></p>
+      <canvas id="signin-screen" tabindex="0" width="1280" height="900"
+        aria-label="The sign-in page. Click it, then type; Esc leaves it."></canvas>
+      <div class="stream-tools">
+        <label class="keyboard" for="signin-text">Type here (phones, or to paste)</label>
+        <input id="signin-text" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+          enterkeyhint="send">
+      </div>
+      <p id="signin-status" class="muted" role="status"></p>
+    </div>
+    <form method="post" action="{{ base }}/signin/cancel">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="button ghost">Disconnect</button>
+      <button class="button ghost">Cancel</button>
     </form>
   {% else %}
-    <div class="banner"><p>Not connected. Use the bookmarklet below while signed in to Outlook on the web.</p></div>
+    {% if status_info.connected %}
+      <div class="banner good"><p>Connected as <strong>{{ status_info.account }}</strong>.</p></div>
+    {% else %}
+      <div class="banner"><p>Not connected.</p></div>
+    {% endif %}
+    {% if signin_error or signin.message %}
+      <div class="banner warn" role="alert"><p>{{ signin_error or signin.message }}</p></div>
+    {% endif %}
+    {% if signin.available %}
+      <form method="post" action="{{ base }}/signin/start" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="button">{% if status_info.connected %}Sign in again{% else %}Sign in to Outlook{% endif %}</button>
+      </form>
+      <p class="muted">You sign in to Microsoft in a browser that runs on your Lettuce's server and is shown here.
+        It keeps your Outlook sign-in, sealed, until you disconnect, and renews it without you.</p>
+    {% else %}
+      <p class="muted">The sign-in browser isn't set up on this stack yet. Ask whoever runs your Lettuce to run
+        <code>lolloctl up</code>.</p>
+    {% endif %}
+    {% if status_info.connected %}
+      <form method="post" action="{{ base }}/disconnect" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="button ghost">Disconnect</button>
+      </form>
+    {% endif %}
   {% endif %}
-</section>
 
-<section class="card">
-  <h2>Connect with the bookmarklet</h2>
-  <ol>
-    <li>Drag this link to your bookmarks bar: <a class="button" href="{{ bookmarklet_href }}">Connect Outlook</a></li>
-    <li>Open <code>https://outlook.cloud.microsoft/mail/</code> and wait for your mail to load.</li>
-    <li>Click the <strong>Connect Outlook</strong> bookmark. A new tab opens here and connects the session.</li>
-  </ol>
-  <details>
-    <summary>What the bookmarklet does (read before you add it)</summary>
-    <p>It reads the sign-in your browser already holds for Outlook and sends it to this page over your
-       stack's private address. It does not type your password and sends nothing anywhere else.</p>
-    <pre class="code">{{ bookmarklet_source }}</pre>
-  </details>
-  <p id="connect-status" class="muted" role="status"></p>
+  {% if signin.refused or signin.allowed %}
+    <h2 id="hosts">Sign-in hosts</h2>
+    {% if signin.refused %}
+      <p class="muted">The sign-in browser reaches only Microsoft. If your company signs you in on its own site, allow
+        that host and sign in again. Allow only a host you recognise.</p>
+      <ul class="hosts">
+        {% for host in signin.refused %}
+        <li><code>{{ host }}</code> was refused.
+          <form method="post" action="{{ base }}/signin/hosts/allow" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="host" value="{{ host }}">
+            <button class="button small">Allow</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if signin.allowed %}
+      <p class="muted">Hosts you allowed besides Microsoft's:</p>
+      <ul class="hosts">
+        {% for host in signin.allowed %}
+        <li><code>{{ host }}</code>
+          <form method="post" action="{{ base }}/signin/hosts/remove" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="host" value="{{ host }}">
+            <button class="button ghost small">Remove</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+  {% endif %}
 </section>
 
 <section class="card">

@@ -152,14 +152,24 @@ triggers_config() {
   landing_config
 }
 
-# outlook_config -> the rendered config also holds the Outlook service
-# compose/outlook.yml renders, the mail screen and the landing service
+# outlook_config -> the rendered config also holds the Outlook services
+# compose/outlook.yml renders (the sidecar, its sign-in browser and their
+# network), the mail screen and the landing service; the test's copy of the code
+# has the browser engine's seccomp profile, which the sign-in browser uses
 outlook_config() {
+  mkdir -p "$H/browser/engine"
+  printf '{"defaultAction":"SCMP_ACT_ERRNO"}\n' >"$H/browser/engine/seccomp.json"
   # shellcheck disable=SC2016 # ${KEY} is for the stub, not for bash
   config_edit '.services["lollo-outlook"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],
-      "environment":('"$LOLLO_ENV"' + {"SCREEN_TOKEN":"${SCREEN_TOKEN_OUTLOOK}","SCREEN_URL":"http://lollo-mail-screen:8000"}),
-      "networks":{"agents":null,"default":null},
-      "volumes":[{"type":"volume","source":"outlook-data","target":"/data","volume":{}}]}'
+      "environment":('"$LOLLO_ENV"' + {"OUTLOOK_SIGNIN_SECRET":"${OUTLOOK_SIGNIN_SECRET}","SCREEN_TOKEN":"${SCREEN_TOKEN_OUTLOOK}","SCREEN_URL":"http://lollo-mail-screen:8000"}),
+      "networks":{"agents":null,"default":null,"outlook-signin":null},
+      "volumes":[{"type":"volume","source":"outlook-data","target":"/data","volume":{}}]}
+    | .services["lollo-outlook-signin"] = {"read_only":true,"cap_drop":["ALL"],"tmpfs":["/tmp"],"shm_size":"268435456",
+      "command":null,"entrypoint":null,
+      "environment":{"OUTLOOK_SIGNIN_SECRET":"${OUTLOOK_SIGNIN_SECRET}","OUTLOOK_SIGNIN_PROXY":"http://lollo-outlook:8888","TZ":"UTC"},
+      "networks":{"outlook-signin":null},"mem_limit":"1073741824","pids_limit":256,
+      "security_opt":["no-new-privileges:true","seccomp='"$H"'/browser/engine/seccomp.json"]}
+    | .networks["outlook-signin"] = {"name":"lollo-alfred_outlook-signin","ipam":{},"internal":true}'
   screen_config
   landing_config
 }
@@ -1865,8 +1875,98 @@ test_check_refuses_an_outlook_that_loses_its_isolation() {
   outlook_refused "$OL.network_mode = \"service:app-server\"" "lollo-outlook must not set network_mode"
   outlook_refused "$OL.volumes += [{\"type\":\"bind\",\"source\":\"/srv\",\"target\":\"/srv\"}]" "lollo-outlook must not mount host paths"
   outlook_refused "$OL.volumes += [{\"type\":\"volume\",\"source\":\"scratch\",\"target\":\"/scratch\"}]" "lollo-outlook may mount only its volume outlook-data"
-  outlook_refused "$OL.networks = {\"default\":null,\"code-egress\":null}" "lollo-outlook must be on the default and agents networks only"
+  outlook_refused "$OL.networks = {\"default\":null,\"code-egress\":null}" "lollo-outlook must be on the default, agents and outlook-signin networks only"
+  outlook_refused "$OL.networks = {\"default\":null,\"agents\":null}" "lollo-outlook must be on the default, agents and outlook-signin networks only"
   outlook_refused "$OL.environment.CF_ACCESS_AUD = \"\${CF_ACCESS_AUD}\"" "lollo-outlook must accept only the lollo's Access application"
+}
+
+OS='.services["lollo-outlook-signin"]'
+
+test_check_refuses_a_sign_in_browser_that_loses_its_isolation() {
+  outlook_refused "del($OS)" "the lollo-outlook profile is on but lollo-outlook-signin is not in the rendered config"
+  outlook_refused "del($OS.read_only)" "lollo-outlook-signin must have read_only: true"
+  outlook_refused "$OS.cap_drop = [\"NET_RAW\"]" "lollo-outlook-signin must drop all capabilities"
+  outlook_refused "$OS.privileged = true" "lollo-outlook-signin must not set privileged"
+  outlook_refused "$OS.security_opt = [\"seccomp=/x/seccomp.json\"]" "lollo-outlook-signin must have no-new-privileges"
+  outlook_refused "del($OS.mem_limit)" "lollo-outlook-signin must have a mem_limit and a pids_limit"
+  outlook_refused "$OS.volumes = [{\"type\":\"volume\",\"source\":\"scratch\",\"target\":\"/scratch\"}]" "lollo-outlook-signin must not mount anything"
+  outlook_refused "$OS.volumes = [{\"type\":\"volume\",\"source\":\"outlook-data\",\"target\":\"/data\"}]" "lollo-outlook-signin mount(s) the Outlook session volume"
+  outlook_refused "$OS.networks = {\"outlook-signin\":null,\"default\":null}" "lollo-outlook-signin must be on the outlook-signin network only"
+  outlook_refused "$OS.networks = {\"outlook-signin\":null,\"agents\":null}" "lollo-outlook-signin must be on the outlook-signin network only"
+  outlook_refused "$OS.security_opt = [\"no-new-privileges:true\"]" "lollo-outlook-signin must run with seccomp="
+  outlook_refused "$OS.security_opt += [\"seccomp=unconfined\"]" "lollo-outlook-signin must run with seccomp="
+  outlook_refused "$OS.security_opt += [\"apparmor=unconfined\"]" "lollo-outlook-signin must not set apparmor=unconfined"
+  outlook_refused "$OS.user = \"root\"" "lollo-outlook-signin must not run as root"
+  outlook_refused "$OS.command = [\"--no-sandbox\"]" "lollo-outlook-signin must not turn Chromium's sandbox off (--no-sandbox)"
+  outlook_refused "$OS.environment.CHROMIUM_FLAGS = \"--no-zygote\"" "lollo-outlook-signin must not turn Chromium's sandbox off (CHROMIUM_FLAGS=--no-zygote)"
+}
+
+test_check_refuses_another_member_or_an_open_outlook_signin_network() {
+  outlook_refused '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.networks["outlook-signin"] = null' "searxng join(s) Outlook's sign-in network; only lollo-outlook and lollo-outlook-signin may"
+  outlook_refused '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.networks.x = null | .networks.x = {"name":"lollo-alfred_outlook-signin"}' "searxng join(s) Outlook's sign-in network"
+  outlook_refused '.networks["outlook-signin"].internal = false' "the outlook-signin network must be internal"
+}
+
+test_check_refuses_outlooks_namespace_or_sign_in_network_whatever_the_profiles() {
+  local edit
+  for edit in '.services.searxng.network_mode = "service:lollo-outlook-signin"' \
+    '.services.searxng.network_mode = "container:lollo-alfred-lollo-outlook-1"'; do
+    teardown
+    setup
+    added
+    config_edit ".services.searxng.cap_drop = [\"NET_RAW\"] | $edit"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: searxng shares the network namespace of Outlook"
+  done
+  teardown
+  setup
+  added
+  config_edit '.services.searxng.cap_drop = ["NET_RAW"] | .services.searxng.networks.x = null | .networks.x = {"name":"lollo-alfred_outlook-signin","internal":true}'
+  ctl check alfred
+  bad_rc
+  out_has "alfred: searxng join(s) Outlook's sign-in network; only lollo-outlook and lollo-outlook-signin may"
+}
+
+test_check_refuses_a_missing_sign_in_seccomp_file() {
+  added
+  with_outlook
+  rm "$H/browser/engine/seccomp.json"
+  ctl check alfred
+  bad_rc
+  out_has "alfred: the sign-in browser's seccomp profile $H/browser/engine/seccomp.json is missing"
+}
+
+test_check_refuses_a_missing_or_malformed_outlook_signin_secret() {
+  local k
+  for k in "" short "$(printf 'a%.0s' {1..42})" "$(printf 'a%.0s' {1..42})+"; do
+    teardown
+    setup
+    added
+    with_outlook
+    sed -i "s/^OUTLOOK_SIGNIN_SECRET=.*/OUTLOOK_SIGNIN_SECRET=$k/" "$D/stacks/alfred/stack.env"
+    ctl check alfred
+    bad_rc
+    out_has "alfred: OUTLOOK_SIGNIN_SECRET must be at least 43 base64url characters"
+  done
+}
+
+test_up_creates_the_outlook_signin_secret_once() {
+  added
+  local s
+  s=$(senv alfred OUTLOOK_SIGNIN_SECRET)
+  [[ $s =~ ^[A-Za-z0-9_-]{43}$ ]] || fail "bad secret [$s]"
+  ctl add hal hal@example.com
+  ok_rc
+  [[ $(senv hal OUTLOOK_SIGNIN_SECRET) != "$s" ]] || fail "same sign-in secret"
+  ctl up alfred
+  ok_rc
+  eq "$(senv alfred OUTLOOK_SIGNIN_SECRET)" "$s"
+  sed -i '/^OUTLOOK_SIGNIN_SECRET=/d' "$D/stacks/alfred/stack.env"
+  ctl up alfred
+  ok_rc
+  [[ $(senv alfred OUTLOOK_SIGNIN_SECRET) =~ ^[A-Za-z0-9_-]{43}$ ]] || fail "secret not recreated"
+  [[ $(senv alfred OUTLOOK_SIGNIN_SECRET) != "$s" ]] || fail "secret reused"
 }
 
 test_check_refuses_a_short_outlook_secret() {
@@ -2959,6 +3059,66 @@ test_compose_renders_the_notifications_service_with_either_sender_only() {
   done
 }
 
+# health_timing FILE SERVICE KEY -> KEY of the service's health check in the
+# overlay FILE, whether it is written on one line ({interval: 1m, ...}) or over
+# several; empty when the service or the key is not there
+health_timing() {
+  awk -v svc="  $2:" -v key="$3" '
+    /^  [^ #]/ { on = ($0 == svc); hc = 0 }
+    on && /^    [^ #]/ { hc = ($1 == "healthcheck:") }
+    on && hc && match($0, "(^|[ {])" key ": *[^,} ]+") {
+      v = substr($0, RSTART, RLENGTH); sub(/.*: */, "", v); print v; exit
+    }' "$1"
+}
+
+# Every published image with a HEALTHCHECK has its timing set in the overlay, so
+# no new service is left at its image's 30 seconds.
+test_healthchecks_time_every_published_image_with_a_health_check() {
+  local image context services svc n=0 y=$ROOT/compose/healthchecks.yml
+  while read -r image context _ services; do
+    [[ -n $image && $image != \#* && $services != - ]] || continue
+    grep -q '^HEALTHCHECK' "$ROOT/$context/Dockerfile" || continue
+    for svc in ${services//,/ }; do
+      n=$((n + 1))
+      case $(health_timing "$y" "$svc" interval) in
+      1m | 5m) ;;
+      "") fail "$svc: its image ($image) has a HEALTHCHECK, but compose/healthchecks.yml has no interval for it" ;;
+      *) fail "$svc: its health check's interval must be 1m or 5m" ;;
+      esac
+    done
+  done <"$ROOT/release/images"
+  ((n > 0)) || fail "found no published image with a HEALTHCHECK"
+}
+
+# A service others wait for is found broken in about 2 minutes; any interval
+# is long only once the first check passed.
+test_healthchecks_keep_start_up_quick() {
+  local svc y=$ROOT/compose/healthchecks.yml waited
+  waited="app-server lollo-browser-engine lollo-code-server-editor"
+  # What our own overlays wait for is in the list (upstream waits for the app-server).
+  while read -r svc; do
+    [[ " $waited " == *" $svc "* ]] || fail "$svc is waited for (service_healthy): give it a 1m interval and add it here"
+  done < <(awk '$1 == "condition:" && $2 == "service_healthy" { sub(/:$/, "", prev); print prev } { prev = $1 }' "$ROOT"/compose/*.yml)
+  for svc in app-server lollo-browser-engine; do
+    eq "$svc $(health_timing "$y" "$svc" interval) $(health_timing "$y" "$svc" retries)" "$svc 1m 2"
+  done
+  eq "$(health_timing "$ROOT/compose/code-server.yml" lollo-code-server-editor interval)" 1m
+  eq "$(health_timing "$ROOT/compose/code-server.yml" lollo-code-server-editor retries)" 2
+  eq "$(health_timing "$ROOT/compose/shared/gotenberg.yml" gotenberg interval)" 5m
+  eq "$(health_timing "$ROOT/compose/shared/gotenberg.yml" gotenberg start_interval)" 2s
+  while read -r svc; do
+    eq "$svc $(health_timing "$y" "$svc" start_period) $(health_timing "$y" "$svc" start_interval)" "$svc 60s 2s"
+  done < <(sed -n 's/^  \([a-z-]*\):$/\1/p' "$y")
+}
+
+# Timing only: with a `test`, the overlay would replace the image's or
+# upstream's own check.
+test_healthchecks_overlay_sets_timing_only() {
+  local y=$ROOT/compose/healthchecks.yml got
+  got=$(grep -vE '^ *(#|$)' "$y" | grep -vE '^services:$|^  [a-z-]+:$|^    healthcheck: \{interval: [15]m, (retries: 2, )?start_period: 60s, start_interval: 2s\}$') || true
+  [[ -z $got ]] || fail "compose/healthchecks.yml holds more than health check timing: $got"
+}
+
 test_the_notifications_overlay_has_exactly_the_senders_profiles() {
   local senders yml
   senders=$(. "$ROOT/lib/common.sh" && for e in "${NOTIFY_SOURCES[@]}"; do echo "${e#* }"; done | sort | paste -sd,)
@@ -3591,7 +3751,7 @@ test_compose_ignores_the_callers_environment() {
   PUBLIC_ORIGIN=https://evil.example ctl up alfred
   ok_rc
   log_lacks "PUBLIC_ORIGIN=https://evil.example"
-  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml --env-file $D/stacks/alfred/stack.env"
   log_lacks "pipelock-proxy.yml"
 }
 
@@ -3600,7 +3760,7 @@ test_compose_adds_the_proxy_overlay_only_with_pipelock() {
   with_pipelock
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
 }
 
 # The proxy overlay replaces the app-server's networks (agents and
@@ -3612,7 +3772,7 @@ test_compose_merges_doc_tools_after_the_proxy_overlay() {
   ctl compose alfred ps
   ok_rc
   log_has "-f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml"
-  log_has "-f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/pipelock-proxy.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
 }
 
 # PIPELOCK_DIRECT: private destinations the agents' pipelock may reach (a model
@@ -8075,7 +8235,7 @@ test_compose_adds_the_doc_tools_overlay_and_its_values_only_with_the_profile() {
   with_docs
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
   log_has "docker-env DOC_TOOLS_NETWORK=lollo-doc-tools-alfred DOC_TOOLS_VOLUME=lollo-doc-tools-$(docs_tag)"
   grep -q '^DOC_TOOLS' "$D/stacks/alfred/stack.env" && fail "doc-tools values written to stack.env"
   true
@@ -8091,7 +8251,7 @@ test_up_with_doc_tools_builds_creates_and_connects_before_reporting() {
   log_has "docker network create --internal --label lollo.doc-tools.stack=alfred lollo-doc-tools-alfred"
   log_has "docker network connect --alias gotenberg lollo-doc-tools-alfred gotenberg-id"
   # The network exists before the app-server joins it, and Gotenberg joins after.
-  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
+  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/mini-apps.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
     fail "the network was created after compose up"
   (($(line_of "-p lollo_shared") > $(line_of "up -d --no-build --pull missing --remove-orphans"))) || fail "gotenberg started before the stack"
 }
@@ -9362,7 +9522,7 @@ test_compose_always_merges_the_code_editor_overlay() {
   added
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml --env-file"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/outlook.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/mail-screen.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml --env-file"
 }
 
 test_profiles_routes_the_code_editor_and_lists_it_on_the_landing_page() {

@@ -11,7 +11,7 @@ from starlette.testclient import TestClient
 from lollo_outlook import gate, mcp_tools
 from lollo_outlook.app import create_app
 
-from .conftest import ORIGIN, call_tool, connect
+from .conftest import PEER, ORIGIN, call_tool, connect
 
 SHOWN = "Lunch on Friday?"
 HIDING = {
@@ -37,7 +37,7 @@ def html(content: str) -> dict:
 def tools(service, authenticator):
     connect(service)
     service.update_policy({"levels": {"mail": "readonly", "calendar": "readonly", "tasks": "readonly"}})
-    with TestClient(create_app(service, authenticator, ORIGIN), base_url=ORIGIN) as c:
+    with TestClient(create_app(service, authenticator, ORIGIN), base_url=ORIGIN, client=PEER) as c:
         yield lambda name, **args: call_tool(c, name, args)
 
 
@@ -137,13 +137,13 @@ def test_an_event_and_a_task_leave_hidden_text_out(tools, fake_outlook):
 
 
 def test_long_lists_are_read_off_the_event_loop(tools, fake_outlook, monkeypatch):
-    """50 messages of 64 Ki characters take seconds to read: other requests (a
-    health check, another agent's call) must not wait for them."""
+    """100 messages (the cap) of 64 Ki characters take seconds to read: other
+    requests (a health check, another agent's call) must not wait for them."""
     threads, loop = set(), set()
     real_read, real_tool = gate.readable, mcp_tools._msg_summary
     monkeypatch.setattr(gate, "readable", lambda *a: threads.add(threading.get_ident()) or real_read(*a))
     monkeypatch.setattr(mcp_tools, "_msg_summary", lambda *a: loop.add(threading.get_ident()) or real_tool(*a))
     body = html("<p>More words.</p>" * 3800)
-    fake_outlook.rows = [{"id": f"m{i}", "subject": "Hello", "body": body} for i in range(50)]
-    assert len(tools("list_messages", limit=50)["messages"]) == 50
+    fake_outlook.rows = [{"id": f"m{i}", "subject": "Hello", "body": body} for i in range(100)]
+    assert len(tools("list_messages", limit=100)["messages"]) == 100
     assert threads and not threads & loop

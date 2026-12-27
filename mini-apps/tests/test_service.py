@@ -96,6 +96,15 @@ def test_record_size_and_depth_limits(service):
         put(service, app_id, OWNER, "shared", "items", "deep", deep)
 
 
+def test_half_an_emoji_is_refused_not_an_error(service):
+    app_id = new_app(service)
+    for value in ("\ud83d", {"text": "cut \ud83d"}, {"\ud83d": 1}):
+        with pytest.raises(Problem, match="character"):
+            put(service, app_id, OWNER, "shared", "items", "a", value)
+    assert listed(service, app_id, OWNER, "shared", "items") == {}
+    assert put(service, app_id, OWNER, "shared", "items", "a", "\U0001f600").value == "\U0001f600"
+
+
 def test_the_app_data_limit_refuses_writes_and_reads_keep_working(service, monkeypatch):
     import lollo_mini_apps.service as svc
 
