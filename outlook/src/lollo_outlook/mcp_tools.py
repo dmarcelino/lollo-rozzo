@@ -28,7 +28,7 @@ from mcp.types import ToolAnnotations
 from .config import MAX_ATTACHMENT_BYTES, MAX_PAGE
 from .freebusy import FREE_TIME_EVENT_CAP, free_gaps, parse_dt
 from .gate import View, Withholding
-from .outlook_client import OutlookError
+from .outlook_client import BadId, OutlookError
 from .paging import Page
 from .screening import attachment
 from .service import Service
@@ -60,7 +60,7 @@ class BadArgument(Exception):
 
 
 def _problem(error: Exception) -> dict[str, Any]:
-    if isinstance(error, (Denied, BadArgument)):
+    if isinstance(error, (Denied, BadArgument, BadId)):
         return {"error": str(error)}
     if isinstance(error, Withholding):
         return {"error": "This message is withheld.", **error.fields}
@@ -194,13 +194,14 @@ def _split_addresses(value: Any) -> list[str]:
     return out
 
 
+def _reached(recipients: Any) -> list[str]:
+    """Everyone in a list Outlook would write to, for the allowed-recipients check: an
+    empty string for one whose address can't be read, so that it is not passed over."""
+    return [_address(recipient) or "" for recipient in recipients] if isinstance(recipients, list) else []
+
+
 def _message_recipients(message: dict[str, Any]) -> list[str]:
-    out: list[str] = []
-    for key in ("toRecipients", "ccRecipients", "bccRecipients"):
-        for address in _addresses(message.get(key)):
-            if address not in out:
-                out.append(address)
-    return out
+    return [a for key in ("toRecipients", "ccRecipients", "bccRecipients") for a in _reached(message.get(key))]
 
 
 def _shown(recipient: Any) -> str | None:
@@ -310,6 +311,14 @@ def build_server(service: Service) -> MCPServer:
         outside = guard.outside(addresses)
         if outside:
             raise Denied(f"Refused: {what} {', '.join(outside)}, not on the allowed recipients list set on the Outlook page.")
+
+    def check_attendees(event: Any) -> None:
+        """Before a change to an event Outlook tells its attendees of: the level, and
+        every attendee it has now on the allowed-recipients list."""
+        attendees = _reached(event.get("attendees")) if isinstance(event, dict) else []
+        if attendees:
+            require("calendar", "full")
+            check_recipients(attendees, "notifying")
 
     async def message_list(messages: list[dict[str, Any]], mailbox: str | None, on: bool) -> dict[str, Any]:
         views = await gate.view_messages(messages, mailbox, on)
@@ -660,7 +669,8 @@ def build_server(service: Service) -> MCPServer:
 
     @server.tool(
         description="Find free gaps of at least `minutes` between start and end (ISO 8601, e.g. "
-        "2026-01-20T00:00:00), from the user's own calendar. Returns the busy blocks and the free gaps.",
+        "2026-01-20T00:00:00; without an offset it is UTC), from the user's own calendar. Returns the busy blocks and "
+        "the free gaps, in UTC. Events shown as free, and cancelled ones, are not busy.",
         annotations=ToolAnnotations(title="Find free time", read_only_hint=True, open_world_hint=True),
     )
     async def find_free_time(start: str, end: str, minutes: int = 30) -> dict[str, Any]:
@@ -669,10 +679,14 @@ def build_server(service: Service) -> MCPServer:
             window_start, window_end = parse_dt(start), parse_dt(end)
             if window_start is None or window_end is None or window_end <= window_start:
                 return {"error": "start and end must be ISO 8601 date-times with end after start"}
-            events = await client.calendar_view_all(start, end, FREE_TIME_EVENT_CAP)
+            events = await client.calendar_view_all(
+                window_start.isoformat(), window_end.isoformat(), FREE_TIME_EVENT_CAP
+            )
             busy: list[dict[str, Any]] = []
             intervals = []
             for event in events:
+                if event.get("showAs") == "free" or event.get("isCancelled") is True:
+                    continue
                 s = parse_dt((event.get("start") or {}).get("dateTime"))
                 e = parse_dt((event.get("end") or {}).get("dateTime"))
                 if s and e and e > s:
@@ -749,14 +763,10 @@ def build_server(service: Service) -> MCPServer:
             require("calendar", "full" if invitees else "self-events")
             if invitees:
                 check_recipients(invitees, "inviting")
-            else:
-                require("calendar", "self-events")
-                # Updating (or clearing the attendees of) an event that already has
-                # attendees makes Outlook notify them — the same notify action
-                # self-events forbids. Escalate to full, as delete_event does.
-                existing = await client.get_event(event_id)
-                if isinstance(existing, dict) and _addresses(existing.get("attendees")):
-                    require("calendar", "full")
+            # Updating (or changing the attendees of) an event that already has
+            # attendees makes Outlook notify them — the same notify action
+            # self-events forbids. Escalate to full, as delete_event does.
+            check_attendees(await client.get_event(event_id))
             patch: dict[str, Any] = {}
             if subject is not None:
                 patch["subject"] = subject
@@ -785,9 +795,7 @@ def build_server(service: Service) -> MCPServer:
     async def delete_event(event_id: str) -> dict[str, Any]:
         try:
             require("calendar", "self-events")
-            event = await client.get_event(event_id)
-            if isinstance(event, dict) and _addresses(event.get("attendees")):
-                require("calendar", "full")
+            check_attendees(await client.get_event(event_id))
             await client.delete_event(event_id)
             return {"ok": True}
         except (Denied, Withholding, LostAccess, OutlookError) as error:
@@ -805,8 +813,7 @@ def build_server(service: Service) -> MCPServer:
             require("calendar", "full")
             event = await client.get_event(event_id)
             organizer = _address(event.get("organizer")) if isinstance(event, dict) else None
-            if organizer:
-                check_recipients([organizer], "replying to the organiser")
+            check_recipients([organizer or ""], "replying to the organiser")
             verb = {"accept": "accept", "decline": "decline", "tentative": "tentativelyAccept"}[response]
             await client.respond_event(event_id, verb, comment)
             return {"ok": True}
@@ -859,11 +866,11 @@ def build_server(service: Service) -> MCPServer:
         try:
             require("tasks", "readonly")
             where = await resolve_list(list_id)
-            from_mail = await gate.has_mail_text(where)
             task = await client.get_task(where, task_id)
             if not isinstance(task, dict):
                 return {"error": "task not found"}
-            view = await gate.view_task(task, from_mail)
+            # A task's id names it in every list, so the list given may not be its own.
+            view = await gate.view_task(task, await gate.has_mail_text(str(task.get("parentFolderId") or where)))
             return _in_full(_task_summary(task, view), view)
         except (Denied, Withholding, LostAccess, OutlookError) as error:
             return _problem(error)

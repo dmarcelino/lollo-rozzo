@@ -249,8 +249,6 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         if viewing["open"] or run is None or not service.signin.signing_in:
             await websocket.close(code=1008)
             return
-        viewing["open"] = True
-        await websocket.accept()
 
         async def receive() -> str | bytes | None:
             message = await websocket.receive()
@@ -258,7 +256,9 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
                 return None
             return message.get("text") if message.get("text") is not None else message.get("bytes") or b""
 
+        viewing["open"] = True
         try:
+            await websocket.accept()
             await Stream(
                 run, lambda: service.signin.outcome, receive, websocket.send_text, websocket.send_bytes
             ).run()

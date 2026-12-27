@@ -253,7 +253,11 @@ class Browser:
         return future
 
     async def call(self, method: str, params: dict[str, Any] | None = None, session: str | None = None) -> dict[str, Any]:
-        answer = await asyncio.wait_for(self.send(method, params, session), CALL_SECONDS)
+        try:
+            answer = await asyncio.wait_for(self.send(method, params, session), CALL_SECONDS)
+        except TimeoutError:
+            # Not a TimeoutError to the callers: there it means Microsoft gave no token.
+            raise SigninError("The sign-in browser did not answer; try again in a minute.") from None
         if "error" in answer:
             raise SigninError(f"The sign-in browser refused {method}.")
         result = answer.get("result")

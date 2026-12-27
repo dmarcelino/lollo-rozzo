@@ -476,3 +476,46 @@ async def test_opening_waits_while_the_supervisor_is_still_stopping_the_last_chr
         answers = iter([409] * 100)
         with pytest.raises(SigninError, match="busy"):
             await Browser.open(f"ws://127.0.0.1:{port}", "s" * 43, "renew")
+
+
+class SilentSocket:
+    """A sign-in browser that took the connection and answers nothing, as on a host under load."""
+
+    def __init__(self):
+        self._gone = asyncio.Event()
+
+    async def send(self, message):
+        pass
+
+    async def close(self):
+        self._gone.set()
+
+    async def __aiter__(self):
+        await self._gone.wait()
+        return
+        yield
+
+
+async def silent(purpose):
+    return signin_module.Browser(SilentSocket())
+
+
+async def test_a_browser_that_does_not_answer_is_no_refusal_by_microsoft(service, signin, monkeypatch, fake_outlook):
+    """The token is used while it lasts, and the next call tries a renewal again."""
+    monkeypatch.setattr(signin_module, "CALL_SECONDS", 0.05)
+    connect(service, expires_in=120)
+    working, signin._open = signin._open, silent
+    await service.client.list_folders()
+    assert signin.expired != service.store.connection and not signin._lock.locked()
+    signin._open, signin.prepare = working, renews
+    old = service.store.session.token
+    await service.client.list_folders()
+    assert service.store.session.token != old
+
+
+async def test_a_sign_in_the_browser_does_not_answer_says_so(signin, monkeypatch):
+    monkeypatch.setattr(signin_module, "CALL_SECONDS", 0.05)
+    signin._open = silent
+    with pytest.raises(SigninError, match="did not answer"):
+        await signin.begin()
+    assert not signin.signing_in and not signin._lock.locked()

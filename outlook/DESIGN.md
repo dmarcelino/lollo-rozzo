@@ -147,7 +147,9 @@ Levels are cumulative, lowest first; `off` (null) means the service is absent.
   - **Empty list = no recipient restriction** (the level still gates whether
     sending exists at all).
   - Applies to every address the account would deliver to or notify: `To`/`Cc`/`Bcc`
-    of a send or reply, and the attendees of a calendar event at `full`.
+    of a send or reply, the attendees of a calendar event at `full` (those a
+    change brings and those the event already has), and the organizer an
+    invitation is answered to.
   - **Fails closed:** a send/reply/event whose recipients cannot be parsed cleanly
     is refused, not guessed at. `recipients.py` holds this logic and its tests.
 

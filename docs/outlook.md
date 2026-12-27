@@ -57,8 +57,9 @@ How it is built and wired, for developers: [outlook/README.md](../outlook/README
      Drafts, but organize lets an agent move mail to a folder you don't check, or to
      Deleted Items.
    - **Allowed recipients:** one address or `@domain` per line. Agents may only send
-     to, or invite, these (your own address is always allowed). Leave empty for no
-     restriction.
+     to, or invite, these (your own address is always allowed). An event with anyone
+     else in it can't be changed or deleted by an agent, because Outlook may write to
+     them. Leave empty for no restriction.
    - **Shared mailboxes:** one address per line. Agents may *read* these mailboxes
      and never write to them.
 

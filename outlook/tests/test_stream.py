@@ -11,7 +11,7 @@ import time
 
 import pytest
 from starlette.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
+from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from lollo_outlook import signin as signin_module
 from lollo_outlook.app import create_app
@@ -302,6 +302,22 @@ def test_one_viewer_at_a_time(page, service, browsers, signing_key):
         ws.receive_text()
         assert ticket(page).status_code == 409
     wait_for(lambda: ticket(page).status_code == 200)
+
+
+def test_a_viewer_gone_while_the_stream_opens_does_not_block_the_next(page, service, browsers, signing_key, monkeypatch):
+    post(page, "/signin/start")
+    wait_for(lambda: browsers and browsers[0].methods("Page.navigate"))
+
+    async def gone(self, *args, **kwargs):
+        raise RuntimeError("the browser went away")
+
+    with monkeypatch.context() as during:
+        during.setattr(WebSocket, "accept", gone)
+        with pytest.raises((WebSocketDisconnect, RuntimeError)):
+            first = ticket(page).json()["ticket"]
+            with page.websocket_connect(f"/outlook/signin/ws?ticket={first}", headers=ws_headers(signing_key)):
+                pass
+    assert ticket(page).status_code == 200
 
 
 def test_no_ticket_without_a_sign_in(page):

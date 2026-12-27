@@ -27,6 +27,9 @@ from collections.abc import Iterable
 # as upstream's RECIPIENT_ENTRY so the two lists stay interchangeable.
 _ENTRY = re.compile(r"^([^\s@,;<>()\[\]\"'\\]+)?@([a-z0-9-]+\.)+[a-z0-9-]+$")
 
+# How a refusal names a recipient Outlook gives no address for, such as a contact group.
+NO_ADDRESS = "a recipient without an address"
+
 # How Settings points the person at the list, quoted in a refusal.
 SETTINGS_HINT = "set the allowed recipients on the Outlook page"
 
@@ -90,14 +93,16 @@ class AllowedRecipients:
             return True
         if value in self.addresses:
             return True
-        local, at, domain = value.rpartition("@")
-        return bool(local and at and domain in self.domains)
+        # Only one bare address has a domain to match: "a@x.test;b@listed.test" is two.
+        local, _, domain = value.rpartition("@")
+        return bool(local) and recipient_entry(value) is not None and domain in self.domains
 
     def outside(self, addresses: Iterable[str]) -> list[str]:
-        """The addresses not allowed, in order and without repeats."""
+        """The addresses not allowed, in order and without repeats. An empty one stands
+        for a recipient without a readable address, which no list allows."""
         seen: list[str] = []
         for address in addresses:
             value = address.strip().lower()
-            if value and value not in self and value not in seen:
-                seen.append(value)
+            if value not in self and (value or NO_ADDRESS) not in seen:
+                seen.append(value or NO_ADDRESS)
         return seen

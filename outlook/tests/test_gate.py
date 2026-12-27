@@ -667,6 +667,16 @@ def test_tasks_in_a_list_this_account_does_not_name_carry_no_text(screened, tool
     assert tools("list_tasks", list_id="other")["tasks"][0]["subject"] == "KNOWN"
 
 
+def test_a_task_is_read_by_the_list_it_is_in_not_the_one_named(screened, tools, fake_outlook):
+    fake_outlook.task_lists = LISTS
+    fake_outlook.task = {"title": "KNOWN", "parentFolderId": "flagged-mail"}
+    for args in ({}, {"list_id": "list1"}):
+        out = tools("read_task", task_id="t1", **args)
+        assert "KNOWN" not in json.dumps(out) and "read the message itself" in out["taskNote"]
+    fake_outlook.task = {"title": "KNOWN", "parentFolderId": "mine"}
+    assert tools("read_task", task_id="t1", list_id="other")["subject"] == "KNOWN"
+
+
 # ── what agents can't do, and what is kept ───────────────────────────────────
 
 

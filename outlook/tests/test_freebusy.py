@@ -52,3 +52,13 @@ def test_free_whole_window_when_no_busy():
     assert free_gaps(ws, we, [], timedelta(minutes=30)) == [
         {"start": "2026-01-20T09:00:00", "end": "2026-01-20T17:00:00"}
     ]
+
+
+def test_an_offset_is_converted_to_utc():
+    nine = parse_dt("2026-01-20T09:00:00")
+    for same in ("2026-01-20T10:00:00+01:00", "2026-01-20T10:00:00.0000000+01:00", "2026-01-20T04:00:00-05:00"):
+        assert parse_dt(same) == nine, same
+
+
+def test_a_time_out_of_range_is_not_a_time():
+    assert parse_dt("0001-01-01T00:00:00+01:00") is None

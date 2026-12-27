@@ -215,3 +215,153 @@ def test_mcp_refuses_a_large_body(client):
     big = b"{" + b" " * (2 * 1024 * 1024) + b"}"
     headers = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
     assert c.post(MCP, content=big, headers=headers).status_code == 413
+
+
+# ── an id names one item, and nothing else ───────────────────────────────────
+
+ELSEWHERE = [
+    "../messages/AAMk1=",
+    "../../users/boss@example.com/MailFolders/inbox",
+    "..",
+    ".",
+    "",
+    "a/b",
+    "..\\messages\\AAMk1=",
+    "%2e%2e",
+    "AAMk1=?$expand=x",
+]
+BY_ID = [
+    ("read_message", {"message_id": None}),
+    ("list_attachments", {"message_id": None}),
+    ("download_attachment", {"message_id": "m1", "attachment_id": None}),
+    ("move_message", {"message_id": None, "destination_folder_id": "archive"}),
+    ("mark_read", {"message_id": None}),
+    ("create_reply_draft", {"message_id": None, "comment": "hi"}),
+    ("create_forward_draft", {"message_id": None, "to": ["a@ok.test"]}),
+    ("send_draft", {"message_id": None}),
+    ("read_event", {"event_id": None}),
+    ("update_event", {"event_id": None, "subject": "x"}),
+    ("delete_event", {"event_id": None}),
+    ("respond_to_invite", {"event_id": None, "response": "accept"}),
+    ("read_task", {"task_id": None, "list_id": "list1"}),
+    ("delete_task", {"task_id": None, "list_id": "list1"}),
+    ("list_tasks", {"list_id": None}),
+    ("list_messages", {"folder": None}),
+]
+
+
+@pytest.mark.parametrize(("name", "args"), BY_ID, ids=[name for name, _ in BY_ID])
+def test_an_id_that_leads_elsewhere_is_refused_before_outlook(client, fake_outlook, name, args):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"mail": "send", "calendar": "full", "tasks": "manage"}})
+    for bad in ELSEWHERE:
+        if bad == "" and name in ("list_messages", "list_tasks"):
+            continue  # left out: the inbox, the default list
+        fake_outlook.requests.clear()
+        out = call(client, name, {k: bad if v is None else v for k, v in args.items()})
+        assert "not an id" in out.get("error", ""), (bad, out)
+        # download_attachment may read its message first; nothing goes to the bad id.
+        assert all(r.url.path.startswith("/api/v2.0/me/messages/m1") for r in fake_outlook.requests), bad
+
+
+def test_calendar_alone_reaches_no_mail(client, fake_outlook):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"calendar": "self-events"}})
+    mid = fake_outlook.put(mail.message())
+    for name in ("read_event", "delete_event"):
+        assert "error" in call(client, name, {"event_id": f"../messages/{mid}"})
+    assert not fake_outlook.requests
+
+
+# ── everyone a change reaches is on the list ─────────────────────────────────
+
+
+def test_an_events_own_attendees_are_checked_too(client, fake_outlook):
+    """DESIGN.md: the list covers every address Outlook would notify."""
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"calendar": "full"}, "allowedRecipients": ["@ok.test"]})
+    changes = [
+        ("update_event", {"event_id": "e1", "body": "private"}),
+        ("update_event", {"event_id": "e1", "attendees": ["friend@ok.test"]}),
+        ("update_event", {"event_id": "e1", "attendees": []}),
+        ("delete_event", {"event_id": "e1"}),
+    ]
+    fake_outlook.event_attendees = ["friend@ok.test", "stranger@evil.test"]
+    for name, args in changes:
+        assert "stranger@evil.test" in call(client, name, args).get("error", ""), (name, args)
+    assert not fake_outlook.calls("PATCH", "e1") and not fake_outlook.calls("DELETE", "e1")
+    fake_outlook.event_attendees = ["friend@ok.test"]
+    for name, args in changes:
+        assert call(client, name, args) == {"ok": True}, (name, args)
+
+
+def test_people_outlook_gives_no_address_for_are_not_skipped(client, fake_outlook):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"mail": "send", "calendar": "full"}, "allowedRecipients": ["@ok.test"]})
+    nobody = {"emailAddress": {"name": "The whole team"}}
+    fake_outlook.message = {"toRecipients": [{"emailAddress": {"address": "a@ok.test"}}, nobody]}
+    fake_outlook.event = {"organizer": nobody, "attendees": [nobody]}
+    for name, args in [
+        ("send_draft", {"message_id": "m1"}),
+        ("respond_to_invite", {"event_id": "e1", "response": "accept"}),
+        ("update_event", {"event_id": "e1", "subject": "x"}),
+        ("delete_event", {"event_id": "e1"}),
+    ]:
+        assert "without an address" in call(client, name, args).get("error", ""), name
+    assert all(r.method == "GET" for r in fake_outlook.requests)
+    # Such an attendee makes it a meeting at self-events too, and without a list all may go.
+    service.update_policy({"levels": {"calendar": "self-events"}, "allowedRecipients": []})
+    assert "calendar:full" in call(client, "delete_event", {"event_id": "e1"}).get("error", "")
+    service.update_policy({"levels": {"mail": "send", "calendar": "full"}})
+    assert call(client, "send_draft", {"message_id": "m1"}).get("sent") is True
+
+
+def test_two_addresses_in_one_are_refused(client, fake_outlook):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"calendar": "full"}, "allowedRecipients": ["@ok.test"]})
+    window = {"start": "2026-01-20T09:00:00", "end": "2026-01-20T09:30:00"}
+    out = call(client, "create_event", {"subject": "x", **window, "attendees": ["a@evil.test;b@ok.test"]})
+    assert "allowed recipients" in out.get("error", "") and not fake_outlook.requests
+
+
+# ── free time ────────────────────────────────────────────────────────────────
+
+DAY = {"start": "2026-01-20T00:00:00", "end": "2026-01-20T23:00:00"}
+
+
+def test_find_free_time_takes_an_offset(client, fake_outlook):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"calendar": "readonly"}})
+    out = call(client, "find_free_time", {"start": "2026-01-20T09:00:00+01:00", "end": "2026-01-20T11:00:00+01:00"})
+    # The event is at 09:00 to 09:15 UTC.
+    assert out["free"] == [
+        {"start": "2026-01-20T08:00:00", "end": "2026-01-20T09:00:00"},
+        {"start": "2026-01-20T09:15:00", "end": "2026-01-20T10:00:00"},
+    ]
+    asked = fake_outlook.calls("GET", "/calendarview")[-1].url.params
+    assert (asked["startDateTime"], asked["endDateTime"]) == ("2026-01-20T08:00:00", "2026-01-20T10:00:00")
+
+
+@pytest.mark.parametrize("over", [{"showAs": "Free"}, {"showAs": "Busy", "isCancelled": True}])
+def test_an_event_that_takes_no_time_is_not_busy(client, fake_outlook, over):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"calendar": "readonly"}})
+    fake_outlook.event = over
+    out = call(client, "find_free_time", DAY)
+    assert out["busy"] == [] and out["free"] == [DAY]
+
+
+@pytest.mark.parametrize("shown", ["Busy", "Tentative", "Oof", "WorkingElsewhere", "Unknown"])
+def test_every_other_event_is_busy(client, fake_outlook, shown):
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"calendar": "readonly"}})
+    fake_outlook.event = {"showAs": shown}
+    assert len(call(client, "find_free_time", DAY)["busy"]) == 1

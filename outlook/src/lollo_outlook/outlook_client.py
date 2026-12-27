@@ -15,8 +15,8 @@ the gate, screening, the sender check and the tools read what they always read:
 
 The token and the cookies go only to Outlook's API host, over HTTPS, directly:
 `trust_env=False`, so no proxy ever sees them, and a next-page link to another host
-is refused. Policy (levels, allowed recipients, attendees) is NOT enforced here; that
-is the tool layer (mcp_tools.py).
+is refused. An id is one segment of a path or refused (`_id`). Policy (levels, allowed
+recipients, attendees) is NOT enforced here; that is the tool layer (mcp_tools.py).
 """
 
 from __future__ import annotations
@@ -55,6 +55,7 @@ MAX_HEADER_CHARS = 16_384
 _ENUM_KEYS = frozenset({"flagStatus", "status", "type", "importance", "showAs", "response"})
 _BODY_TYPES = {"html": "HTML", "text": "Text"}
 _ODATA_TYPE = re.compile(r"#Microsoft\.OutlookServices\.(\w+)")
+_ID = re.compile(r"[A-Za-z0-9_=+-]+")
 _HEADER_NAME = re.compile(r"[!-9;-~]+")
 # Graph's well-known task list names, from v2.0's IsDefaultFolder.
 DEFAULT_LIST, OTHER_LIST = "defaultList", "none"
@@ -76,6 +77,22 @@ class OutlookError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(message)
         self.status = status
+
+
+class BadId(OutlookError):
+    """An id from a tool's argument that can't be one of Outlook's."""
+
+    def __init__(self) -> None:
+        super().__init__(400, "that is not an id Outlook gives; use one from a list or search")
+
+
+def _id(value: Any) -> str:
+    """An id as one segment of a path. Outlook's are URL-safe base64, and its folder
+    names (inbox, sentitems) are letters. Anything else is refused before a request:
+    `../messages/x` as an event's id would reach mail under the calendar's level."""
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise BadId()
+    return quote(value, safe="")
 
 
 # ── Graph's names on the way in, v2.0's on the way out ──────────────────────
@@ -347,7 +364,7 @@ class OutlookClient:
         the filter is written from them alone, never from an agent's text. Exchange
         wants the property it orders by in the filter too: here it is the same one."""
         base = self._root(mailbox)
-        path = f"{base}/MailFolders/{quote(folder)}/messages" if folder else f"{base}/messages"
+        path = f"{base}/MailFolders/{_id(folder)}/messages" if folder else f"{base}/messages"
         params: dict[str, Any] = {"$top": top, "$orderby": "ReceivedDateTime desc", **_expanded(headers)}
         bounds = [f"ReceivedDateTime ge {_odata_time(since)}"] if since else []
         bounds += [f"ReceivedDateTime lt {_odata_time(before)}"] if before else []
@@ -374,32 +391,32 @@ class OutlookClient:
         return _with_all_headers(page, headers)
 
     async def get_message(self, message_id: str, mailbox: str | None = None, headers: bool = False) -> Any:
-        path = f"{self._root(mailbox)}/messages/{quote(message_id)}"
+        path = f"{self._root(mailbox)}/messages/{_id(message_id)}"
         message = await self._request("GET", path, params=_expanded(headers) or None, mailbox=mailbox)
         return _with_headers(message) if headers else message
 
     async def attachment_names(self, message_id: str, mailbox: str | None = None) -> list[dict[str, Any]]:
         """The attachments' names and types, without their content."""
         params = {"$select": "Id,Name,ContentType,Size", "$top": MAX_LISTED_ATTACHMENTS}
-        path = f"{self._root(mailbox)}/messages/{quote(message_id)}/attachments"
+        path = f"{self._root(mailbox)}/messages/{_id(message_id)}/attachments"
         data = await self._request("GET", path, params=params, mailbox=mailbox)
         return [row for row in _values(data) if isinstance(row, dict)]
 
     async def list_attachments(self, message_id: str, mailbox: str | None = None) -> Any:
         params = {"$select": "Id,Name,ContentType,Size"}
-        path = f"{self._root(mailbox)}/messages/{quote(message_id)}/attachments"
+        path = f"{self._root(mailbox)}/messages/{_id(message_id)}/attachments"
         return await self._request("GET", path, params=params, mailbox=mailbox)
 
     async def get_attachment(self, message_id: str, attachment_id: str, mailbox: str | None = None) -> Any:
-        path = f"{self._root(mailbox)}/messages/{quote(message_id)}/attachments/{quote(attachment_id)}"
+        path = f"{self._root(mailbox)}/messages/{_id(message_id)}/attachments/{_id(attachment_id)}"
         return await self._request("GET", path, mailbox=mailbox)
 
     async def patch_message(self, message_id: str, body: dict[str, Any]) -> Any:
-        return await self._request("PATCH", f"/me/messages/{quote(message_id)}", json=body)
+        return await self._request("PATCH", f"/me/messages/{_id(message_id)}", json=body)
 
     async def move_message(self, message_id: str, destination_id: str) -> Any:
         return await self._request(
-            "POST", f"/me/messages/{quote(message_id)}/move", json={"destinationId": destination_id}
+            "POST", f"/me/messages/{_id(message_id)}/move", json={"destinationId": destination_id}
         )
 
     async def create_draft(self, message: dict[str, Any]) -> Any:
@@ -407,14 +424,14 @@ class OutlookClient:
 
     async def create_reply_draft(self, message_id: str, reply_all: bool, comment: str) -> Any:
         action = "createreplyall" if reply_all else "createreply"
-        return await self._request("POST", f"/me/messages/{quote(message_id)}/{action}", json={"comment": comment})
+        return await self._request("POST", f"/me/messages/{_id(message_id)}/{action}", json={"comment": comment})
 
     async def create_forward_draft(self, message_id: str, to_recipients: list[dict[str, Any]], comment: str) -> Any:
         body = {"comment": comment, "toRecipients": to_recipients}
-        return await self._request("POST", f"/me/messages/{quote(message_id)}/createforward", json=body)
+        return await self._request("POST", f"/me/messages/{_id(message_id)}/createforward", json=body)
 
     async def send_draft(self, message_id: str) -> Any:
-        return await self._request("POST", f"/me/messages/{quote(message_id)}/send")
+        return await self._request("POST", f"/me/messages/{_id(message_id)}/send")
 
     # -- calendar ---------------------------------------------------------
 
@@ -428,21 +445,21 @@ class OutlookClient:
         return await self._get_pages("/me/calendarview", params, cap)
 
     async def get_event(self, event_id: str) -> Any:
-        return await self._request("GET", f"/me/events/{quote(event_id)}")
+        return await self._request("GET", f"/me/events/{_id(event_id)}")
 
     async def create_event(self, event: dict[str, Any]) -> Any:
         return await self._request("POST", "/me/events", json=event)
 
     async def update_event(self, event_id: str, patch: dict[str, Any]) -> Any:
-        return await self._request("PATCH", f"/me/events/{quote(event_id)}", json=patch)
+        return await self._request("PATCH", f"/me/events/{_id(event_id)}", json=patch)
 
     async def delete_event(self, event_id: str) -> Any:
-        return await self._request("DELETE", f"/me/events/{quote(event_id)}")
+        return await self._request("DELETE", f"/me/events/{_id(event_id)}")
 
     async def respond_event(self, event_id: str, response: str, comment: str) -> Any:
         # response in {accept, decline, tentativelyAccept}; v2.0's paths are lowercase.
         body = {"comment": comment, "sendResponse": True}
-        return await self._request("POST", f"/me/events/{quote(event_id)}/{response.lower()}", json=body)
+        return await self._request("POST", f"/me/events/{_id(event_id)}/{response.lower()}", json=body)
 
     # -- tasks (Outlook tasks, under To Do's names) -------------------------
 
@@ -463,22 +480,22 @@ class OutlookClient:
         raise OutlookError(404, "no task folder found")
 
     async def list_tasks(self, list_id: str, top: int) -> Any:
-        data = await self._request("GET", f"/me/taskfolders/{quote(list_id)}/tasks", params={"$top": top})
+        data = await self._request("GET", f"/me/taskfolders/{_id(list_id)}/tasks", params={"$top": top})
         return _mapped(data, _task)
 
     async def get_task(self, list_id: str, task_id: str) -> Any:
         # A task's id names it in every folder.
-        return _task(await self._request("GET", f"/me/tasks/{quote(task_id)}"))
+        return _task(await self._request("GET", f"/me/tasks/{_id(task_id)}"))
 
     async def create_task(self, list_id: str, task: dict[str, Any]) -> Any:
-        created = await self._request("POST", f"/me/taskfolders/{quote(list_id)}/tasks", json=_task_out(task))
+        created = await self._request("POST", f"/me/taskfolders/{_id(list_id)}/tasks", json=_task_out(task))
         return _task(created)
 
     async def update_task(self, list_id: str, task_id: str, patch: dict[str, Any]) -> Any:
-        return _task(await self._request("PATCH", f"/me/tasks/{quote(task_id)}", json=_task_out(patch)))
+        return _task(await self._request("PATCH", f"/me/tasks/{_id(task_id)}", json=_task_out(patch)))
 
     async def delete_task(self, list_id: str, task_id: str) -> Any:
-        return await self._request("DELETE", f"/me/tasks/{quote(task_id)}")
+        return await self._request("DELETE", f"/me/tasks/{_id(task_id)}")
 
 
 def _odata_time(moment: datetime) -> str:

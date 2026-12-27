@@ -104,3 +104,17 @@ def test_no_own_account():
     assert guard.own is None
     assert "ok@example.com" in guard
     assert "whoever@example.com" not in guard
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["a@evil.test;b@example.com", "a@evil.test, b@example.com", "Hal <hal@evil.test>@example.com", "a b@example.com"],
+)
+def test_what_is_not_one_bare_address_matches_no_domain(value):
+    guard = AllowedRecipients(["@example.com"])
+    assert value not in guard and guard.outside([value]) == [value.lower()]
+
+
+def test_a_recipient_without_an_address_is_outside_a_list():
+    assert AllowedRecipients(["@example.com"]).outside(["a@example.com", ""]) == ["a recipient without an address"]
+    assert AllowedRecipients([]).outside([""]) == []
