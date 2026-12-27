@@ -67,6 +67,8 @@ How it is built and wired, for developers: [outlook/README.md](../outlook/README
 
 **Listing mail.** An agent lists a folder newest first, or searches the mailbox, up to 100 messages at a time, and can go on page by page for more. It can also list only what was received between two dates, so it can reach mail from weeks back. A search ends where Outlook stops giving results, which may be before everything that matches. An agent has an hour to ask for the next page; after you sign in again, disconnect or turn screening on or off, it starts the list or search again. With screening on, a longer list or search sends more emails to the model, and part of it may come back `pending` ([Screening mail](#screening-mail)).
 
+**Reminders.** An agent sees the reminder of each event, and can set one, from 0 minutes to 4 weeks before the start, or turn it off. On an event without attendees, **self-events** is enough. On a meeting, any change needs **full**, even of the reminder alone. The alert shows where Outlook shows it, on your computer or phone; Lollo sends no notification of its own. An event an agent creates without naming a reminder gets your Outlook default.
+
 ### Screening mail
 An email can be written to steer an agent that reads it. With **Screen mail before agents read it** on (it is off until you turn it on), each email and invitation an agent lists, searches or reads is first checked for that, and one that looks like an attack is **withheld**: the agent learns who sent it and what kind of thing was found, and gets no subject, text or attachment. It is detection, not a guarantee ([Security model](#security-model)).
 

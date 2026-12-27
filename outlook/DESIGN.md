@@ -182,8 +182,12 @@ that returns mail or event text prefixes it with the untrusted-content note.
   `create_reply_draft`, `create_forward_draft`, `send_draft`, `send_reply`.
 - **Shared mailbox** — the mail read tools take an optional `mailbox` address,
   accepted only for a listed shared mailbox and only for reads.
-- **Calendar** — `list_events`, `read_event`, `find_free_time`, `create_event`,
-  `update_event`, `delete_event`, `respond_to_invite` (full only).
+- **Calendar** — `list_events` and `read_event` (each event's reminder as
+  `reminderMinutes`: the minutes before the start, `null` when it is off, left
+  out of an event without its text), `find_free_time`, `create_event` and
+  `update_event` (both take an optional `reminder`: 0 to 40320 whole minutes
+  before the start, or `"off"`; left out, nothing about it is sent),
+  `delete_event`, `respond_to_invite` (full only).
 - **Tasks** — `list_task_lists`, `list_tasks`, `read_task`, `create_task`,
   `update_task`, `complete_task`, `delete_task`.
 
