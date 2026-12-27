@@ -71,3 +71,12 @@ None: new optional parameters and a higher cap. Callers that pass neither get to
 - **The fake Outlook now behaves as Exchange does for a mailbox of `put()` messages:** it honours the received-date `$filter` (and fails a test that sends any other filter), orders by `ReceivedDateTime` when asked, and sends a next link when more rows than `$top` remain. No existing test depended on the old order or on the absence of the link.
 - **`docs/outlook.md`'s screening note gained a sentence**, besides the new line under "Using it": the Risks section above says it should, for the daily limit.
 - **The description tells agents how not to miss a second's messages** (from the code review). Going further back with `before` set to the oldest received time skips the messages of that second that did not fit on the page, as the first risk above says, and agents read only the description. It now says to list that one second with `since` set to the time and `before` one second later. Telling them to pass the oldest time plus one second instead would never move on when more than `limit` messages share a second.
+
+## Checked on a real mailbox (task 3.2, 2026-12-27)
+
+An agent listed a connected inbox through the `outlook` MCP server on a dev build, with a limit of 100. It reported only counts, received times and yes/no answers.
+
+- **Exchange accepts the filter with the order.** No call was refused, for a whole month about a month back and for a single day in it.
+- **The received times fall in the range,** on every page, newest first.
+- **`more` matches when it is true.** The month's first page said `more`, and its cursor (`outlook-mail-cursor-paging`) gave a further full page. The agent followed 12 cursors: each page was full and in order, and no id came twice. It stopped there, with `more` still true, so the end of the month's list was not reached.
+- **`more` matches when it is false.** The single day ended on its second page. A list of the same day with `before` set to the oldest received time then gave nothing.

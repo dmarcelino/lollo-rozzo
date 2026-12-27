@@ -24,4 +24,4 @@
 ## 3. Checks
 
 - [x] 3.1 Run `tests/run-sidecar.sh outlook` on the `lollotest` VM, `node scripts/check-doc-links.mjs` and `openspec validate outlook-list-messages-date-range --strict`, and confirm all pass.
-- [ ] 3.2 With the change deployed as a dev build, list alfred's connected inbox through the `outlook` MCP server with a `since`/`before` range a month back and a limit of 100. Confirm Exchange accepts the filter with the order, the received times fall in the range, and `more` matches. If Exchange refuses it, record the error in design.md and stop for a decision.
+- [x] 3.2 With the change deployed as a dev build, list alfred's connected inbox through the `outlook` MCP server with a `since`/`before` range a month back and a limit of 100. Confirm Exchange accepts the filter with the order, the received times fall in the range, and `more` matches. If Exchange refuses it, record the error in design.md and stop for a decision.
