@@ -30,4 +30,17 @@
 ## 4. Checks
 
 - [x] 4.1 Run every command of `outlook/README.md`'s "Build and test", `tests/run-sidecar.sh outlook` on a Docker engine that runs no real stack, then `node scripts/check-doc-links.mjs` and `openspec validate outlook-mail-cursor-paging --strict`. Confirm all pass.
-- [ ] 4.2 With the change in a dev build that the operator installed, go through a real mailbox with both tools, three pages each, with a check that prints only counts, received times and whether ids repeat. Confirm that Outlook gives a next link for a list, a list with a range and a search, that the pages follow on in order, and that with screening on later pages still hold the transport headers. Record what a search gives at most in design.md. If Outlook refuses or loops, record the answer there and stop for a decision.
+- [ ] 4.2 After section 5, with the change in a dev build that the operator installed, go through a real mailbox with both tools, three pages of 30 each, through `mcp_call`, with a check that prints only counts, received times, lengths and whether ids repeat. Confirm that Outlook gives a next link for a list, a list with a range and a search, that the pages follow on in order, and that no answer is cut. Screening may be on or off: whether later pages still hold the transport headers is checked in `screen-outlook-mail`'s task 8.1. Record in design.md what a search gives at most, the length of the longest page and the length of an id. If Outlook refuses or loops, or a page of 30 is cut, record it there and stop for a decision.
+
+## 5. Pages that fit in one answer
+
+- [x] 5.1 In `outlook/src/lollo_outlook/config.py`, replace `MAX_PAGE` with a cap per kind of item: 30 messages, 30 events, 50 tasks, with a comment that gives Lettuce's 30,000 characters as the reason. Use them in the four tools and their descriptions, and leave the default limits as they are. `calendar_view_all`, which free time uses, keeps asking for 100. Verify by updating `test_lists_are_capped_at_100` (`test_enforcement.py`), `test_a_limit_above_the_cap_gets_the_newest_100` and the 150 messages of one second (`test_mail_listing.py`), and the pages of 100, 100 and 50 and the limits of 100 in `test_mail_paging.py` and `test_readable_text.py`.
+- [x] 5.2 In `outlook/src/lollo_outlook/mcp_tools.py`, show at most 3 recipients or attendees in the summaries of `list_messages`, `search_messages` and `list_events`, with `moreRecipients` or `moreAttendees` when some are left out. `read_message` and `read_event` keep them all, `cc` included, and so does every check of recipients before a change or a send. Say in the three descriptions what the count means and which tool gives everyone; in `list_events`', also to shorten the window when a list is as long as its limit. Verify with a test for each scenario of "A list shows at most three recipients of an item", for a search too, and that a change to an event whose fourth attendee is not on the allowed-recipients list is still refused.
+- [x] 5.3 Add a test that measures the text of the answer as `/mcp` returns it (`content[].text`, not `structuredContent`) for both scenarios of "A full page reaches the agent whole", with ids of 152 characters. Verify that it fails with 50 messages or without the limit on recipients.
+- [x] 5.4 Update the docs:
+  - `outlook/DESIGN.md`'s tool list (the caps, the recipients shown);
+  - `docs/outlook.md`: "Listing mail" (up to 30 at a time) and the screening note (a list of up to 30);
+  - Lettuce's 30,000 characters in `outlook/README.md`'s Upstream seams and in the Outlook row of CONTRIBUTING.md's.
+
+  Verify with `node scripts/check-doc-links.mjs` and that no "up to 100" for a list is left in them.
+- [x] 5.5 Run the checks of 4.1 again and confirm all pass.

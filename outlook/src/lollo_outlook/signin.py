@@ -48,6 +48,9 @@ RENEW_SECONDS = 35.0
 # back (outlook_client.renewal_seconds) and one API call, a tool call stays within
 # the bridge's 120 s.
 RENEW_TOTAL_SECONDS = 50.0
+# After a renewal that ran out of time, how long until a call may start another:
+# each may take RENEW_TOTAL_SECONDS, and an outage ends without the person.
+RENEW_RETRY_SECONDS = 300.0
 CALL_SECONDS = 15.0
 # How long a page may say nothing before the next of MAIL_URLS is tried.
 SETTLE_SECONDS = 6.0
@@ -98,6 +101,10 @@ NOT_RUNNING = (
 )
 SIGNING_IN = "The person is signing in to Outlook on the Outlook page; try again in a few minutes."
 SIGN_IN_AGAIN = "The saved sign-in has expired; sign in again on the Outlook page."
+RENEWAL_LATE = (
+    "The saved sign-in could not be renewed in time. It is tried again after a few minutes; if this goes on, sign in "
+    "again on the Outlook page."
+)
 BUSY = "The sign-in browser is busy; try again in a minute."
 # The supervisor answers 409 while it is still stopping the last run's Chromium
 # (up to 10 s after its SIGKILL): opening is retried for this long.
@@ -467,6 +474,9 @@ class Signin:
         # The connection whose renewal Microsoft refused (it asked for the person):
         # later calls answer at once instead of starting Chromium again each time.
         self.expired: int | None = None
+        # The connection whose last renewal ran out of time, and when a call may start
+        # the next one. It stays until a renewal succeeds, for the page.
+        self._late: tuple[int, float] | None = None
 
     @property
     def available(self) -> bool:
@@ -479,6 +489,12 @@ class Signin:
     @property
     def renewing(self) -> bool:
         return self._renewal is not None and not self._renewal[1].done()
+
+    def problem(self, connection: int) -> str:
+        """Why the kept sign-in of `connection` does not renew the token, for the page."""
+        if self.expired == connection:
+            return SIGN_IN_AGAIN
+        return RENEWAL_LATE if self._late is not None and self._late[0] == connection else ""
 
     async def _start(self, purpose: str) -> Run:
         browser = await self._open(purpose)
@@ -617,6 +633,8 @@ class Signin:
             raise LostAccess(SIGNING_IN)
         if self.expired == connection:
             raise SignInAgain(SIGN_IN_AGAIN)
+        if self._late is not None and self._late[0] == connection and time.monotonic() < self._late[1]:
+            raise LostAccess(RENEWAL_LATE)
         if self._renewal is None or self._renewal[0] != connection or self._renewal[1].done():
             self._renewal = (connection, asyncio.create_task(self._renew_within(connection)))
         task = self._renewal[1]
@@ -628,12 +646,16 @@ class Signin:
             raise
 
     async def _renew_within(self, connection: int) -> None:
+        started = time.monotonic()
         try:
             await asyncio.wait_for(self._renew(connection), RENEW_TOTAL_SECONDS)
+            self._late = None
         except TimeoutError:
-            log.info("a renewal ended at its cap of %ds", RENEW_TOTAL_SECONDS)
-            self.expired = connection
-            raise SignInAgain(SIGN_IN_AGAIN) from None
+            # Nobody refused: Microsoft, the network or the browser was slow or away.
+            now = time.monotonic()
+            log.info("a renewal ran out of time after %ds; the next in %ds", now - started, RENEW_RETRY_SECONDS)
+            self._late = (connection, now + RENEW_RETRY_SECONDS)
+            raise LostAccess(RENEWAL_LATE) from None
         except SignInAgain:
             self.expired = connection
             raise
@@ -656,9 +678,6 @@ class Signin:
             try:
                 await run.browser.call("Storage.setCookies", {"cookies": _settable(session.cookies)})
                 renewed = await self._capture(run, time.monotonic() + RENEW_SECONDS, hold=False)
-            except TimeoutError:
-                log.info("a renewal found no token in %ds", RENEW_SECONDS)
-                raise SignInAgain(SIGN_IN_AGAIN) from None
             except SigninError as error:
                 log.info("a renewal ended: %s", error)
                 if str(error) == SIGN_IN_AGAIN:

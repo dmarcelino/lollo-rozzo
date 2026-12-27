@@ -20,7 +20,7 @@ from .outlook_client import OutlookClient
 from .paging import PageStore
 from .recipients import AllowedRecipients
 from .screenstore import ScreenStore
-from .signin import SIGN_IN_AGAIN, Signin
+from .signin import Signin
 from .signinhosts import SigninHosts
 from .signinproxy import SigninProxy
 from .tokens import Session, SessionStore
@@ -144,8 +144,8 @@ class Service:
 
     def _signin_message(self) -> str:
         """How the last sign-in ended, or that the kept sign-in can't renew the token."""
-        if self.store.session is not None and self.signin.expired == self.store.connection:
-            return SIGN_IN_AGAIN
+        if self.store.session is not None and (problem := self.signin.problem(self.store.connection)):
+            return problem
         return OUTCOMES.get(self.signin.outcome, self.signin.outcome)
 
     async def aclose(self) -> None:

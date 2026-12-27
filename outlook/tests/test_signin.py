@@ -12,7 +12,7 @@ import pytest
 
 from lollo_outlook import signin as signin_module
 from lollo_outlook.config import HTTP_TIMEOUT_SECONDS
-from lollo_outlook.signin import MAIL_URLS, SIGN_IN_AGAIN, SIGNING_IN, Signin, SigninError, is_api
+from lollo_outlook.signin import MAIL_URLS, RENEWAL_LATE, SIGN_IN_AGAIN, SIGNING_IN, Signin, SigninError, is_api
 from lollo_outlook.tokens import LostAccess
 
 from .conftest import EMAIL, connect, outlook_token, session
@@ -418,6 +418,78 @@ async def test_a_refused_renewal_is_remembered_until_the_person_signs_in(service
     # A new sign-in is a new connection: renewals run again.
     connect(service, expires_in=3600)
     assert service.status()["signin"]["message"] == ""
+
+
+def runs_out(monkeypatch, signin, cap):
+    """A renewal that ends at one of its two caps: no token in time, or a browser that won't open."""
+    monkeypatch.setattr(signin_module, cap, 0.3)
+    monkeypatch.setattr(signin_module, "SETTLE_SECONDS", 0.05)
+    tries = []
+
+    async def stuck(purpose):
+        tries.append(purpose)
+        await asyncio.sleep(30)
+
+    working = signin._open
+
+    async def silent_page(purpose):
+        tries.append(purpose)
+        return await working(purpose)
+
+    signin._open = stuck if cap == "RENEW_TOTAL_SECONDS" else silent_page
+    return tries, working
+
+
+CAPS = pytest.mark.parametrize("cap", ["RENEW_SECONDS", "RENEW_TOTAL_SECONDS"])
+
+
+@CAPS
+async def test_a_renewal_that_ran_out_of_time_is_tried_again_after_a_wait(service, signin, monkeypatch, cap):
+    monkeypatch.setattr(signin_module, "RENEW_RETRY_SECONDS", 1.0)
+    connect(service, expires_in=10)
+    tries, working = runs_out(monkeypatch, signin, cap)
+    with pytest.raises(LostAccess, match="sign in again"):
+        await service.client.list_folders()
+    assert service.status()["signin"]["message"] == RENEWAL_LATE and signin.expired is None
+    # Within the wait a call answers at once, without starting Chromium.
+    started = time.monotonic()
+    with pytest.raises(LostAccess, match="sign in again"):
+        await service.client.list_folders()
+    assert len(tries) == 1 and time.monotonic() - started < 0.2
+    # After it, the next call tries again; the person does nothing.
+    await asyncio.sleep(1.0)
+    monkeypatch.setattr(signin_module, cap, 5.0)
+    signin._open, signin.prepare = working, renews
+    old = service.store.session.token
+    await service.client.list_folders()
+    assert service.store.session.token != old and service.status()["signin"]["message"] == ""
+
+
+@CAPS
+async def test_the_token_is_used_while_it_lasts_after_a_renewal_ran_out_of_time(service, signin, monkeypatch, fake_outlook, cap):
+    connect(service, expires_in=240)
+    token = service.store.session.token
+    tries, _ = runs_out(monkeypatch, signin, cap)
+    for _ in range(3):
+        await service.client.list_folders()
+        assert fake_outlook.requests[-1].headers["authorization"] == f"Bearer {token}"
+    assert len(tries) == 1
+
+
+async def test_a_new_sign_in_ends_the_wait(service, signin, monkeypatch):
+    connect(service, expires_in=10)
+    _, working = runs_out(monkeypatch, signin, "RENEW_TOTAL_SECONDS")
+    with pytest.raises(LostAccess):
+        await service.client.list_folders()
+    connect(service, expires_in=10)  # the person signed in again: a new connection
+    assert service.status()["signin"]["message"] == ""
+    monkeypatch.setattr(signin_module, "RENEW_TOTAL_SECONDS", 5.0)
+    signin._open, signin.prepare = working, renews
+    await service.client.list_folders()
+
+
+def test_the_wait_after_a_renewal_that_ran_out_of_time_is_five_minutes():
+    assert signin_module.RENEW_RETRY_SECONDS == 300
 
 
 async def test_a_company_sign_in_page_is_never_navigated_away_from(service, signin, browsers):

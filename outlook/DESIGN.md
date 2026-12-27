@@ -173,23 +173,27 @@ bridge shows the right verb and applies its approval mode to writes. Every tool
 that returns mail or event text prefixes it with the untrusted-content note.
 
 - **Mail** — `list_folders`, `list_messages` (a folder newest first, up to
-  100, optionally only what was received from `since` (kept) to `before` (left
-  out)), `search_messages` (up to 100), both page by page: `more` when Outlook
-  has a further page, and a `cursor` that returns it, `read_message` (the text
-  a reader would see, length-capped), `list_attachments`,
+  30, optionally only what was received from `since` (kept) to `before` (left
+  out)), `search_messages` (up to 30), both page by page: `more` when Outlook
+  has a further page, and a `cursor` that returns it; each message shows its
+  first 3 recipients and, as `moreRecipients`, how many more there are,
+  `read_message` (every recipient, and the text a reader would see,
+  length-capped), `list_attachments`,
   `download_attachment` (content returned inline, never a server path),
   `move_message`, `set_flag`, `set_categories`, `mark_read`, `create_draft`,
   `create_reply_draft`, `create_forward_draft`, `send_draft`, `send_reply`.
 - **Shared mailbox** — the mail read tools take an optional `mailbox` address,
   accepted only for a listed shared mailbox and only for reads.
-- **Calendar** — `list_events` and `read_event` (each event's reminder as
-  `reminderMinutes`: the minutes before the start, `null` when it is off, left
-  out of an event without its text), `find_free_time`, `create_event` and
+- **Calendar** — `list_events` (up to 30, each with its first 3 attendees and,
+  as `moreAttendees`, how many more there are) and `read_event` (every
+  attendee); both give an event's reminder as `reminderMinutes` (the minutes
+  before the start, `null` when it is off, left out of an event without its
+  text); `find_free_time`, `create_event` and
   `update_event` (both take an optional `reminder`: 0 to 40320 whole minutes
   before the start, or `"off"`; left out, nothing about it is sent),
   `delete_event`, `respond_to_invite` (full only).
-- **Tasks** — `list_task_lists`, `list_tasks`, `read_task`, `create_task`,
-  `update_task`, `complete_task`, `delete_task`.
+- **Tasks** — `list_task_lists`, `list_tasks` (up to 50), `read_task`,
+  `create_task`, `update_task`, `complete_task`, `delete_task`.
 
 ## Outlook access (Microsoft Graph via FOCI)
 

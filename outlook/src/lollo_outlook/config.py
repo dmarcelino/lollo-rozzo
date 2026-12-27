@@ -32,8 +32,14 @@ REFRESH_WINDOW_SECONDS = 300
 HTTP_TIMEOUT_SECONDS = 45
 # An attachment larger than this is described, not returned inline.
 MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
-# The most messages/events/tasks a list tool returns in one call.
-MAX_PAGE = 100
+# The most items a list tool returns in one call, and the most recipients or attendees
+# it shows of each. Lettuce's MCP bridge passes on the first 30,000 characters of an
+# answer (MAX_TOOL_TEXT, bff/src/internal-tools/types.ts) and cuts the rest, the cursor
+# at the end first: a full page has to fit. tests/test_answer_size.py measures it.
+MAX_MESSAGES = 30
+MAX_EVENTS = 30
+MAX_TASKS = 50
+MAX_LISTED_PEOPLE = 3
 
 
 class ConfigError(Exception):

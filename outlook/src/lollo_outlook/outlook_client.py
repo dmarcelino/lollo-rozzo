@@ -407,6 +407,12 @@ class OutlookClient:
         path = f"{self._root(mailbox)}/messages/{_id(message_id)}/attachments"
         return await self._request("GET", path, params=params, mailbox=mailbox)
 
+    async def attachment_size(self, message_id: str, attachment_id: str, mailbox: str | None = None) -> Any:
+        """One attachment's size as Outlook gives it, without its content."""
+        path = f"{self._root(mailbox)}/messages/{_id(message_id)}/attachments/{_id(attachment_id)}"
+        found = await self._request("GET", path, params={"$select": "Id,Name,ContentType,Size"}, mailbox=mailbox)
+        return found.get("size") if isinstance(found, dict) else None
+
     async def get_attachment(self, message_id: str, attachment_id: str, mailbox: str | None = None) -> Any:
         path = f"{self._root(mailbox)}/messages/{_id(message_id)}/attachments/{_id(attachment_id)}"
         return await self._request("GET", path, mailbox=mailbox)

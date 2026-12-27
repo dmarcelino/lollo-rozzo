@@ -365,6 +365,18 @@ def test_a_name_that_was_not_screened_is_not_shown(tools, fake_outlook):
     assert out["name"] is None and out["contentBytes"] == "QUJD"
 
 
+def test_a_file_over_the_limit_is_refused_before_its_content_is_fetched(tools, fake_outlook):
+    """The service has 256 MB: the whole of a large file, in base64, could end it."""
+    limit = 8 * 1024 * 1024
+    big, fits = {**FILE, "size": limit + 1}, {**FILE, "id": "a2", "size": limit}
+    mid = fake_outlook.put(mail.outside(), attachments=[big, fits])
+    out = tools("download_attachment", message_id=mid, attachment_id="a1")
+    assert "over the" in out["error"] and "contentBytes" not in out
+    asked = fake_outlook.calls("GET", "/attachments/a1")
+    assert asked and all("ContentBytes" not in r.url.params["$select"] for r in asked)
+    assert tools("download_attachment", message_id=mid, attachment_id="a2")["contentBytes"] == "QUJD"
+
+
 def test_a_file_name_is_screened(tools, fake_outlook):
     mid = fake_outlook.put(mail.outside(), attachments=[{**FILE, "name": "flagged KNOWN.pdf"}])
     assert withheld(tools("read_message", message_id=mid))
@@ -402,12 +414,12 @@ def test_a_list_shows_a_withheld_message_without_subject_or_preview(tools, fake_
 def test_a_long_list_answers_in_time_and_the_next_one_has_the_verdicts(screened, tools, fake_outlook, fake_screen):
     screened.gate._list_wait = 0.3
     fake_screen.gate = asyncio.Event()
-    for i in range(50):
+    for i in range(30):
         fake_outlook.put(mail.outside(subject=f"KNOWN {i}", body=f"<p>{i}</p>"))
     start = time.monotonic()
-    out = tools("list_messages", limit=50)["messages"]
+    out = tools("list_messages", limit=30)["messages"]
     assert time.monotonic() - start < 5
-    assert [m["screen"] for m in out] == [PENDING] * 50 and "KNOWN" not in json.dumps(out)
+    assert [m["screen"] for m in out] == [PENDING] * 30 and "KNOWN" not in json.dumps(out)
     assert out[0]["from"] == STRANGER and out[0]["received"]
     assert fake_screen.most == 3, "lists leave the judge a free place"
     # A read does not stand in the list's line.
@@ -418,10 +430,10 @@ def test_a_long_list_answers_in_time_and_the_next_one_has_the_verdicts(screened,
     fake_screen.open()
     assert tools("read_message", message_id=last)["subject"] == "Urgent"
     wait_for(lambda: not screened.gate._jobs)
-    assert fake_screen.most <= 4 and len(fake_screen.asked) == 51 and asked == 3
+    assert fake_screen.most <= 4 and len(fake_screen.asked) == 31 and asked == 3
     screened.gate._list_wait = 5
-    again = tools("list_messages", limit=50)["messages"]
-    assert {m["screen"] for m in again} == {"clean"} and len(fake_screen.asked) == 51
+    again = tools("list_messages", limit=30)["messages"]
+    assert {m["screen"] for m in again} == {"clean"} and len(fake_screen.asked) == 31
 
 
 def test_a_read_takes_its_message_out_of_the_lists_line(screened, tools, fake_outlook, fake_screen):
