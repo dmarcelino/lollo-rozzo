@@ -105,6 +105,21 @@ None. The new argument is optional, and callers that don't use it get today's an
 - **`list_tasks` says that a list as long as its limit may not be all of it,** as `list_events` does. The lower cap makes that more likely, and there is no cursor for tasks.
 - **The client's own test still pages by 100.** The cap belongs to the tools, and the client takes any page size.
 
-## Checked on a real mailbox so far (2026-12-27)
+## Checked on a real mailbox (task 4.2, 2026-12-27)
 
-With pages of 100, before the cap went to 30, an agent followed 12 cursors of a list with a range. Outlook gave a next link each time, the pages followed on in order, and no id came twice. `mcp_call` cut the pages at 30,000 characters, so the agent read them through the `mcp-servers` skill's wrapper. A list without a range and a search are still to be checked (task 4.2). Whether later pages hold the transport headers matters only with screening on, so `screen-outlook-mail` checks it (its task 8.1).
+First with pages of 100, before the cap went to 30: an agent followed 12 cursors of a list with a range. The pages followed on in order and no id came twice, but `mcp_call` cut them at 30,000 characters.
+
+Then with pages of 30, on a dev build, with a script that only read and printed counts, lengths and yes/no answers:
+
+| | Pages | Ended by itself | Longest page |
+|---|---|---|---|
+| A list | 3 of 30 | no, stopped after 3 | 24,336 characters |
+| A list with a range | 3 of 30 | no, stopped after 3 | 23,545 |
+| A search | 9 of 30 and one of 5 | yes, after 275 messages | 24,495 |
+
+- **Outlook gives a next link for all three.** The pages followed on, newest first, no id came twice, and the list with a range held nothing outside it.
+- **No page reaches the cut.** The longest leaves about 5,500 characters. An id is 152 characters, as the size test assumes.
+- **A search went past the 250 results in Microsoft's reference.** Whether it ended at 275 because nothing else matched or at a limit of Outlook's is not known, so `more` false on a search still doesn't prove that nothing else matches.
+- **The size of an attachment comes without its content.** One under 1 MB was downloaded, and one over 8 MB was refused for its size. Outlook's size was 248 bytes above the content's.
+- **Not through `mcp_call`, as the task says:** the script called the sidecar's `/mcp` from the app-server. It measured the answer's text as Lettuce's `capText` does (`text.length`, cut above 30,000), so the cut is worked out, not seen.
+- **No message carried a `screen` label,** so this says nothing about later pages with screening on. `screen-outlook-mail` checks that (its task 8.1).
