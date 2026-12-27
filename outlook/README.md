@@ -29,12 +29,13 @@ An interactive version, [outlook-architecture.html](../docs/diagrams/outlook-arc
 | `src/lollo_outlook/gate.py` | `Gate`, the one way from an Outlook item to what an agent may have: with screening on it asks the mail screen, withholds a stranger's flagged item, keeps what it decided by content (`content_key`), and queues a list's checks (`SCREEN_AT_ONCE`, `LIST_WAIT_SECONDS`, `MAX_WAITING`) |
 | `src/lollo_outlook/senders.py` | Who sent a message, from Exchange's own headers (`is_verified`), and who is trusted (`is_trusted`: the account itself, or an exact address of the person's list) |
 | `src/lollo_outlook/screenstore.py` | `ScreenStore`, `/data/screening.db`: the switch, the trusted list, verdicts, withheld items, releases and the unscreened count, with their limits; never a message's text |
+| `src/lollo_outlook/paging.py` | `PageStore`: Outlook's links to the next page of a mail list or search, each under a random cursor, in memory for an hour and at most 200 of them; emptied when the person signs in or disconnects or switches screening |
 | `src/lollo_outlook/mcp_tools.py` | The tools. Each checks the policy when it runs (`require`), shared-mailbox reads (`shared`), and sends and invitations against the allowed recipients (`check_recipients`). Mail, event and task text comes through `gate.py` and carries the untrusted-content note |
 | `src/lollo_outlook/freebusy.py` | The free/busy gap maths behind `find_free_time` |
 | `src/lollo_outlook/logs.py`, `icons.py` | Logging to stdout (scrubs the tokens as a backstop), and the app icons drawn as PNG |
 | `src/lollo_outlook/templates/`, `static/` | The page (Jinja), its stylesheet, and `app.js`, the stream's client: the canvas, pointer, wheel, keys, and a text field for phones and pasting |
 | `signin/` | The sign-in browser's image, `lollo-outlook-signin` ([signin/README.md](signin/README.md)) |
-| `tests/` | pytest: the text agents get, the gate, the sender check, the store, the page's screening section, the policy model, the allowed recipients, free/busy, the session and its seal, the client against a fake v2.0 API, sign-in and renewal against a fake DevTools peer, the stream, the proxy and guard, and the tools through the real app |
+| `tests/` | pytest: the text agents get, going through mail page by page, the gate, the sender check, the store, the page's screening section, the policy model, the allowed recipients, free/busy, the session and its seal, the client against a fake v2.0 API, sign-in and renewal against a fake DevTools peer, the stream, the proxy and guard, and the tools through the real app |
 
 ## How it plugs in
 - **Overlay:** [compose/outlook.yml](../compose/outlook.yml) defines `lollo-outlook` (image `${LOLLO_IMAGE_OUTLOOK:-lollo-outlook:local}`, built from this directory with the `lollo-common` build context from a clone, published for a release: `release/images`): read-only root, `/tmp` as tmpfs, `cap_drop: [ALL]`, `no-new-privileges`, 256 MB, no ports, on the stack's default network (Microsoft, directly), the internal `agents` network (`compose/networks.yml`, where the app-server reaches it) and the internal `outlook-signin` network, which it shares with `lollo-outlook-signin` alone.
@@ -70,6 +71,14 @@ With the person's switch on, every tool that returns a subject, text, attachment
 - It is detection, never a boundary: no level, recipient rule or other check relaxes because of a verdict.
 
 `tests/test_gate.py`, `tests/test_senders.py`, `tests/test_screenstore.py`, `tests/test_page.py`.
+
+### A cursor is a random id, and Outlook's link stays here
+Outlook's link to the next page holds the search words, the range and the mailbox. An agent gets a random id for it (`paging.py`), never the link or a part of it, and nothing an agent sends ends up in an address this service fetches.
+- The link is kept in memory only, for an hour at most, and is never logged or written to disk.
+- Every page passes the same checks as a first call: the mail level, the listed shared mailboxes as they are now, and screening.
+- A cursor continues only its own call: another tool's, another connection's, or one from before screening was switched is refused like one never given, with one answer for all, and an argument other than the first call's is refused by name.
+
+`tests/test_paging.py`, `tests/test_mail_paging.py`.
 
 ### The token stays in this container
 The session (the bearer token and the browser's Microsoft cookies) is sealed with `OUTLOOK_SECRET`, which lives only in this service's environment, on `outlook-data`, which nothing else mounts. It is not encryption against someone who holds both the volume and the stack's environment, and the docs say so. Never log the token or a cookie or write them unsealed, never pass the service a proxy (pipelock must never see the token; the client has `trust_env=False`), and never mount `outlook-data` elsewhere. The token goes only to Outlook's API host over HTTPS: a next-page link to another host is refused. `OUTLOOK_SECRET` is never rotated by lolloctl; replacing it makes the stored session unreadable, and the person signs in again. A renewal is stored only for the connection that asked for it (`SessionStore.connection`), and only for the same account (`oid`, `tid`): the person may sign in as another account while a renewal runs. A request refused with 401 is not repeated once the connection has changed. Disconnect ends a sign-in or renewal under way, then deletes the session.

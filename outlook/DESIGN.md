@@ -172,12 +172,12 @@ that returns mail or event text prefixes it with the untrusted-content note.
 
 - **Mail** — `list_folders`, `list_messages` (a folder newest first, up to
   100, optionally only what was received from `since` (kept) to `before` (left
-  out), with `more` when the folder holds further messages in the range),
-  `search_messages`, `read_message` (the text a reader would see,
-  length-capped), `list_attachments`, `download_attachment` (content returned
-  inline, never a server path), `move_message`, `set_flag`, `set_categories`,
-  `mark_read`, `create_draft`, `create_reply_draft`, `create_forward_draft`,
-  `send_draft`, `send_reply`.
+  out)), `search_messages` (up to 100), both page by page: `more` when Outlook
+  has a further page, and a `cursor` that returns it, `read_message` (the text
+  a reader would see, length-capped), `list_attachments`,
+  `download_attachment` (content returned inline, never a server path),
+  `move_message`, `set_flag`, `set_categories`, `mark_read`, `create_draft`,
+  `create_reply_draft`, `create_forward_draft`, `send_draft`, `send_reply`.
 - **Shared mailbox** — the mail read tools take an optional `mailbox` address,
   accepted only for a listed shared mailbox and only for reads.
 - **Calendar** — `list_events`, `read_event`, `find_free_time`, `create_event`,

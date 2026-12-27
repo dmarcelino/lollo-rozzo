@@ -17,6 +17,7 @@ from .gate import Gate
 from .guard import SigninNetwork
 from .levels import Policy, apply_update, parse_policy, policy_to_json, serving
 from .outlook_client import OutlookClient
+from .paging import PageStore
 from .recipients import AllowedRecipients
 from .screenstore import ScreenStore
 from .signin import SIGN_IN_AGAIN, Signin
@@ -41,6 +42,8 @@ class Service:
         self._settings = settings
         self.store = SessionStore(settings)
         self.client = OutlookClient(settings, self.store, http)
+        # The next pages of mail lists and searches, by the cursor an agent has.
+        self.pages = PageStore()
         self._policy = self._load_policy()
         self.screen = screen or ScreenClient(settings.screen_url, settings.screen_token)
         self.screening = ScreenStore(settings.screening_path)
@@ -103,17 +106,21 @@ class Service:
     def connect(self, session: Session) -> None:
         """Keep the session a sign-in on the page ended with (signin.py)."""
         self.store.set(session)
+        self.pages.clear()
         self.gate.use_account(session.account)
 
     async def disconnect(self) -> None:
         """Delete the sign-in, and end a sign-in or renewal under way."""
         await self.signin.stop()
         self.store.disconnect()
+        self.pages.clear()
         self.gate.disconnect()
 
     # -- screening --------------------------------------------------------
 
     def set_screening(self, on: bool) -> None:
+        if on != self.screening.enabled:
+            self.pages.clear()  # their links ask for the headers, or don't, as it was before
         self.screening.set_enabled(on)
         if not on:
             self.gate.end_screening()

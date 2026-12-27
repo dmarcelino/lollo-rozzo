@@ -366,6 +366,13 @@ class OutlookClient:
         data = await self._request("GET", f"{self._root(mailbox)}/messages", params=params, mailbox=mailbox)
         return _with_all_headers(data, headers)
 
+    async def next_messages(self, link: str, mailbox: str | None = None, headers: bool = False) -> Any:
+        """The page of a list or search that an earlier answer's @odata.nextLink names,
+        asked for as given: Microsoft says not to take such a link apart. `mailbox` and
+        `headers` are what the first page was asked for with."""
+        page = await self._send("GET", link, anchor=f"SMTP:{mailbox}" if mailbox else None)
+        return _with_all_headers(page, headers)
+
     async def get_message(self, message_id: str, mailbox: str | None = None, headers: bool = False) -> Any:
         path = f"{self._root(mailbox)}/messages/{quote(message_id)}"
         message = await self._request("GET", path, params=_expanded(headers) or None, mailbox=mailbox)

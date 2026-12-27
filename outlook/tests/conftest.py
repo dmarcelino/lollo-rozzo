@@ -226,11 +226,11 @@ class FakeOutlook:
             rows = [m for m in rows if _received_matches(m, request.url.params.get("$filter", ""))]
             if request.url.params.get("$orderby") == "ReceivedDateTime desc":
                 rows.sort(key=_received, reverse=True)
-            top = int(request.url.params.get("$top", 10))
-            if len(rows) > top and not self.next_link:
-                # As v2.0 does when there is more: a link to the next page.
-                self.next_link = f"https://{request.url.host}{request.url.path}?$skip={top}"
-            return self._list([self._on_wire(m, request) for m in rows[:top]], request)
+            top, skip = int(request.url.params.get("$top", 10)), int(request.url.params.get("$skip", 0))
+            if len(rows) > skip + top and not self.next_link:
+                # As v2.0 does when there is more: this request, from the next row on.
+                self.next_link = str(request.url.copy_set_param("$skip", skip + top))
+            return self._list([self._on_wire(m, request) for m in rows[skip : skip + top]], request)
         mid, _, action = rest.removeprefix("/").partition("/")
         if mid not in self.mail:
             return httpx.Response(404, json={"error": {"code": "ErrorItemNotFound", "message": "not found"}})

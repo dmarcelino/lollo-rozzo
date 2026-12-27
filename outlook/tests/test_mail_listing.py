@@ -196,21 +196,16 @@ def test_going_further_back(tools, fake_outlook):
     assert received(first) + received(then) == times[::-1]
 
 
-def test_a_page_that_ends_inside_a_second_loses_nothing_done_as_described(tools, fake_outlook, service):
-    """A bulk send puts 25 messages in one second. Going on with before = the oldest
-    time skips the 5 that did not fit; the description says to list that second."""
+def test_a_page_that_ends_inside_a_second_loses_nothing(tools, fake_outlook, service):
+    """A bulk send puts 150 messages in one second: the cursor goes on inside it, so the
+    description no longer tells agents to list that second again."""
     description = next(t for t in service_tools(service) if t.name == "list_messages").description
-    assert "same second" in description and "one second later" in description
-    bulk = "2026-12-01T09:00:00Z"
-    deliver(fake_outlook, "2026-12-01T08:00:00Z", *[bulk] * 25)
-    first = tools("list_messages", since="2026-12-01", limit=20)
-    oldest = first["messages"][-1]["received"]
-    assert oldest == bulk and first["more"] is True
-    then = tools("list_messages", since="2026-12-01", before=oldest, limit=20)
-    assert received(then) == ["2026-12-01T08:00:00Z"]
-    second = tools("list_messages", since=oldest, before="2026-12-01T09:00:01Z", limit=100)
-    seen = {m["id"] for m in first["messages"] + then["messages"] + second["messages"]}
-    assert len(seen) == 26 and second["more"] is False
+    assert "cursor" in description and "second" not in description
+    deliver(fake_outlook, *["2026-12-01T09:00:00Z"] * 150)
+    first = tools("list_messages", limit=100)
+    then = tools("list_messages", cursor=first["cursor"])
+    assert len(first["messages"]) == 100 and len(then["messages"]) == 50 and then["more"] is False
+    assert len({m["id"] for m in first["messages"] + then["messages"]}) == 150
 
 
 def test_a_list_without_a_range_says_more_too(tools, fake_outlook):

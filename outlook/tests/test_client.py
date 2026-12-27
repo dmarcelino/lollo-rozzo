@@ -101,6 +101,55 @@ async def test_a_next_link_on_outlooks_host_is_followed(service, fake_outlook):
     assert len(events) == 2 and fake_outlook.requests[-1].url.params["$skip"] == "1"
 
 
+NEXT = "https://outlook.office.com/api/v2.0/me/MailFolders/inbox/messages?%24top=2&%24skip=2&%24filter=x%20ge%20y"
+
+
+@pytest.mark.parametrize(
+    ("mailbox", "anchor"), [(None, "PUID:oid-1@tid-1"), ("team@example.com", "SMTP:team@example.com")]
+)
+async def test_a_page_is_asked_for_by_its_link_unchanged(service, fake_outlook, mailbox, anchor):
+    connect(service)
+    page = await service.client.next_messages(NEXT, mailbox)
+    [request] = fake_outlook.requests
+    assert str(request.url) == NEXT and request.headers["x-anchormailbox"] == anchor
+    assert page["value"][0]["subject"] == "Hello" and "internetMessageHeaders" not in page["value"][0]
+
+
+async def test_a_pages_headers_are_mapped_when_asked_for(service, fake_outlook):
+    connect(service)
+    for _ in range(3):
+        fake_outlook.put(outside())
+    first = await service.client.list_messages("inbox", 2, headers=True)
+    then = await service.client.next_messages(first["@odata.nextLink"], headers=True)
+    [row] = then["value"]
+    assert [h["name"] for h in row["internetMessageHeaders"]][0] == "X-MS-Exchange-Organization-AuthAs"
+    assert "singleValueExtendedProperties" not in row
+
+
+async def test_a_page_on_another_host_is_refused_without_a_request(service, fake_outlook):
+    connect(service)
+    for link in ("https://evil.example.com/api/v2.0/me/messages", "http://outlook.office.com/api/v2.0/me/messages"):
+        with pytest.raises(OutlookError):
+            await service.client.next_messages(link)
+    assert not fake_outlook.requests
+
+
+@pytest.mark.parametrize("ask", ["list", "search"])
+async def test_the_fake_serves_what_its_next_link_names(service, fake_outlook, ask):
+    connect(service)
+    for _ in range(250):
+        fake_outlook.put(outside())
+    client = service.client
+    page = await (client.list_messages("inbox", 100) if ask == "list" else client.search_messages("Lunch", 100))
+    pages = [page]
+    while link := pages[-1].get("@odata.nextLink"):
+        pages.append(await client.next_messages(link))
+    assert [len(p["value"]) for p in pages] == [100, 100, 50]
+    assert len({m["id"] for p in pages for m in p["value"]}) == 250
+    first, *rest = (dict(r.url.params) for r in fake_outlook.requests)
+    assert rest == [{**first, "$skip": "100"}, {**first, "$skip": "200"}]
+
+
 async def test_the_default_task_list_is_the_default_folder_not_the_first(service, fake_outlook):
     connect(service)
     fake_outlook.task_lists = [

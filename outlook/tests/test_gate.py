@@ -196,6 +196,22 @@ def test_a_ranged_list_is_screened_like_any_other(screened, tools, fake_outlook)
     assert all(r.url.params["$filter"] for r in fake_outlook.calls("GET", "/messages"))
 
 
+@pytest.mark.parametrize(("tool", "first"), [("list_messages", {}), ("search_messages", {"query": "Friday"})])
+def test_a_later_page_is_screened_like_the_first(tools, fake_outlook, tool, first):
+    """openspec: outlook/mail-paging. Its link asks for the transport headers too."""
+    fake_outlook.put(mail.outside(subject="KNOWN", body="<p>KNOWN_TEXT flagged Friday</p>"))
+    for _ in range(3):
+        fake_outlook.put(mail.outside())
+    page = tools(tool, **first, limit=2)
+    assert [m["screen"] for m in page["messages"]] == ["clean", "clean"]
+    clean, flagged = tools(tool, cursor=page["cursor"])["messages"]
+    assert (clean["subject"], clean["screen"]) == ("Lunch", "clean")
+    assert withheld(flagged) and flagged["screen"] == "suspect"
+    # The sender check read the headers of the second page: DMARC passed.
+    assert "sender_unverified@own" not in flagged["codes"]
+    assert all("0x007D" in r.url.params["$expand"] for r in fake_outlook.calls("GET", "/messages"))
+
+
 def test_a_listed_sender_is_trusted_only_when_verified(screened, tools, fake_outlook):
     screened.screening.set_trusted(STRANGER)
     out = tools("read_message", message_id=fake_outlook.put(mail.outside(subject="KNOWN", body=BAD)))
