@@ -105,6 +105,30 @@ async def test_switch_off_reads_metadata_only_and_calls_no_screen(env):
     assert env.store.queued() == []
 
 
+@pytest.mark.parametrize("gone", ["SPAM", "TRASH", None], ids=["spam", "trash", "deleted"])
+async def test_mail_the_person_removed_while_it_waited_starts_no_run(env, monkeypatch, gone):
+    """Its trigger waits for the screen; by its turn the mail is in Spam or Trash, or deleted."""
+    import gmail_triggers.poller as poller_mod
+
+    monkeypatch.setattr(poller_mod, "MAX_SCREEN_PER_POLL", 1)
+    rule = add_rule(env)
+    await screening(env)
+    first, second = env.fake.add(), env.fake.add()
+    await env.poller.run_once()
+    assert [h.id for h in env.store.awaiting(rule.id)] == [second]
+    if gone is None:
+        del env.fake.messages[second]
+    else:
+        env.fake.messages[second]["labelIds"] = [gone]
+    for _ in range(3):
+        env.clock.t += 120
+        await env.poller.run_once()
+    prompts = "".join(r["prompt"] for r in env.requests())
+    assert first in prompts and second not in prompts
+    assert env.store.awaiting(rule.id) == [] and env.store.pending(rule.id) == []
+    assert [c["caller_ref"] for c in env.screen.checks] == [first]
+
+
 async def test_turning_screening_off_lets_waiting_matches_run(env, monkeypatch):
     import gmail_triggers.poller as poller_mod
 

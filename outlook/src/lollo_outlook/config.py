@@ -43,8 +43,17 @@ TEAMS_HTTP_SECONDS = 30
 TEAMS_TOOL_SECONDS = 55
 # After a renewal that brought no token Teams takes, how long calls don't try another.
 TEAMS_REST_SECONDS = 600.0
-# The most messages/events/tasks a list tool returns in one call.
-MAX_PAGE = 100
+# The most items a list tool returns in one call, and the most recipients or attendees
+# it shows of each. Lettuce's MCP bridge passes on the first 30,000 characters of an
+# answer (MAX_TOOL_TEXT, bff/src/internal-tools/types.ts) and cuts the rest, the cursor
+# at the end first: a full page has to fit. tests/test_answer_size.py measures it.
+MAX_MESSAGES = 30
+MAX_EVENTS = 30
+MAX_TASKS = 50
+MAX_LISTED_PEOPLE = 3
+# Teams' and SharePoint's lists are filled up to this size instead (paging.answer_size):
+# their rows differ too much for a number of them. The rest is for what goes around them.
+MAX_ANSWER_CHARS = 27_000
 
 
 class ConfigError(Exception):

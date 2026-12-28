@@ -16,7 +16,7 @@ from lollo_outlook import crypto, logs
 from lollo_outlook import signin as signin_module
 from lollo_outlook.config import TEAMS_TOOL_SECONDS
 from lollo_outlook.service import Service
-from lollo_outlook.signin import BUSY, TEAMS, TEAMS_AGAIN, TEAMS_CANCELLED, Signin
+from lollo_outlook.signin import BUSY, RENEWAL_LATE, TEAMS, TEAMS_AGAIN, TEAMS_CANCELLED, Signin
 from lollo_outlook.teams_client import TeamsError
 from lollo_outlook.teams_session import KIND, NO_CHATS, NO_TOKEN, OTHER_ACCOUNT, TeamsSession
 from lollo_outlook.tokens import LostAccess
@@ -436,3 +436,34 @@ async def test_no_session_is_ever_logged(service, signin, plan, fake_teams, capl
     record = logging.LogRecord("x", logging.INFO, "f", 1, "%s %s", (service.teams.token, service.store.session.token), None)
     logs.SECRET_FILTER.filter(record)
     assert "eyJ" not in record.getMessage()
+
+
+async def test_a_teams_renewal_ends_the_wait_after_a_late_mail_renewal(service, signin, browsers, plan, fake_teams, monkeypatch):
+    await expired(service, fake_teams)
+    connection = service.store.connection
+    monkeypatch.setattr(signin_module, "RENEW_TOTAL_SECONDS", 0.2)
+    working = signin._open
+
+    async def stuck(purpose):
+        await asyncio.sleep(30)
+
+    signin._open = stuck
+    for _ in range(2):
+        with pytest.raises(LostAccess, match="could not be renewed in time"):
+            await signin.renew(connection)
+    assert signin.problem(connection) == RENEWAL_LATE and signin.expired is None
+    # Teams' own renewal may still run, and stores Outlook's token on the way.
+    monkeypatch.setattr(signin_module, "RENEW_TOTAL_SECONDS", 5.0)
+    signin._open, plan["graph"] = working, [fake_teams.token]
+    assert (await service.teams_client.chat(chat_id("budget")))["id"] and len(browsers) == 1
+    assert signin.problem(connection) == ""
+    await signin.renew(connection)
+
+
+async def test_a_mail_renewal_that_only_waited_is_not_late(service, signin, monkeypatch):
+    sign_in(service)
+    monkeypatch.setattr(signin_module, "RENEW_TOTAL_SECONDS", 0.3)
+    async with signin._lock:
+        with pytest.raises(LostAccess, match=BUSY[:20]):
+            await signin.renew(service.store.connection)
+    assert signin.problem(service.store.connection) == ""

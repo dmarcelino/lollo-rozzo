@@ -10,6 +10,7 @@ link: its next page is a row to start from, kept here so that no agent chooses o
 
 from __future__ import annotations
 
+import json
 import secrets
 import time
 from collections.abc import Callable
@@ -19,6 +20,13 @@ from typing import Any
 # An agent's turn with an approval in it fits in an hour.
 KEEP_SECONDS = 3600
 MAX_CURSORS = 200
+
+
+def answer_size(row: dict[str, Any]) -> int:
+    """How much of an answer's text one row of its list takes, counted as Lettuce counts
+    it: indented JSON, in UTF-16 units."""
+    text = json.dumps({"rows": [row]}, ensure_ascii=False, indent=2)
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
 @dataclass(frozen=True)

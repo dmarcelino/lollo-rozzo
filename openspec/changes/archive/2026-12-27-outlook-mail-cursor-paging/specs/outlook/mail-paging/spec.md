@@ -25,12 +25,12 @@ The answers of `list_messages` and `search_messages` SHALL say, as `more`, wheth
 Given a `cursor`, the tool that returned it SHALL return the page that follows, in the same order, from the same folder or query, date range and mailbox, with the page size of the first call. A cursor SHALL be usable again until it expires, and then ask for the same page.
 
 #### Scenario: To the end of a list
-- **WHEN** an inbox holds 250 messages that do not change, and an agent lists it with a limit of 100 and then follows each `cursor`
-- **THEN** it gets pages of 100, 100 and 50, each message once, newest first, and the last page has `more` false
+- **WHEN** an inbox holds 70 messages that do not change, and an agent lists it with a limit of 30 and then follows each `cursor`
+- **THEN** it gets pages of 30, 30 and 10, each message once, newest first, and the last page has `more` false
 
 #### Scenario: Many messages in one second
-- **WHEN** 150 messages were received in the same second and an agent goes through them with a limit of 100
-- **THEN** the second page holds the other 50
+- **WHEN** 50 messages were received in the same second and an agent goes through them with a limit of 30
+- **THEN** the second page holds the other 20
 
 #### Scenario: A shared mailbox
 - **WHEN** an agent follows a cursor from a listed shared mailbox and gives only the `cursor`

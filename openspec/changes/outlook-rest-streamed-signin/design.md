@@ -133,7 +133,7 @@ A popup opened by the sign-in becomes the streamed page until it closes. File ch
 ## Open Questions
 
 - The final fixed host list for the proxy. It comes from the refused hosts logged during the lollito run.
-- Whether `X-AnchorMailbox: SMTP:<address>` is what v2.0 needs for a shared mailbox, or the account's own anchor works. Both are one line in the client.
+- ~~Whether `X-AnchorMailbox: SMTP:<address>` is what v2.0 needs for a shared mailbox.~~ It works (see "Results on a real mailbox"). Whether the account's own anchor would too was not tried.
 
 ## Decisions during implementation
 
@@ -168,8 +168,25 @@ A popup opened by the sign-in becomes the streamed page until it closes. File ch
 - **After the code review (2026-12-18).** Seven findings, all confirmed against the code and fixed, each with a test:
   - *The guard while the browser is down.* Docker's DNS has no name for a container that is not running, so the network could not be detected and the app answered 503 to the page and to `/mcp`. While the name does not resolve, the network has no member but `lollo-outlook` (`check_stack`), so the app now serves; it still answers 503 when the name resolves but the network can't be worked out. The proxy still serves no one until it knows the network.
   - *A sign-in right after another.* The supervisor answers the client's close before it has stopped Chromium (up to 10 s), and answers 409 meanwhile; `Browser.open` now retries a 409 for 15 s and then says "busy", never "not running".
-  - *A renewal that could not run.* During the person's sign-in, or with the browser busy or down, a token near its end failed every call although it still worked. Now the current token is used while it has at least 30 s left. A renewal Microsoft refused (`SignInAgain`: it asked for the person, or found no token within its cap) still answers "sign in again", as the spec says, and is remembered for that connection, so later calls answer at once instead of spending up to 50 s each, and the page shows the message until the person signs in.
+  - *A renewal that could not run.* During the person's sign-in, or with the browser busy or down, a token near its end failed every call although it still worked. Now the current token is used while it has at least 30 s left. A renewal Microsoft refused (`SignInAgain`: it asked for the person; until 2026-12-27 also one that found no token within its cap, see below) still answers "sign in again", as the spec says, and is remembered for that connection, so later calls answer at once instead of spending up to 50 s each, and the page shows the message until the person signs in.
   - *Pasted text.* A line break or tab in a `text` message closed the stream; they are now dropped on both sides, never typed.
   - *A company's sign-in site.* A sign-in moved to the next Outlook address 8 s after a page showed no sign-in form, which could break an identity provider's second factor. It now never navigates away from a page that is neither Outlook's nor Microsoft's sign-in; when that page's host was refused by the proxy (an error page is known by its `unreachableUrl`), the sign-in ends naming the host and saying to allow it, instead of waiting out its 10 minutes.
   - *IPv6 first.* The proxy connected only to the first address in string order, often an IPv6 one, which a Compose network can't route; it now tries IPv4 addresses first, then each in turn.
   - *A false sandbox failure.* After each connection the supervisor exited 3 when any kept line matched, and the pattern's bare `zygote` matched harmless warnings; it now does so only when Chromium never answered, and matches only a fatal zygote line. The image test still sees Docker's default seccomp profile exit 3.
+- **A renewal that ran out of time is tried again after 5 minutes (2026-12-27).** It counted as a refusal, so an outage of a minute at the wrong moment left agents without Outlook until the person signed in, although the kept sign-in still worked.
+  - Only a sign-in page or a company's sign-in site counts as a refusal now. A renewal that reaches either of its caps (35 s for a token, 50 s in all) raises `LostAccess`: the token serves while it has 30 s left, and no call starts another renewal for `RENEW_RETRY_SECONDS`. So calls still don't spend up to 50 s each.
+  - The spec stays as it is: the tool and the page still say that the person can sign in again, and add that it is tried again.
+  - Rejected: trying again at every call, which would make each one wait during an outage.
+
+## Results on a real mailbox (task 8.2)
+
+Done on a stack that runs a dev build, not on `lollito`: the streamed sign-in is that build's only way to connect.
+
+- **The tools work against the real API** (the person's report, 2026-12-27, from an agent's run on test items):
+  - tasks: list the lists, create, read, change, complete and delete;
+  - calendar: create, read, change and delete an event without attendees, and find free time;
+  - mail: create and send a draft, find and read it, flag, set a category, mark unread, reply and forward drafts, and move;
+  - a shared mailbox: list folders and messages, search and read.
+- **Checked earlier on such a build:** mail lists, ranges, search and their pages, and attachments (`outlook-mail-cursor-paging`, `outlook-list-messages-date-range`), and event reminders (`outlook-event-reminders`).
+- **Not tried:** `respond_to_invite`, and events with attendees.
+- **Still open:** the transport headers and the sender check, the refused hosts and the proxy's fixed list, a renewal after the token's expiry, a renewal with a cookie removed, and the idle memory.

@@ -25,9 +25,9 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
 from . import teams_messages
-from .config import TEAMS_TOOL_SECONDS
+from .config import MAX_ANSWER_CHARS, TEAMS_TOOL_SECONDS
 from .gate import UNSCREENED
-from .paging import Page
+from .paging import Page, answer_size
 from .service import Service
 from .sharepoint_tools import Refused as BadQuery
 from .sharepoint_tools import check_query
@@ -56,8 +56,6 @@ OLD = (
 MAX_CHATS, DEFAULT_CHATS = 50, 20
 MAX_MESSAGES = 50
 MAX_RESULTS, DEFAULT_RESULTS = 25, 10
-# All text of one answer; one message alone may hold more.
-MAX_CHARS = 32_000
 MAX_WORDS = 200
 SHOWN_NAMES = 10
 # How often one call asks for a further page, and after how long a search stops asking.
@@ -203,7 +201,7 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
             else:
                 call = {"words": _words(words), "limit": _limit(limit, DEFAULT_CHATS, MAX_CHATS), "seen": ()}
                 link, start = "", 0
-            seen, found = set(call["seen"]), []
+            seen, found, size = set(call["seen"]), [], 0
 
             def ended(out: dict[str, Any], link: str, start: int) -> dict[str, Any]:
                 following = keep("teams_list_chats", {**call, "seen": tuple(seen)}, link, start)
@@ -214,10 +212,12 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
                 for at, chat in enumerate(await rules.allowed(rows[start:]), start):
                     if chat is None or chat.id in seen or not _matches(chat, call["words"]):
                         continue
-                    if len(found) == call["limit"]:
+                    row = {"id": chat.id, "kind": chat.kind, "name": _name(chat, me), "lastMessage": chat.last or None}
+                    size += answer_size(row)
+                    if len(found) == call["limit"] or (found and size > MAX_ANSWER_CHARS):
                         return ended({}, link, at)
                     seen.add(chat.id)
-                    found.append({"id": chat.id, "kind": chat.kind, "name": _name(chat, me), "lastMessage": chat.last or None})
+                    found.append(row)
                 if not following:
                     return {"chats": found, "more": False}
                 link, start = following, 0
@@ -264,17 +264,17 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
                     number = _number(row)
                     if number is None or number[0] in seen:
                         continue
-                    if len(found) == call["limit"] or size >= MAX_CHARS:
+                    if len(found) == call["limit"] or size >= MAX_ANSWER_CHARS:
                         more = True
                         break
                     message = await _read(row, allowed.members)
                     if message is not None:
-                        length = len(message.shown)
-                        if found and size + length > MAX_CHARS:
+                        given = message.fields()
+                        size += answer_size(given)
+                        if found and size > MAX_ANSWER_CHARS:
                             more = True
                             break
-                        size += length
-                        found.append(message.fields())
+                        found.append(given)
                     seen[number[0]] = number[1]
                 else:
                     if following:
@@ -326,6 +326,7 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
                 call["limit"] = _limit(limit, DEFAULT_RESULTS, MAX_RESULTS)
             chats: dict[str, asyncio.Task[Chat | None]] = {}
             found: list[dict[str, Any]] = []
+            size = 0
             seen: set[tuple[str, str]] = set(call.get("seen", ()))
             at, stopped = None, False
             for turn in range(SEARCH_PAGES):
@@ -344,7 +345,8 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
                 for row, (hit, result) in enumerate(zip(hits, results, strict=True), start):
                     if result is None or (key := (hit.chat.lower(), hit.message)) in seen:
                         continue
-                    if len(found) == call["limit"]:
+                    size += answer_size(result)
+                    if len(found) == call["limit"] or (found and size > MAX_ANSWER_CHARS):
                         at = row
                         break
                     seen.add(key)

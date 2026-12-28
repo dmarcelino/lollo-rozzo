@@ -11,6 +11,7 @@ import httpx
 import pytest
 from starlette.testclient import TestClient
 
+from lollo_outlook import sharepoint_tools
 from lollo_outlook.app import create_app
 from lollo_outlook.sharepoint_tools import MAX_SENT_QUERY, SEARCH_ROWS, Refused, check_query
 
@@ -232,11 +233,21 @@ def test_a_folder_that_does_not_exist_is_not_empty(tools, fake_sharepoint):
 
 
 def test_a_list_that_was_cut_says_so(tools, fake_sharepoint):
-    for i in range(199):
+    for i in range(99):
         fake_sharepoint.put(f"{DOCS}/f{i}.txt")
     out = tools("sharepoint_list_folder", folder=DOCS)
-    assert len(out["files"]) == 200 and "cut" not in out
-    fake_sharepoint.put(f"{DOCS}/last.txt")
+    assert len(out["files"]) == 100 and "cut" not in out
+    # As many as fit in what Lettuce passes on (tests/test_answer_size.py).
+    for i in range(99, 199):
+        fake_sharepoint.put(f"{DOCS}/f{i}.txt")
+    out = tools("sharepoint_list_folder", folder=DOCS)
+    assert 100 < len(out["files"]) < 200 and out["cut"] is True
+
+
+def test_a_folder_with_more_entries_than_are_asked_for_says_so(tools, fake_sharepoint, monkeypatch):
+    monkeypatch.setattr(sharepoint_tools, "MAX_ANSWER_CHARS", 10**6)
+    for i in range(200):
+        fake_sharepoint.put(f"{DOCS}/f{i}.txt")
     out = tools("sharepoint_list_folder", folder=DOCS)
     assert len(out["files"]) == 200 and out["cut"] is True
 

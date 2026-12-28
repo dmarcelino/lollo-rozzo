@@ -229,6 +229,8 @@ Still open in group 1: P6's exact fields and P7's later renewals. The build take
 - **A search that stopped early says so, also when it found nothing (D8).** With over 200 matches that are all left out, that tells an agent that there are many. The spec asks for the notice, and leaving it out would present an incomplete search as finding nothing. The README and the guide name this limit.
 - **A search never renews Outlook's token when Microsoft refuses it while it is still good.** Such a refusal can be the search's own, and a renewal could mark mail's sign-in as expired.
 - **A search counts the wait for its turn as its time, and stops in the middle of a page 5 s before the tool's limit,** to give what it found.
+- **An answer is filled up to 27,000 characters of its whole text, not to 32,000 of the messages' (D6).** Lettuce passes on only the first 30,000 characters of a tool's answer and cuts the cursor first (`outlook-mail-cursor-paging`). Lists and searches are filled the same way, and `tests/test_answer_size.py` goes through every page. One very long message with many files can still pass it.
+- **A search uses Outlook's token while it has 30 s left when a renewal could not run or ran out of time,** as mail does.
 - **The review answers 503 when the chats can't be loaded:** Cloudflare puts its own page in place of a 502.
 - **`from:` in the search query, for a person, was not probed.** The sender is compared here too, so a wrong person never comes through, but the filter could find nothing. To check in task 6.3.
 - **Members and the last message are asked for in one request, and in two when Graph refuses that.** Microsoft's documentation shows each alone. To check in task 6.3.

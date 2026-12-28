@@ -11,7 +11,7 @@ import pytest
 from lollo_outlook import teams_client, teams_search
 from lollo_outlook.signin import Signin
 from lollo_outlook.teams_client import MAX_BYTES, NotThere, SlowDown, TeamsError, TooLarge
-from lollo_outlook.tokens import LostAccess
+from lollo_outlook.tokens import LostAccess, SignInAgain
 
 from .conftest import RENEWED, session
 from .teams import ALFRED, GRAPH, HAL, SEARCH, TID, chat_id, graph_token, sign_in, turn_on
@@ -262,6 +262,22 @@ async def test_the_search_renews_outlooks_token_only_when_it_has_expired(service
     service.store.set(session(oid=ALFRED, tid=TID, expires_at=time.time() + 10))
     assert await service.teams_search.find("x", "x", 0) == ([], False)
     assert len(renewals) == 1 and len(fake_teams.requests) == 4
+
+
+async def test_a_search_uses_outlooks_token_while_it_lasts(service, client, fake_teams):
+    errors = [LostAccess("busy"), SignInAgain("sign in"), LostAccess("late")]
+
+    async def fails(connection):
+        raise errors.pop(0)
+
+    service.teams_search.use_renewer(fails)
+    service.store.set(session(oid=ALFRED, tid=TID, expires_in=200))
+    assert await service.teams_search.find("x", "x", 0) == ([], False)
+    with pytest.raises(SignInAgain):
+        await service.teams_search.find("x", "x", 0)
+    service.store.set(session(oid=ALFRED, tid=TID, expires_in=10))
+    with pytest.raises(LostAccess, match="late"):
+        await service.teams_search.find("x", "x", 0)
 
 
 @pytest.mark.parametrize("answer", [b"", b"[]", b'{"EntitySets": 1}', b'{"EntitySets": [{"ResultSets": [{"Results": [{}, 3, {"Source": []}]}]}]}'])

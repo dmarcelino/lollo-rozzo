@@ -213,6 +213,8 @@ Made while building, each with its reason. None changes a requirement.
 | A8 | A search result's `Path` is not percent-encoded | Decode it once in `sharepoint_client.py`; until then a result with `%` or an accent in its name may answer "not found" |
 | A9 | For a person who may not open the root site, `currentuser` answers 403 there and 200 on a site they can open | Adjust D5's table and `_login_name` in `sharepoint_client.py` to what it answers |
 
+**Lists are filled up to 27,000 characters** (added when this branch was merged with `outlook-mail-cursor-paging`). Lettuce passes on only the first 30,000 characters of a tool's answer. A search goes on with its cursor; a folder or a list of libraries has none, and says `cut`, as it does past 200 entries. `tests/test_answer_size.py` measures both.
+
 **Checks**
 - The page was looked at in Chromium at 375 and 1280 pixels wide and used with the keyboard alone.
 - `outlook-flow` and `outlook-architecture` cited source files that did not exist at their pinned revision, from before this change. Both are pinned to this branch's starting commit now, with the cited lines corrected.

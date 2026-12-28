@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -27,9 +28,9 @@ from typing import Any
 import httpx
 
 from .config import REFRESH_WINDOW_SECONDS, TEAMS_HTTP_SECONDS
-from .outlook_client import counted_renewal
+from .outlook_client import STILL_USABLE_SECONDS, counted_renewal
 from .teams_client import MAX_BYTES, SlowDown, TeamsError, TooLarge, wait
-from .tokens import LostAccess, SessionStore
+from .tokens import LostAccess, SessionStore, SignInAgain
 
 log = logging.getLogger("lollo_outlook.teams")
 
@@ -74,8 +75,14 @@ class TeamsSearch:
         if self._store.needs_refresh(REFRESH_WINDOW_SECONDS):
             if self._renewer is None:
                 raise LostAccess("the sign-in to Outlook has ended")
-            with counted_renewal():
-                await self._renewer(connection)
+            try:
+                with counted_renewal():
+                    await self._renewer(connection)
+            except SignInAgain:
+                raise
+            except LostAccess:  # it could not run, or not in time: as for mail
+                if session.expires_at - time.time() < STILL_USABLE_SECONDS:
+                    raise
             session = self._store.session
             if session is None or connection != self._store.connection:
                 raise LostAccess("the connection changed; try again")

@@ -24,10 +24,10 @@ from anyio import to_thread
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
-from .config import MAX_SHAREPOINT_FILE_BYTES, SHAREPOINT_TOOL_SECONDS
+from .config import MAX_ANSWER_CHARS, MAX_SHAREPOINT_FILE_BYTES, SHAREPOINT_TOOL_SECONDS
 from .gate import UNSCREENED
 from .levels import SHAREPOINT
-from .paging import Page
+from .paging import Page, answer_size
 from .service import Service
 from .sharepoint_client import Entry, SharepointError
 from .sharepoint_pages import page_text
@@ -144,6 +144,18 @@ def _entry(entry: Entry) -> dict[str, Any]:
     return out
 
 
+def _fitting(entries: list[Entry]) -> tuple[list[dict[str, Any]], bool]:
+    """The first of these that fit in one answer, and whether some did not."""
+    rows, size = [], 0
+    for entry in entries:
+        row = _entry(entry)
+        size += answer_size(row)
+        if size > MAX_ANSWER_CHARS:
+            return rows, True
+        rows.append(row)
+    return rows, False
+
+
 def check_query(query: Any) -> str:
     """A search an agent asked for, or Refused: one whose quotes or parentheses don't
     match could end the group it is put in, and so leave the person's list."""
@@ -237,8 +249,8 @@ def add_sharepoint_tools(server: MCPServer, service: Service) -> None:
             place = listed_site(site)
             # A site below a listed one has its own libraries.
             found, more = await client.libraries(place.host, place.path)
-            libraries = [_entry(entry) for entry in found if service.policy.lists_site(entry.path)]
-            return {"libraries": libraries, **_cut(more), "note": UNTRUSTED}
+            libraries, rest = _fitting([entry for entry in found if service.policy.lists_site(entry.path)])
+            return {"libraries": libraries, **_cut(more or rest), "note": UNTRUSTED}
 
         return await answer(work)
 
@@ -251,11 +263,12 @@ def add_sharepoint_tools(server: MCPServer, service: Service) -> None:
         async def work() -> dict[str, Any]:
             place = listed_site(folder)
             folders, files, more = await client.folder(place)
+            rows, rest = _fitting([*folders, *files])
             return {
                 "folder": place.path,
-                "folders": [_entry(entry) for entry in folders],
-                "files": [_entry(entry) for entry in files],
-                **_cut(more),
+                "folders": rows[: len(folders)],
+                "files": rows[len(folders) :],
+                **_cut(more or rest),
                 "note": UNTRUSTED,
             }
 
@@ -309,14 +322,17 @@ def add_sharepoint_tools(server: MCPServer, service: Service) -> None:
         one, if there is one. Nothing says that a row was left out: that would tell an
         agent that something matched elsewhere."""
         found: list[dict[str, Any]] = []
+        size = 0
         for _ in range(SEARCH_REQUESTS):
             rows, more = await client.search(address, sent, start, SEARCH_ROWS)
             for at, hit in enumerate(rows, start):
                 if hit is None or not _on_list(hit.host, hit.entry.path, address):
                     continue
-                if len(found) == limit:
+                row = _entry(hit.entry)
+                size += answer_size(row)
+                if len(found) == limit or (found and size > MAX_ANSWER_CHARS):
                     return found, at
-                found.append(_entry(hit.entry))
+                found.append(row)
             start += len(rows)
             if not more or not rows:
                 break

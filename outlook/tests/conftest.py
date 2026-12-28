@@ -168,7 +168,9 @@ class FakeOutlook:
         self.message: dict[str, Any] = {}
         self.rows: list[dict[str, Any]] | None = None
         self.event: dict[str, Any] = {}
+        self.events: list[dict[str, Any]] | None = None  # a whole window, instead of the one
         self.task: dict[str, Any] = {}
+        self.tasks: list[dict[str, Any]] | None = None  # a whole list, instead of the one
         # A mailbox with messages of its own (put()), instead of the canned ones.
         self.mail: dict[str, dict[str, Any]] = {}
         self.folders: dict[str, str] = {}
@@ -240,7 +242,11 @@ class FakeOutlook:
             return httpx.Response(200, json={"value": [_pascal({k: v for k, v in a.items() if k != "contentBytes"}) for a in self.attachments[mid]]})
         if method == "GET" and action.startswith("attachments/"):
             found = [a for a in self.attachments[mid] if a["id"] == action.partition("/")[2]]
-            return httpx.Response(200, json=_pascal(found[0])) if found else httpx.Response(404, json={})
+            wanted = request.url.params.get("$select")
+            found = [_pascal(a) for a in found]
+            if found and wanted:
+                found = [{k: v for k, v in found[0].items() if k in wanted.split(",")}]
+            return httpx.Response(200, json=found[0]) if found else httpx.Response(404, json={})
         if method == "POST" and action == "move":
             moved, files = self.mail.pop(mid), self.attachments.pop(mid)
             del self.folders[mid]
@@ -280,7 +286,8 @@ class FakeOutlook:
             return self._list([self._on_wire(r, request) for r in rows], request)
         if method == "GET" and path.endswith("/calendarview"):
             event = {"id": "e1", "subject": "Standup", "start": {"dateTime": "2026-01-20T09:00:00"}, "end": {"dateTime": "2026-01-20T09:15:00"}, **self.event}
-            return self._list([_pascal(event)], request)
+            window = [event] if self.events is None else self.events[: int(request.url.params["$top"])]
+            return self._list([_pascal(e) for e in window], request)
         if method == "GET" and "/events/" in path:
             attendees = [{"emailAddress": {"address": a}} for a in self.event_attendees]
             event = {"id": "e1", "subject": "Standup", "organizer": {"emailAddress": {"address": "boss@ok.test"}}, "attendees": attendees, **self.event}
@@ -291,7 +298,8 @@ class FakeOutlook:
         if "title" in task:
             task["subject"] = task.pop("title")
         if method == "GET" and path.endswith("/tasks"):
-            return self._list([_pascal(task)], request)
+            tasks = [task] if self.tasks is None else self.tasks[: int(request.url.params["$top"])]
+            return self._list([_pascal(t) for t in tasks], request)
         if method == "GET" and "/tasks/" in path:
             return httpx.Response(200, json=_pascal(task))
         if method == "POST" and (path.endswith("/send") or path.endswith("/move") or "/events" in path or "/createreply" in path or "/createforward" in path or path.endswith("/messages") or path.endswith("/tasks")):
@@ -399,15 +407,20 @@ def service(
     return svc
 
 
-def call_tool(client: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
-    """One MCP tool call over /mcp, as the bridge makes it, and its structured answer."""
+def call_raw(client: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """One MCP tool call over /mcp, as the bridge makes it, and its whole result."""
     r = client.post(
         "http://lollo-outlook:8000/mcp",
         json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}},
         headers={"accept": "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18"},
     )
     assert r.status_code == 200, r.text
-    return r.json()["result"]["structuredContent"]
+    return r.json()["result"]
+
+
+def call_tool(client: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """The structured answer of a tool call."""
+    return call_raw(client, name, args)["structuredContent"]
 
 
 def session(expires_in: float = 3600.0, **over: Any) -> Any:

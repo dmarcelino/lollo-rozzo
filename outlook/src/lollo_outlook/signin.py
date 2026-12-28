@@ -71,6 +71,9 @@ RENEW_SECONDS = 35.0
 # back (outlook_client.renewal_seconds) and one API call, a tool call stays within
 # the bridge's 120 s.
 RENEW_TOTAL_SECONDS = 50.0
+# After a renewal that ran out of time, how long until a call may start another:
+# each may take RENEW_TOTAL_SECONDS, and an outage ends without the person.
+RENEW_RETRY_SECONDS = 300.0
 CALL_SECONDS = 15.0
 # How long a page may say nothing before the next of MAIL_URLS is tried.
 SETTLE_SECONDS = 6.0
@@ -132,6 +135,10 @@ NOT_RUNNING = (
 )
 SIGNING_IN = "The person is signing in to Outlook on the Outlook page; try again in a few minutes."
 SIGN_IN_AGAIN = "The saved sign-in has expired; sign in again on the Outlook page."
+RENEWAL_LATE = (
+    "The saved sign-in could not be renewed in time. It is tried again after a few minutes; if this goes on, sign in "
+    "again on the Outlook page."
+)
 BUSY = "The sign-in browser is busy; try again in a minute."
 # What the lock is held for: the person's sign-in, or the renewal of a service.
 PERSON, OUTLOOK, SHAREPOINT, TEAMS = "person", "outlook", "sharepoint", "teams"
@@ -220,6 +227,11 @@ def refused_host(host: str) -> str:
 
 class SigninError(Exception):
     """A sign-in or renewal that ended without a token; the message is for the person."""
+
+
+class RanOut(LostAccess):
+    """A renewal that had all its time and got nothing: nobody refused, so it is no
+    SignInAgain. Each service says what that means for it."""
 
 
 class NeedsPerson(SigninError):
@@ -634,6 +646,9 @@ class Signin:
         # Outlook and for each SharePoint host: later calls answer at once instead of
         # starting Chromium again each time.
         self._refused: dict[str, int] = {}
+        # The connection whose last Outlook renewal ran out of time, and when a call may
+        # start the next one. It stays until a renewal succeeds, for the page.
+        self._late: tuple[int, float] | None = None
 
     @property
     def step(self) -> str:
@@ -663,6 +678,12 @@ class Signin:
     @property
     def signing_in(self) -> bool:
         return self.run is not None and self.run.purpose == "signin" and not self.run.ended
+
+    def problem(self, connection: int) -> str:
+        """Why the kept sign-in of `connection` does not renew the token, for the page."""
+        if self.expired == connection:
+            return SIGN_IN_AGAIN
+        return RENEWAL_LATE if self._late is not None and self._late[0] == connection else ""
 
     async def _start(self, purpose: str) -> Run:
         browser = await self._open(purpose)
@@ -891,6 +912,7 @@ class Signin:
         self._store.apply_renewal(connection, renewed)
         if self.expired == connection:
             del self._refused[OUTLOOK]
+        self._late = None
         return True
 
     def _teams_kept(self) -> None:
@@ -1036,7 +1058,7 @@ class Signin:
         """Run a renewal once the browser is free, all within RENEW_TOTAL_SECONDS. The
         person's sign-in is not waited for: LostAccess at once. `work` gets when it must
         end (monotonic), and whether waiting took a part of its time: then running out
-        of it says nothing about Microsoft, and is "busy". `done` says that another run
+        of it says nothing about the work itself, and is "busy", not RanOut. `done` says that another run
         did this work meanwhile."""
         end = time.monotonic() + RENEW_TOTAL_SECONDS
         waited = False
@@ -1056,8 +1078,7 @@ class Signin:
             try:
                 await asyncio.wait_for(work(end, waited), max(0.01, end - time.monotonic()))
             except TimeoutError:
-                log.info("a renewal ended at its cap of %ds", RENEW_TOTAL_SECONDS)
-                raise (LostAccess(BUSY) if waited else SignInAgain(SIGN_IN_AGAIN)) from None
+                raise (LostAccess(BUSY) if waited else RanOut()) from None
             finally:
                 self._holder = ""
 
@@ -1087,14 +1108,20 @@ class Signin:
         """Renew the token of `connection`, sharing a renewal under way. LostAccess
         when it can't: the person signs in again."""
         if self.signing_in:
-            if self.expired == connection or not self._left_open():
+            if self.expired == connection or self._rests(connection) or not self._left_open():
                 raise LostAccess(SIGNING_IN)
             await self._end_left_open()
         if self.expired == connection:
             raise SignInAgain(SIGN_IN_AGAIN)
+        if self._rests(connection):
+            raise LostAccess(RENEWAL_LATE)
         running = self._under_way(OUTLOOK, connection)
         task = running[1] if running else self._begin_renewal(OUTLOOK, connection, "", self._renew_outlook(connection))
         await self._shared(task)
+
+    def _rests(self, connection: int) -> bool:
+        """Whether Outlook's last renewal ran out of time a moment ago."""
+        return self._late is not None and self._late[0] == connection and time.monotonic() < self._late[1]
 
     def _left_open(self) -> bool:
         """Whether the sign-in under way is only SharePoint's by now, and nobody looks at it."""
@@ -1107,6 +1134,7 @@ class Signin:
             self._sharepoint.note(host, SHAREPOINT_LEFT)
 
     async def _renew_outlook(self, connection: int) -> None:
+        started = time.monotonic()
         before = self._store.session.token if self._store.session else ""
 
         def done() -> bool:  # a renewal for Teams keeps Outlook's token as soon as it is there
@@ -1115,6 +1143,13 @@ class Signin:
 
         try:
             await self._in_turn(OUTLOOK, lambda end, waited: self._renew(connection, end, waited), done)
+            self._late = None
+        except RanOut:
+            # Nobody refused: Microsoft, the network or the browser was slow or away.
+            now = time.monotonic()
+            log.info("a renewal ran out of time after %ds; the next in %ds", now - started, RENEW_RETRY_SECONDS)
+            self._late = (connection, now + RENEW_RETRY_SECONDS)
+            raise LostAccess(RENEWAL_LATE) from None
         except SignInAgain:
             self._refused[OUTLOOK] = connection
             raise
@@ -1134,8 +1169,7 @@ class Signin:
             except TimeoutError:
                 if waited and short:
                     raise LostAccess(BUSY) from None
-                log.info("a renewal found no token in %ds", RENEW_SECONDS)
-                raise SignInAgain(SIGN_IN_AGAIN) from None
+                raise RanOut from None
             except SigninError as error:
                 log.info("a renewal ended: %s", error)
                 if str(error) == SIGN_IN_AGAIN:
@@ -1212,7 +1246,7 @@ class Signin:
         for host in hosts:
             if host in kept:
                 continue
-            if host not in failed and isinstance(late, SignInAgain):  # the cap of it all
+            if host not in failed and isinstance(late, RanOut):  # the cap of it all
                 failed[host] = (NeedsPerson if host == hosts[0] else SigninError)(SHAREPOINT_SLOW)
             elif host not in failed:
                 failed[host] = SigninError(str(late or SHAREPOINT_SLOW))
@@ -1293,7 +1327,7 @@ class Signin:
             await self._in_turn(TEAMS, lambda end, waited: self._renew_graph(connection, end, waited))
             log.info("Teams was renewed in %ds", time.monotonic() - started)
         except (SigninError, LostAccess) as error:
-            if isinstance(error, SignInAgain):  # the cap of it all
+            if isinstance(error, RanOut):  # the cap of it all
                 error = NoToken("Outlook's page did not open in time.")
             log.info("a renewal for Teams ended: %s", error)
             if connection == self._store.connection and teams.on:

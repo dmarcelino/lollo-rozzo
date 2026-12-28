@@ -205,6 +205,7 @@ CALLS = [
     ("get_message", ("m1",), "GET", "/me/messages/m1"),
     ("attachment_names", ("m1",), "GET", "/me/messages/m1/attachments"),
     ("list_attachments", ("m1",), "GET", "/me/messages/m1/attachments"),
+    ("attachment_size", ("m1", "a1"), "GET", "/me/messages/m1/attachments/a1"),
     ("get_attachment", ("m1", "a1"), "GET", "/me/messages/m1/attachments/a1"),
     ("patch_message", ("m1", {"isRead": True}), "PATCH", "/me/messages/m1"),
     ("move_message", ("m1", "archive"), "POST", "/me/messages/m1/move"),

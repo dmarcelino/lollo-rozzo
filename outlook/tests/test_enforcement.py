@@ -201,22 +201,25 @@ def test_full_calendar_checks_invitees(client):
     assert ok.get("created") is True
 
 
-def test_lists_are_capped_at_100(client, fake_outlook):
+def test_each_list_has_its_cap(client, fake_outlook):
     """openspec: outlook/mail-listing, a limit above the cap; defaults stay as they were."""
     _, service = client
     connect(service)
     service.update_policy({"levels": {"mail": "readonly", "calendar": "readonly", "tasks": "readonly"}})
     window = {"start": "2026-01-20T00:00:00", "end": "2026-01-21T00:00:00"}
-    for name, args, end, default in [
-        ("list_messages", {}, "/messages", "20"),
-        ("search_messages", {"query": "hi"}, "/messages", "20"),
-        ("list_events", window, "/calendarview", "25"),
-        ("list_tasks", {}, "/tasks", "25"),
+    for name, args, end, default, cap in [
+        ("list_messages", {}, "/messages", "20", "30"),
+        ("search_messages", {"query": "hi"}, "/messages", "20", "30"),
+        ("list_events", window, "/calendarview", "25", "30"),
+        ("list_tasks", {}, "/tasks", "25", "50"),
     ]:
         assert "error" not in call(client, name, {**args, "limit": 150}), name
-        assert fake_outlook.calls("GET", end)[-1].url.params["$top"] == "100", name
+        assert fake_outlook.calls("GET", end)[-1].url.params["$top"] == cap, name
         call(client, name, args)
         assert fake_outlook.calls("GET", end)[-1].url.params["$top"] == default, name
+    # Free time reads the whole window, whatever a list may hold.
+    call(client, "find_free_time", window)
+    assert fake_outlook.calls("GET", "/calendarview")[-1].url.params["$top"] == "100"
 
 
 def test_shared_mailbox_must_be_listed(client):
@@ -336,6 +339,21 @@ def test_an_events_own_attendees_are_checked_too(client, fake_outlook):
     fake_outlook.event_attendees = ["friend@ok.test"]
     for name, args in changes:
         assert call(client, name, args) == {"ok": True}, (name, args)
+
+
+def test_an_attendee_a_list_leaves_out_is_checked_too(client, fake_outlook):
+    """openspec: outlook/mail-listing. A list shows three; the check covers everyone."""
+    _, service = client
+    connect(service)
+    service.update_policy({"levels": {"calendar": "full"}, "allowedRecipients": ["@ok.test"]})
+    people = ["a@ok.test", "b@ok.test", "c@ok.test", "stranger@evil.test"]
+    fake_outlook.event_attendees = people
+    fake_outlook.event = {"attendees": [mail.person(a) for a in people]}
+    [event] = call(client, "list_events", DAY)["events"]
+    assert event["attendees"] == people[:3] and event["moreAttendees"] == 1
+    for name, args in (("update_event", {"subject": "x"}), ("delete_event", {})):
+        assert "stranger@evil.test" in call(client, name, {"event_id": "e1", **args}).get("error", ""), name
+    assert not fake_outlook.calls("PATCH", "e1") and not fake_outlook.calls("DELETE", "e1")
 
 
 def test_people_outlook_gives_no_address_for_are_not_skipped(client, fake_outlook):

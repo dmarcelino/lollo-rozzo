@@ -156,3 +156,15 @@ A section on `/outlook/` with the switch, the trusted list, the withheld items a
 ## Open Questions
 
 - Whether 60 s for a list suits a slow local model. It is one constant, set after task 8.2.
+
+## Skipped checks
+
+The person skipped tasks 8.1 and 8.2 on 2026-12-27, so nothing here was checked on a real mailbox. The guide keeps its note that the sender check has not been tried on one, and screening stays off by default. These stay unconfirmed:
+
+- **The sender check (D5):** that Exchange Online's headers read as documented for outside, inside and forged mail and in a shared mailbox, and that it removes or outranks a forged `Authentication-Results` or `X-MS-Exchange-Organization-AuthAs` that came with a message.
+- **Headers:** that drafts and sent copies have no delivery headers, that a delivered message read alone always has them, and that lists, searches and their later pages return them. Without them nearly every message there gets `sender_unverified`.
+- **The content key (D4):** that the same message gives the same key in a list, in two reads and after a move. If not, a release does not hold.
+- **Invitations (D8):** that an invitation from outside can't set `isOrganizer`, which would leave it unscreened.
+- **Unreadable addresses:** what the API gives for a sender or reply-to address it can't read.
+- **Flagged email (D9):** that Outlook REST v2.0, which the sidecar calls since `outlook-rest-streamed-signin`, shows no flagged email in its task folders. It has no `flaggedEmails` list, and its folders are read as ordinary ones.
+- **With an agent and a model:** that no injected text reaches an agent from a withheld email in a whole stack, how much of a real week's mail is withheld, `pending` or `unscreened`, and whether 60 s suits a list with a slow local model.
