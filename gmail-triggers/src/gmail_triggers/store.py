@@ -152,10 +152,19 @@ CREATE TABLE rule_senders (
 # queued: waiting for the executor; claimed: handed to it, waiting for its result.
 QUEUED, CLAIMED, OK, FAILED, LOST = "queued", "claimed", "ok", "failed", "lost"
 # Gap kinds: Gmail's history expired; Google was unusable for a while; too many
-# at once; matches dropped because too many were waiting.
-GAP_EXPIRED, GAP_PAUSED, GAP_SKIPPED, GAP_DROPPED = "expired", "paused", "skipped", "dropped"
+# at once; matches dropped because too many were waiting; the part of a long
+# sign-in outage that was not caught up. That last one ends CATCH_UP_SECONDS
+# before its `end`, which is when Gmail was read again, as for the others: the
+# page shows a gap for a while after its `end`.
+GAP_EXPIRED, GAP_PAUSED, GAP_SKIPPED, GAP_DROPPED, GAP_OLDER = "expired", "paused", "skipped", "dropped", "older"
 # State keys of a pause (see poller.py), all cleared once Gmail is read again.
-PAUSE_CLEARED: dict[str, str | None] = {"paused_since": None, "pause_chosen": None, "chosen_since": None}
+# pause_notified: the notifications service accepted this pause's notice.
+PAUSE_CLEARED: dict[str, str | None] = {
+    "paused_since": None,
+    "pause_chosen": None,
+    "chosen_since": None,
+    "pause_notified": None,
+}
 # pending.awaiting: sendable; waiting for the screen; to pass the new-sender check.
 SENDABLE, AWAITING, TO_CHECK = 0, 1, 2
 # What a screened message's runs do (verdicts.outcome).
@@ -657,19 +666,22 @@ class Store:
         held: dict[str, Sequence[Held]],
         sent: Sequence[Run],
         skipped: int = 0,
+        skipped_since: int | None = None,
         seen: Sequence[tuple[str, str, bool]] = (),
         set_aside: dict[str, int] | None = None,
         awaiting: dict[str, Sequence[Held]] | None = None,
         review: Sequence[tuple[str, Held]] = (),
         quarantined: Sequence[tuple[str, str]] = (),
         checked: dict[tuple[str, str], bool] | None = None,
+        gap: tuple[int, int, str] | None = None,
     ) -> int:
         """Marks messages handled, moves the history position, takes the sent
         matches out of the queue, holds matches over the limit, queues the runs
         for the executor, records messages left unchecked, the senders new to
         "anyone" rules (`seen`: rule id, sender, whether it ran) and the mail set
-        aside per rule, in one transaction: after a crash, either all of it
-        happened or none of it.
+        aside per rule, and a `gap` (start, end, kind), in one transaction: after
+        a crash, either all of it happened or none of it. `skipped_since`: the
+        messages left unchecked arrived from then on (a catch-up), not just now.
 
         With screening: `awaiting` (rule id -> matches waiting for the screen)
         are held as pending rows that are not sent yet, `review` (rule id, match)
@@ -735,9 +747,13 @@ class Store:
                 new_review += self._add_review(item.id, rule_id, item.sender, item.subject, now)
             for message_id, rule_id in quarantined:
                 self._add_quarantine_rule(message_id, rule_id)
+            if gap is not None:
+                # With how many of the newer messages were left unchecked too.
+                self._db.execute("INSERT INTO gaps (start, end, kind, skipped) VALUES (?, ?, ?, ?)", (*gap, skipped))
             if skipped:
                 self._db.execute(
-                    "INSERT INTO gaps (start, end, kind, skipped) VALUES (?, ?, ?, ?)", (now, now, GAP_SKIPPED, skipped)
+                    "INSERT INTO gaps (start, end, kind, skipped) VALUES (?, ?, ?, ?)",
+                    (now if skipped_since is None else skipped_since, now, GAP_SKIPPED, skipped),
                 )
             if dropped:
                 self._db.execute(
@@ -771,7 +787,8 @@ class Store:
         last_ok = int(self.get("last_ok") or now)
         with self._db:
             self._db.execute("INSERT INTO gaps (start, end, kind) VALUES (?, ?, ?)", (last_ok, now, kind))
-            self._set({"history_id": history_id, "last_ok": str(now), **PAUSE_CLEARED})
+            # checked_from: a later catch-up never reaches back into this gap.
+            self._set({"history_id": history_id, "last_ok": str(now), "checked_from": str(now), **PAUSE_CLEARED})
 
     def gaps_since(self, since: int) -> list[dict[str, Any]]:
         """Gaps that ended after `since` and were not dismissed, newest first."""
@@ -1045,6 +1062,15 @@ class Store:
         """Gmail no longer has the mail: the entry goes."""
         with self._db:
             self._db.execute("DELETE FROM quarantine WHERE message_id = ?", (message_id,))
+
+    def quarantine_unhandled(self) -> list[str]:
+        """Listed entries of a poll that stopped once screening had committed,
+        before their rules were noted."""
+        rows = self._db.execute(
+            "SELECT message_id FROM quarantine WHERE released_at IS NULL "
+            "AND message_id NOT IN (SELECT message_id FROM handled) ORDER BY at, rowid"
+        )
+        return [r[0] for r in rows]
 
     def quarantine_to_check(self, limit: int) -> list[str]:
         """Listed entries least recently checked against Gmail."""

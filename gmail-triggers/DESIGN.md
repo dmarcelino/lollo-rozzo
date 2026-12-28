@@ -4,6 +4,8 @@ Note (2026-10-25): since this plan, the vault moved from `/secrets/` to `/lollo/
 
 Note (2026-11-21): **In** gained "A specific conversation": the person types a conversation id that they asked the agent for (`echo $LETTA_CONVERSATION_ID`), and the rule stores it as its `conversation`. This replaces the "Conversation target" row below and answers the spike's question about listing conversations: as of Lettuce v0.48.1 (letta-code 0.34.67) letta-code has no command that lists them and Lettuce's UI shows no id, so the agent is the only source. Triggers are still made only by the person, on the page; the agent only reports its id. The page checks the id's shape and the executor checks it again; nothing checks that it is a conversation of the rule's agent (letta-code 0.34.67 queues the task's turn with its agent and the id as given), so the form refuses to keep the id when the agent changes.
 
+Note (2026-12-28): the person is now told when Gmail can't be read, and an expired sign-in is caught up for its last 48 hours however long it lasted; the "Gmail access", "Missed history" and "Google paused" rows below say so. The rules and their reasons: [README.md](README.md#the-person-hears-of-an-outage-while-the-mail-can-still-be-saved).
+
 Status: implemented on `feature/gmail-triggers`, with one change from the design below found in review: **the file spool was replaced by an HTTP API** (see "Revision: no shared spool"). Not yet done: the step 0 spike against a running stack and the step 6 end-to-end test. The executor passes letta's flags as `--name=<value>` (not `--name <value>`): letta-code parses them with strict `parseArgs`, which misreads a value starting with `-`.
 
 ## Goal
@@ -173,7 +175,7 @@ connection could therefore end up owning scheduled turns that are not even its o
 |---|---|---|
 | Profile | `gmail-triggers`; `check_stack` refuses it without `google` | It reuses the Google connection made in Settings -> Google |
 | Google token | Mount `google-creds` and `google-policy` **read-only**; refresh the access token in memory and never write it back | No second OAuth client or redirect URI; no fight with workspace-mcp, which rewrites the file. Alternative if the exception is unwanted: the page runs its own consent with `gmail.metadata`, which can't read bodies, at the cost of one more manual redirect URI per stack |
-| Gmail access | Needs the grant to include `gmail.readonly` (or wider); otherwise the page says what to change in Settings -> Google | `history.list`, `messages.get` (metadata only), `labels.list` |
+| Gmail access | Needs the grant to include `gmail.readonly` (or wider); otherwise the page says what to change in Settings -> Google | `history.list`, `messages.get` (metadata only), `labels.list`; `messages.list` (ids only) to catch up after an outage |
 | Google switched off | Read `google-policy/sidecar.json` each poll; when it says disabled, poll nothing and say so on the page | Settings -> Google stays the single switch |
 | Path into Lettuce | Spool + executor + `letta cron add --once` | No second socket; the scheduler owns the turn |
 | Conversation target | "A new conversation each time" (`new`) or the agent's default conversation | The CLI takes these without knowing conversation ids; picking an existing conversation needs a conversation list the CLI may not have (spike) |
@@ -182,8 +184,8 @@ connection could therefore end up owning scheduled turns that are not even its o
 | Own mail, spam, trash | Ignore messages with the `SENT`, `DRAFT`, `SPAM` or `TRASH` label or from the account's own address | An agent replying must not set off its own trigger again; spam is attacker-controlled, and a filter may label mail it also deletes |
 | Sender filter | Exact addresses; per-rule "only if Gmail verified the sender" (DMARC pass in `Authentication-Results`), on by default when senders are set | `From` alone is easy to forge |
 | Bursts | One request per rule per poll with up to 30 matches, oldest first; hourly limit per rule (default 6); matches over either wait for the next allowed run, at most 500 per rule (newer ones are dropped and recorded as a gap the page shows) | Bounds model cost and keeps every id in the request |
-| Missed history | When the stored `historyId` has expired (Gmail 404), start again from now and show "mail between A and B was not checked" | Never replay old mail |
-| Google paused | Switched off, disconnected or Gmail not allowed in Settings -> Google for more than 30 minutes in a row (counted from the first poll that sees it): start again from now and show "mail between A and B was not checked". Otherwise (the sign-in expired, `invalid_grant`, perhaps with a shorter spell of those): read on from the stored `historyId` if Google is back within 48 hours of the last good poll; past that, or when the history has expired meanwhile, start again from now and show the gap | Mail the person turned off is not replayed; mail they expected to be handled is, within a bound so an agent never acts on very old mail. A short spell (a token file caught mid-write, Disconnect then Connect to fix the sign-in) is not a choice |
+| Missed history | When the stored `historyId` has expired (Gmail 404) and Google was not paused (the stack was down), start again from now and show "mail between A and B was not checked". After an expired sign-in, search by date instead (next row) | Never replay old mail |
+| Google paused | Switched off, disconnected or Gmail not allowed in Settings -> Google for more than 30 minutes in a row (counted from the first poll that sees it): start again from now and show "mail between A and B was not checked". Otherwise (the sign-in expired, `invalid_grant`, perhaps with a shorter spell of those): read on from the stored `historyId` if Google is back within 48 hours of the last good poll; past that, or when the history has expired meanwhile, search each watched label for mail of the last 48 hours at most, and show the gap for what is older. Either way, one notice once the pause has lasted 15 minutes, while a rule or screening is on | Told at 15 minutes, the person can still reconnect within the 30. Mail the person turned off is not replayed; mail they expected to be handled is, within a bound so an agent never acts on very old mail. A short spell (a token file caught mid-write, Disconnect then Connect to fix the sign-in) is not a choice |
 | Spool file handling | Write `tmp` with `O_CREAT|O_EXCL|O_NOFOLLOW`, then `rename`; read only regular files, never through symlinks, with a size cap; validate every field | Agents can plant symlinks or junk in the spool |
 | Executor | A small Node script (Node is in the image, as letta-code needs it). It runs `letta` with an argument array (no shell), with the environment of PID 1 (`/proc/1/environ`) so `LETTA_LOCAL_BACKEND_*` match the server | Request text is untrusted; cron jobs get an empty environment |
 | Sidecar user | uid 0 with `cap_drop: [ALL]`, `no-new-privileges`, read-only root filesystem | The state directories are root-owned (the app-server runs as root). Without `CAP_DAC_OVERRIDE`, root can write only what root owns, and only what is mounted. The vault's named volume lets it run as uid 10001; host paths would need a chown step |
@@ -389,9 +391,12 @@ Sidecar (pytest, no network):
 - **Batching and limits**: one request per rule per poll; the hourly limit holds back
   matches and sends them later.
 - **Restarts and history**: nothing is handled twice after a restart; an expired
-  `historyId` resets and records the gap; an expired sign-in is caught up within 48 hours,
-  also across a brief disconnect or switch-off; switched off, disconnected or Gmail not
-  allowed for more than 30 minutes is not.
+  `historyId` resets and records the gap; an expired sign-in is caught up, for its last 48
+  hours, also across a brief disconnect or switch-off and when the history has expired
+  (through the fake's `messages.list`); switched off, disconnected or Gmail not allowed for
+  more than 30 minutes is not.
+- **The outage notice**: one per outage after 15 minutes, across restarts and a changed
+  reason; none for a passing error, with nothing on, or before Gmail ever worked.
 - **What reaches the agent**:
   - the request file never contains a fake body or snippet (fixed test value, asserted
     absent);

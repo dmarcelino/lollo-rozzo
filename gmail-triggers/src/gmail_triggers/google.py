@@ -9,8 +9,8 @@ Settings -> Google stays the single switch: when sidecar.json says disabled,
 nothing here calls Google. The access token is refreshed in memory only;
 workspace-mcp owns the file and rewrites it.
 
-With screening off, only metadata is ever requested (labels, From, Subject,
-Authentication-Results), never bodies or snippets. With screening on (the
+With screening off, only metadata is ever requested (ids, labels, arrival times,
+From, Subject, Authentication-Results), never bodies or snippets. With screening on (the
 person's switch), message_full() also reads a new inbox message's decoded
 text and HTML, capped, and its attachments' names and types, only to send
 them to the mail screen: nothing here stores or logs them, and FullMessage's
@@ -31,10 +31,11 @@ import binascii
 import email.message
 import hashlib
 import json
+import logging
 import os
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -43,6 +44,8 @@ from urllib.parse import quote
 
 import httpx
 from lollo_common.mailscreen import MAX_ATTACHMENT_NAME, MAX_ATTACHMENT_TYPE, MAX_ATTACHMENTS, MAX_TEXT
+
+log = logging.getLogger("gmail_triggers.google")
 
 GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
@@ -77,6 +80,7 @@ RATE_REASONS = frozenset(
 MESSAGE_ID = re.compile(r"[A-Za-z0-9]{1,64}")
 LABEL_ID = re.compile(r"[A-Za-z0-9_-]{1,100}")
 HISTORY_ID = re.compile(r"[0-9]{1,30}")
+INTERNAL_DATE = re.compile(r"[0-9]{1,16}")
 
 
 class Status(StrEnum):
@@ -155,10 +159,17 @@ class FullMessage:
     cut: bool
     # (file name, MIME type), at most MAX_ATTACHMENTS; never content.
     attachments: tuple[tuple[str, str], ...]
+    # When Gmail got it, in milliseconds; None when Gmail gave no usable date.
+    internal_date: int | None = None
 
     def metadata(self) -> dict[str, Any]:
         """The dict Gmail.message() returns, for matcher.parse_message."""
-        return {"id": self.id, "labelIds": list(self.label_ids), "headers": list(self.headers)}
+        return {
+            "id": self.id,
+            "labelIds": list(self.label_ids),
+            "internalDate": self.internal_date,
+            "headers": list(self.headers),
+        }
 
 
 @dataclass(frozen=True)
@@ -168,6 +179,24 @@ class HistoryPage:
     # Where the next poll starts.
     history_id: str
     complete: bool
+
+
+@dataclass(frozen=True)
+class Arrived:
+    """What Gmail.arrived_since found: for each label, message ids newest first,
+    as Gmail lists them."""
+
+    by_label: dict[str, list[str]]
+
+    @property
+    def added(self) -> list[tuple[str, frozenset[str]]]:
+        """(message id, the labels it was found under), like HistoryPage.added:
+        inbox messages first, oldest first, then each other label's."""
+        labels: dict[str, set[str]] = {}
+        for label in sorted(self.by_label, key=lambda lb: lb != "INBOX"):
+            for mid in reversed(self.by_label[label]):
+                labels.setdefault(mid, set()).add(label)
+        return [(mid, frozenset(found)) for mid, found in labels.items()]
 
 
 def credential_file_name(email: str) -> str:
@@ -374,6 +403,12 @@ class _Bodies:
         self.room[kind] -= len(lead) + len(text) + len(close)
         self.marker[kind] = ""
         self.cut = self.cut or cut
+
+
+def _internal_date(data: Mapping[str, Any]) -> int | None:
+    """A message's internalDate (milliseconds, a string in Gmail's JSON)."""
+    value = str(data.get("internalDate", ""))
+    return int(value) if INTERNAL_DATE.fullmatch(value) else None
 
 
 def _rate_limited(resp: httpx.Response) -> bool:
@@ -630,14 +665,52 @@ class Gmail:
         # Too much at once: continue after the last record next poll.
         return HistoryPage([(k, frozenset(v)) for k, v in added.items()], last_record, False)
 
+    async def arrived_since(self, label_ids: Iterable[str], since: int) -> Arrived:
+        """The messages under each label that arrived after `since` (Unix time),
+        found by a search: for when history can't say. Gmail leaves Spam and
+        Trash out. The labels are the messages' current ones. INBOX is searched
+        last: mail that arrives meanwhile is then never found under another
+        label and missed in the inbox, where screening looks for it."""
+        by_label: dict[str, list[str]] = {}
+        for label in sorted(set(label_ids), key=lambda lb: (lb == "INBOX", lb)):
+            found: dict[str, None] = {}
+            page_token: str | None = None
+            for _ in range(MAX_HISTORY_PAGES):
+                params: dict[str, Any] = {
+                    "labelIds": label,
+                    "q": f"after:{since}",
+                    "maxResults": 500,
+                    "fields": "messages/id,nextPageToken",
+                }
+                if page_token:
+                    params["pageToken"] = page_token
+                # None (404): the label is gone, and nothing is under it.
+                data = await self._get("/messages", params) or {}
+                items = data.get("messages")
+                for item in items if isinstance(items, list) else []:
+                    mid = item.get("id") if isinstance(item, dict) else None
+                    if isinstance(mid, str) and MESSAGE_ID.fullmatch(mid):
+                        found[mid] = None
+                page_token = data.get("nextPageToken") if isinstance(data.get("nextPageToken"), str) else None
+                if not page_token:
+                    break
+            else:
+                log.warning("search stopped after %d pages; older mail was not found", MAX_HISTORY_PAGES)
+            by_label[label] = list(found)
+        return Arrived(by_label)
+
     async def message(self, message_id: str) -> dict[str, Any] | None:
-        """Labels and the three metadata headers of one message; None if it is gone.
+        """Labels, arrival time and the three metadata headers of one message; None if it is gone.
         `fields` keeps everything else (snippet included) out of the response."""
         if not MESSAGE_ID.fullmatch(message_id):
             return None
         data = await self._get(
             f"/messages/{message_id}",
-            {"format": "metadata", "metadataHeaders": list(METADATA_HEADERS), "fields": "id,labelIds,payload/headers"},
+            {
+                "format": "metadata",
+                "metadataHeaders": list(METADATA_HEADERS),
+                "fields": "id,labelIds,internalDate,payload/headers",
+            },
         )
         if data is None:
             return None
@@ -649,6 +722,7 @@ class Gmail:
             "labelIds": [lb for lb in labels if isinstance(lb, str) and LABEL_ID.fullmatch(lb)]
             if isinstance(labels, list)
             else [],
+            "internalDate": _internal_date(data),
             "headers": [
                 (h["name"], h["value"])
                 for h in (headers if isinstance(headers, list) else [])
@@ -671,14 +745,16 @@ class Gmail:
         return out
 
     async def message_full(self, message_id: str) -> FullMessage | None:
-        """One message for the screen (format=full): labels, SCREEN_HEADERS, the
+        """One message for the screen (format=full): labels, arrival time, SCREEN_HEADERS, the
         decoded text/plain and text/html bodies (MIME parts walked, base64url
         decoded in each part's charset with bad bytes replaced, each capped at
         MAX_TEXT characters), and attachment names and types. None if it is gone.
         Called only with screening on; the bodies go to the screen and nowhere else."""
         if not MESSAGE_ID.fullmatch(message_id):
             return None
-        data = await self._get(f"/messages/{message_id}", {"format": "full", "fields": "id,labelIds,payload"})
+        data = await self._get(
+            f"/messages/{message_id}", {"format": "full", "fields": "id,labelIds,internalDate,payload"}
+        )
         if data is None:
             return None
         payload = data.get("payload") if isinstance(data.get("payload"), dict) else {}
@@ -696,6 +772,7 @@ class Gmail:
             html="".join(bodies.html),
             cut=bodies.cut,
             attachments=tuple(bodies.attachments),
+            internal_date=_internal_date(data),
         )
 
     async def labels_of(self, message_id: str) -> list[str] | None:
