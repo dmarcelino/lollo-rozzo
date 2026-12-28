@@ -1,8 +1,12 @@
 import json
 
+import pytest
 from lollo_common.mailscreen import FIXED_ORDER, HEADER_CODES, JUDGE_ORDER
+from lollo_common.notify import check_payload
 
 from gmail_triggers.config import MAX_LISTED_MESSAGES, MAX_RULE_PROMPT
+from gmail_triggers.google import Status
+from gmail_triggers.poller import PAUSED
 from gmail_triggers.store import Held, Rule
 from gmail_triggers.triggers import (
     BLOCK_END,
@@ -16,6 +20,8 @@ from gmail_triggers.triggers import (
     TEST_EPILOGUE,
     TEST_MARKER,
     UNTRUSTED_NOTE,
+    google_notice,
+    local_time,
     request_prompt,
 )
 
@@ -147,3 +153,35 @@ def test_thirty_flagged_rows_fit_in_8000_characters():
         assert text.endswith(BLOCK_END + "\n\n" + EPILOGUE)
         assert [r.split(";")[0] for r in rows(text)] == ids(MAX_LISTED_MESSAGES)
         assert all("screen=high" in r for r in rows(text))
+
+
+# -- Gmail can't be read (spec google-outages: The alert says what happened and what to do) --
+
+
+@pytest.mark.parametrize("status", sorted(PAUSED))
+def test_the_google_notice_says_why_since_when_and_what_to_do(status):
+    last_ok = 1_800_000_000
+    notice = google_notice(status, last_ok)
+    # The notifications service takes it as it is: nothing refused or shortened.
+    assert check_payload("gmail-triggers", notice) == notice
+    assert notice["title"] == "Gmail isn't being checked"
+    assert notice["url"] == "/gmail-triggers/" and notice["tag"] == "gmail-triggers-google"
+    body = notice["body"]
+    assert local_time(last_ok) in body and "Lettuce's Settings -> Google" in body and "@" not in body
+    assert ("48 hours" in body) == (status == Status.RECONNECT)
+    assert "30 minutes" in body
+
+
+@pytest.mark.parametrize("status", sorted(PAUSED))
+def test_the_google_notice_promises_no_mail_once_the_pause_counts_as_chosen(status):
+    notice = google_notice(status, 1_800_000_000, chosen=True)
+    assert check_payload("gmail-triggers", notice) == notice
+    assert "48 hours" not in notice["body"] and "starts again from now" in notice["body"]
+
+
+def test_the_expired_sign_in_notice_warns_about_a_long_disconnect():
+    assert "within 30 minutes" in google_notice(Status.RECONNECT, 1_800_000_000)["body"]
+
+
+def test_each_reason_has_its_own_google_notice():
+    assert len({google_notice(status, 1_800_000_000)["body"] for status in PAUSED}) == len(PAUSED)

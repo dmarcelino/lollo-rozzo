@@ -24,10 +24,16 @@ MAX_CLAIM = 20
 # Google switched off or disconnected for longer than this: start again from
 # now instead of replaying what arrived meanwhile.
 RESUME_AFTER_SECONDS = 1800
-# A pause nobody chose (the sign-in expired, Gmail not allowed): catch up from
-# the stored history position if Google is back within this long of the last
-# good poll; past it, start again from now.
+# A pause nobody chose (the sign-in expired): all mail since the last good poll
+# is caught up if Google is back within this long of it; past it, only the mail
+# of this long before now, so an agent never acts on very old mail.
 CATCH_UP_SECONDS = 48 * 3600
+# A catch-up that searches by date starts this long before the last good poll:
+# mail that arrived while that poll ran is not lost.
+CATCH_UP_OVERLAP_SECONDS = 10 * 60
+# Gmail unusable for this long, for a reason someone must fix: one notice. Well
+# under RESUME_AFTER_SECONDS, so reconnecting at once still saves the mail.
+PAUSE_NOTICE_AFTER_SECONDS = 15 * 60
 
 DEFAULT_MAX_PER_HOUR = 6
 MAX_MAX_PER_HOUR = 60

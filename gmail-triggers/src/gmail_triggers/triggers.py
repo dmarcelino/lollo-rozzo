@@ -6,6 +6,7 @@ Requests are rows in the run log, which the executor fetches over the API
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -14,6 +15,7 @@ from lollo_common.mailscreen import Level, row_tag, short_tag
 from lollo_common.text import one_line
 
 from .config import MAX_LISTED_MESSAGES, NEW_SENDERS_PER_DAY, PREFIX
+from .google import Status
 from .matcher import Message
 from .store import QUEUED, Held, Rule, Run, Store, new_request_id
 
@@ -61,6 +63,11 @@ TEST_EPILOGUE = (
 
 def iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def local_time(ts: float | None) -> str:
+    """For people: in the stack's time zone (TZ)."""
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else ""
 
 
 def _quoted(text: str) -> str:
@@ -270,6 +277,45 @@ def new_sender_notice(notice: NewSender) -> dict[str, str]:
         "body": body,
         "url": f"{PREFIX}/r/{notice.rule_id}",
         "tag": f"gmail-triggers-new-sender-{notice.rule_id}",
+    }
+
+
+# -- Gmail can't be read (spec google-outages) --------------------------------
+GOOGLE_TAG = "gmail-triggers-google"
+_SKIPPED_AFTER_30 = (
+    "Fix it in Lettuce's Settings -> Google: once this has lasted 30 minutes, mail that arrives meanwhile is skipped."
+)
+# Once the pause counts as chosen (poller.CHOSEN), whatever is wrong now.
+_SKIPPED_ALREADY = (
+    "Fix it in Lettuce's Settings -> Google. Gmail was off there for over 30 minutes, so mail that arrived "
+    "meanwhile is skipped: checking starts again from now."
+)
+# What is wrong, and what to do about it with which mail is still checked then.
+_GOOGLE_NOTICES = {
+    Status.RECONNECT: (
+        "Google no longer accepts the saved sign-in.",
+        "Reconnect in Lettuce's Settings -> Google: mail from the last 48 hours is then checked, older mail is not. "
+        "If you disconnect Google there, connect it again within 30 minutes, or none of that mail is checked.",
+    ),
+    Status.DISABLED: ("Google is disconnected or switched off in Lettuce.", _SKIPPED_AFTER_30),
+    Status.NOT_CONNECTED: ("Google isn't connected in Lettuce.", _SKIPPED_AFTER_30),
+    Status.GMAIL_NOT_GRANTED: ("Google is connected in Lettuce, but reading Gmail isn't allowed.", _SKIPPED_AFTER_30),
+}
+
+
+def google_notice(status: Status, last_ok: int, chosen: bool = False) -> dict[str, str]:
+    """The notice that Gmail isn't being checked (`status`: one of poller.PAUSED):
+    why, since when, and what to do. `chosen`: the pause already counts as the
+    person's choice, so none of its mail is caught up. Never an address or a
+    trigger's name."""
+    why, fix = _GOOGLE_NOTICES[status]
+    if chosen:
+        fix = _SKIPPED_ALREADY
+    return {
+        "title": "Gmail isn't being checked",
+        "body": f"{why} Gmail was last checked at {local_time(last_ok)}. {fix}",
+        "url": f"{PREFIX}/",
+        "tag": GOOGLE_TAG,
     }
 
 
