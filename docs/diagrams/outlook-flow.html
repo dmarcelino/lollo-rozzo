@@ -6308,11 +6308,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="context" x="310.7" y="383" class="t-muted" font-size="7">kept sealed; the browser closes</text>
         </g>
 
-        <g data-edge-from="you" data-edge-to="lollo" data-edge-label="levels, recipients, shared mailboxes, SharePoint sites" data-edge-key="5" data-edge-id="policy">
+        <g data-edge-from="you" data-edge-to="lollo" data-edge-label="levels, recipients, SharePoint sites, private chats" data-edge-key="5" data-edge-id="policy">
           <path data-composition-edge-from="you" data-composition-edge-to="lollo" data-composition-edge-id="policy" data-composition-points="134.5,425;448.9,425" d="M 134.5 425 L 448.9 425" class="a-security" data-animate="edge" style="--step:5" stroke-width="1.4" marker-end="url(#arrowhead-security)"/>
         <g data-detail="context">
-          <rect x="107.5" y="405" width="368.4" height="18" rx="3" class="c-mask"/>
-          <text x="291.7" y="415" class="t-edge-security" font-size="11" text-anchor="middle">levels, recipients, shared mailboxes, SharePoint sites</text>
+          <rect x="117.4" y="405" width="348.59999999999997" height="18" rx="3" class="c-mask"/>
+          <text x="291.7" y="415" class="t-edge-security" font-size="11" text-anchor="middle">levels, recipients, SharePoint sites, private chats</text>
         </g>
         <text data-detail="context" x="146.5" y="443" class="t-muted" font-size="7"><tspan x="146.5" dy="0">signed in to your lollo pages;</tspan><tspan x="146.5" dy="11">agents can&#39;t change these</tspan></text>
         </g>
@@ -6341,7 +6341,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <rect x="524.9999999999999" y="590" width="190.2" height="18" rx="3" class="c-mask"/>
           <text x="620.0999999999999" y="600" class="t-muted" font-size="11" text-anchor="middle">only what the policy allows</text>
         </g>
-        <text data-detail="context" x="474.9" y="628" class="t-muted" font-size="7"><tspan x="474.9" dy="0">level, recipients, self-events</tspan><tspan x="474.9" dy="11">and listed sites checked first</tspan></text>
+        <text data-detail="context" x="474.9" y="628" class="t-muted" font-size="7"><tspan x="474.9" dy="0">level, recipients, self-events,</tspan><tspan x="474.9" dy="11">sites and chats checked first</tspan></text>
         </g>
 
         <g data-edge-from="microsoft" data-edge-to="lollo" data-edge-label="the result" data-edge-key="9" data-edge-id="result">
@@ -6449,8 +6449,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <text data-detail="context" x="620.0999999999999" y="115" class="t-muted" font-size="7" text-anchor="middle">and the admin&#39;s model</text>
         </g>
 
-        <g id="node-microsoft" data-node-id="microsoft" data-node-label="Microsoft" tabindex="0" role="button" aria-label="Focus Microsoft, Outlook, SharePoint, Sequence participant" aria-pressed="false" data-node-kind="external" data-node-sublabel="Outlook, SharePoint" data-node-context="Sequence participant">
-          <title>Microsoft · Outlook, SharePoint · Sequence participant</title>
+        <g id="node-microsoft" data-node-id="microsoft" data-node-label="Microsoft" tabindex="0" role="button" aria-label="Focus Microsoft, Outlook and more, Sequence participant" aria-pressed="false" data-node-kind="external" data-node-sublabel="Outlook and more" data-node-context="Sequence participant">
+          <title>Microsoft · Outlook and more · Sequence participant</title>
           <rect x="718.8" y="72" width="131" height="60" rx="6" class="c-mask"/>
           <rect x="718.8" y="72" width="131" height="60" rx="6" class="c-external" data-animate="node" style="--step:4" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(724.8 78) scale(0.6875)">
@@ -6458,7 +6458,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="784.3" y="101" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">Microsoft</text>
-          <text data-detail="context" x="784.3" y="115" class="t-muted" font-size="7" text-anchor="middle">Outlook, SharePoint</text>
+          <text data-detail="context" x="784.3" y="115" class="t-muted" font-size="7" text-anchor="middle">Outlook and more</text>
         </g>
 
         <g id="node-agent" data-node-id="agent" data-node-label="An agent" tabindex="0" role="button" aria-label="Focus An agent, in your stack, Sequence participant" aria-pressed="false" data-node-kind="backend" data-node-sublabel="in your stack" data-node-context="Sequence participant">
@@ -6701,6 +6701,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <li>Calendar: off, readonly, self-events (your own time, no invitations) or full</li>
           <li>Tasks: off, readonly or manage</li>
           <li>SharePoint: off, or readonly on the sites you list</li>
+          <li>Teams chats: off, or readonly; never the ones you keep private or with people from outside</li>
           <li>Sends and invitations only to your allowed recipients; shared mailboxes read-only</li>
           <li>Screening, off until you turn it on: flagged mail from anyone you don&#39;t trust is withheld until you release it</li>
         </ul>
@@ -6715,7 +6716,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <li>It limits who the account mails or invites, not what an agent reads within its level</li>
           <li>Mail, event and task text can still mislead an agent: screening is detection, and an email written to pass it passes</li>
           <li>Outlook REST v2.0 is retired and unsupported by Microsoft, and your tenant can refuse a sign-in from a server</li>
-          <li>Nothing checks the text inside a SharePoint file; read-only is this service&#39;s limit, not Microsoft&#39;s</li>
+          <li>Nothing checks Teams chats or the text inside a SharePoint file; read-only is this service&#39;s limit, not Microsoft&#39;s</li>
         </ul>
       </div>
 

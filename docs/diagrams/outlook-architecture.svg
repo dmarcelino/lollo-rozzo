@@ -1292,8 +1292,8 @@ opened. The complete license is preserved in
         <text x="545" y="685" class="t-muted" font-size="8.7" text-anchor="middle">sessions, policy, screening</text>
         </g>
 
-        <g id="node-microsoft" data-node-id="microsoft" data-node-label="Microsoft" tabindex="0" role="button" aria-label="Focus Microsoft, Outlook, SharePoint, sign-in, Architecture component" aria-pressed="false" data-node-kind="external" data-node-sublabel="Outlook, SharePoint, sign-in" data-node-context="Architecture component">
-          <title>Microsoft · Outlook, SharePoint, sign-in · Architecture component</title>
+        <g id="node-microsoft" data-node-id="microsoft" data-node-label="Microsoft" tabindex="0" role="button" aria-label="Focus Microsoft, Outlook, SharePoint, Graph, Architecture component" aria-pressed="false" data-node-kind="external" data-node-sublabel="Outlook, SharePoint, Graph" data-node-context="Architecture component">
+          <title>Microsoft · Outlook, SharePoint, Graph · Architecture component</title>
           <rect x="215" y="640" width="180" height="62" rx="8" class="c-mask"/>
           <rect x="215" y="640" width="180" height="62" rx="8" class="c-external" data-animate="node" style="--step: 11; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(221 646) scale(0.6875)">
@@ -1301,7 +1301,7 @@ opened. The complete license is preserved in
             <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
           </g>
           <text data-node-label="" x="305" y="669" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">Microsoft</text>
-        <text x="305" y="685" class="t-muted" font-size="10.2" text-anchor="middle">Outlook, SharePoint, sign-in</text>
+        <text x="305" y="685" class="t-muted" font-size="10.5" text-anchor="middle">Outlook, SharePoint, Graph</text>
         </g>
 
         <g id="node-mail-screen" data-node-id="mail-screen" data-node-label="lollo-mail-screen" tabindex="0" role="button" aria-label="Focus lollo-mail-screen, a level and codes, Compose project lollo-&lt;name&gt; (one per person)" aria-pressed="false" data-node-kind="security" data-node-sublabel="a level and codes" data-node-context="Compose project lollo-&lt;name&gt; (one per person)">

@@ -12,7 +12,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from lollo_outlook import gate as gate_module
-from lollo_outlook import mcp_tools, sharepoint_tools
+from lollo_outlook import mcp_tools, sharepoint_tools, teams_search, teams_tools
 from lollo_outlook.app import create_app
 from lollo_outlook.config import HTTP_TIMEOUT_SECONDS
 from lollo_outlook.gate import LIST_WAIT_SECONDS, PENDING, READ_WAIT_SECONDS
@@ -718,8 +718,11 @@ THIRD_PARTY = {"subject", "bodyPreview", "body", "uniqueBody", "title", "locatio
 # SharePoint's: its client cleans the names and gives a page's markup, the gate the text.
 THIRD_PARTY |= {"Title", "Name", "CanvasContent1", "WikiField", "Path", "HitHighlightedSummary"}
 
+# Teams': teams_rules.py gives a chat's topic and names, teams_messages.py a message's text.
+TEAMS = {"topic", "displayName", "content", "attachments", "from", "lastMessagePreview", "Summary", "members"}
 
-def reads_of_third_party_text(source: str) -> list[str]:
+
+def reads_of_third_party_text(source: str, words: set[str] = THIRD_PARTY) -> list[str]:
     """Where a tool takes a third party's words from an answer itself: x.get("subject")
     or x["subject"] read. Writing them into what a tool sends is fine."""
     found = []
@@ -729,7 +732,7 @@ def reads_of_third_party_text(source: str) -> list[str]:
             key = node.args[0] if node.args else None
         elif isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
             key = node.slice
-        if isinstance(key, ast.Constant) and key.value in THIRD_PARTY:
+        if isinstance(key, ast.Constant) and key.value in words:
             found.append(f"{key.value} at line {node.lineno}")
     return found
 
@@ -740,6 +743,9 @@ def test_no_tool_reads_third_party_text_itself():
     assert reads_of_third_party_text('row.get("CanvasContent1")')
     assert reads_of_third_party_text(inspect.getsource(mcp_tools)) == []
     assert reads_of_third_party_text(inspect.getsource(sharepoint_tools)) == []
+    assert reads_of_third_party_text('row.get("topic")', TEAMS) and reads_of_third_party_text('row["attachments"]', TEAMS)
+    for module in (teams_tools, teams_search):
+        assert reads_of_third_party_text(inspect.getsource(module), THIRD_PARTY | TEAMS) == []
 
 
 def test_a_pages_markup_and_title_go_from_the_tool_only_to_the_gate():

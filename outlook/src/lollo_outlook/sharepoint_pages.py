@@ -35,15 +35,20 @@ class PageText:
     cut: bool
 
 
+def visible_text(markup: str) -> str:
+    """What a reader sees of a piece of HTML, whole (Teams' messages use it too)."""
+    shown = analyse("", "", encodable(markup)).shown()
+    return clean(visible("".join(shown[part] for part in PARTS)))
+
+
 def page_text(markup: str, cut: bool = False) -> PageText:
-    shown = analyse("", "", _COMPONENT.sub("", encodable(markup))).shown()
-    text = _clean(visible("".join(shown[part] for part in PARTS)))
+    text = visible_text(_COMPONENT.sub("", encodable(markup)))
     parts = split(text)
     version = hashlib.sha256(text.encode()).hexdigest()[:12]
     return PageText(version, tuple(parts[:MAX_PARTS]) or ("",), cut or len(parts) > MAX_PARTS)
 
 
-def _clean(text: str) -> str:
+def clean(text: str) -> str:
     """Runs of spaces and of blank lines made one, as the judge's prompt does it: so it
     reads what the agent gets."""
     text = re.sub(r"[ \t\r\f\v]+", " ", text)

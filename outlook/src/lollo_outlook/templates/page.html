@@ -9,7 +9,8 @@
   {% if signin.signing_in %}
     {# app.js shows the texts of the step the sign-in is at, when that changes. #}
     {% set at_sharepoint = signin.step == "sharepoint" %}
-    <p>Sign in to <span data-step="outlook"{{ " hidden" if at_sharepoint }}>Outlook</span><span data-step="sharepoint"{{ " hidden" if not at_sharepoint }}>SharePoint</span> in the picture below, as you would in your own browser. Check the address above the
+    {% set at_teams = signin.step == "teams" %}
+    <p>Sign in to <span data-step="outlook teams"{{ " hidden" if at_sharepoint }}>Outlook</span><span data-step="sharepoint"{{ " hidden" if not at_sharepoint }}>SharePoint</span> in the picture below, as you would in your own browser. Check the address above the
       picture before you type a password. Press <kbd>Esc</kbd> to leave the picture with the keyboard.</p>
     <div class="stream" id="signin-stream" data-path="{{ base }}/signin">
       <p class="address"><span class="muted">Address:</span> <span id="signin-address">starting…</span></p>
@@ -24,6 +25,7 @@
     </div>
     <div role="status">
       <p class="muted" data-step="sharepoint"{{ " hidden" if not at_sharepoint }}>Outlook is connected. Now SharePoint opens; Cancel ends only that.</p>
+      <p class="muted" data-step="teams"{{ " hidden" if not at_teams }}>Outlook is connected. Now Teams connects by itself, in up to half a minute; Cancel leaves Outlook connected.</p>
     </div>
     <form method="post" action="{{ base }}/signin/cancel">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -191,6 +193,54 @@
     </div>
     <button class="button">Save SharePoint</button>
   </form>
+</section>
+
+{% set teams = status_info.teams %}
+<section class="card" id="teams">
+  <h2>Teams chats</h2>
+  {% if teams_error %}<div class="banner bad" role="alert"><p>{{ teams_error }}</p></div>{% endif %}
+  <p>Agents can list, read and search your Teams chats with people inside your organization, once you let them. They can
+    never write, react or delete. Channels and chats with anyone from outside are always left out.</p>
+  <p class="muted">Read-only is this service's own limit, not Microsoft's: what it keeps could do more than read chats.
+    It uses your own sign-in and not an app your company approved, so for a company account ask your IT department first.
+    Nothing checks the text of chats before an agent reads it.</p>
+  {% if not teams.on %}
+    {% if status_info.connected %}
+    <form method="post" action="{{ base }}/teams/connect">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button">Connect Teams</button>
+    </form>
+    <p class="muted">Connecting lets no agent read yet: you see your chats first.</p>
+    {% else %}
+    <p class="muted">Sign in to Outlook above first.</p>
+    {% endif %}
+  {% else %}
+    <div class="banner{{ " good" if teams.state == "connected" }}" role="status">
+      <p>Teams is <strong>{{ teams.state }}</strong>{% if teams.why %}. {{ teams.why }}{% endif %}</p>
+    </div>
+    {% if teams.state == "connecting" %}
+    <p class="muted">Connecting takes up to a minute. Reload the page to see how it ended.</p>
+    {% elif teams.state == "connected" %}
+    <p>{% if teams.allowed %}Agents can read your chats. You keep {{ teams.private }} chat{{ "s" if teams.private != 1 }} private.
+      {% else %}Agents can't read any chat yet.{% endif %}</p>
+    <p class="actions"><a class="button" href="{{ base }}/teams">{{ "See and mark private chats" if teams.allowed else "Review your chats" }}</a></p>
+    {% elif not status_info.connected %}
+    <p class="muted">Sign in to Outlook above: Teams connects right after it.</p>
+    {% elif signin.available and not signin.signing_in %}
+    <form method="post" action="{{ base }}/teams/connect" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button">Try again</button>
+    </form>
+    <form method="post" action="{{ base }}/signin/start" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button ghost">Sign in to Outlook and Teams</button>
+    </form>
+    {% endif %}
+    <form method="post" action="{{ base }}/teams/off">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button ghost">Turn Teams off</button>
+    </form>
+  {% endif %}
 </section>
 
 <section class="card" id="screening">

@@ -288,3 +288,28 @@ def test_the_service_opens_the_way_only_while_sharepoint_is_on(service, settings
     assert Service(settings).hosts.allows("example.sharepoint.com"), "after a restart too"
     service.update_policy({"levels": {"sharepoint": None}})
     assert not service.hosts.allows("example.sharepoint.com")
+
+
+async def test_graph_is_reached_by_its_exact_name_only_while_teams_is_on(tmp_path):
+    proxy, hosts, _ = make_proxy(tmp_path)
+
+    async def tunnelled(host):
+        return (await through(proxy, f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode())).startswith(b"HTTP/1.1 200")
+
+    graph = "graph.microsoft.com"
+    others = ("x.graph.microsoft.com", "graph.microsoft.com.example.net", "teams.microsoft.com", "api.spaces.skype.com")
+    for host in (graph, *others):
+        assert not await tunnelled(host), host
+    assert graph not in hosts.refused(), "which the page would offer to allow"
+    with pytest.raises(HostError, match="Teams alone"):
+        hosts.allow(graph)
+    hosts.use_teams(True)
+    assert await tunnelled(graph)
+    for host in others:
+        assert not await tunnelled(host), host
+    # Nor from a file, or by a wider name allowed by hand.
+    (tmp_path / "signin-hosts.json").write_text(json.dumps({"allowed": [graph, "x.graph.microsoft.com"]}))
+    again = SigninHosts(str(tmp_path / "signin-hosts.json"))
+    assert not again.allows(graph) and not again.allows("x.graph.microsoft.com")
+    hosts.use_teams(False)
+    assert not await tunnelled(graph)

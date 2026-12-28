@@ -20,6 +20,10 @@ address and the sites agents may read (openspec sharepoint-read-only, D7): Share
 has the one level `readonly`, and is off without an address. A site is
 `/sites/<name>` or `/teams/<name>`, a person's OneDrive `/personal/<name>`, compared
 whole and without regard to case.
+
+Teams (openspec teams-read-only, D4) has the one level `readonly` too, which counts only
+once the person connected Teams and only for the account whose chats they reviewed. The
+chats they keep private are a list of ids, compared without regard to case.
 """
 
 from __future__ import annotations
@@ -39,9 +43,11 @@ LEVELS: dict[str, tuple[str, ...]] = {
     "calendar": ("readonly", "self-events", "full"),
     "tasks": ("readonly", "manage"),
     "sharepoint": ("readonly",),
+    "teams": ("readonly",),
 }
 SERVICES: tuple[str, ...] = tuple(LEVELS)
 SHAREPOINT = "sharepoint"
+TEAMS = "teams"
 
 # At most this many sites: the list goes into the address of a search.
 MAX_SITES = 50
@@ -52,6 +58,11 @@ _TENANT = re.compile(r"([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.sharepoint\.com")
 # What no site's name holds, and what would mean something else in an address or a
 # search: a quote above all, which would end a search's list of sites.
 _SITE = re.compile(r"/(sites|teams|personal)/([^/\\\"%*?#|:\x00-\x1f\x7f-\x9f]+)", re.IGNORECASE)
+
+MAX_PRIVATE_CHATS = 500
+# A chat's id: one to one, a group or a meeting, and a group's older form. A channel's
+# (@thread.tacv2), a feed's (48:...) and one with anything after it are none.
+_CHAT = re.compile(r"19:[A-Za-z0-9_=-]{1,200}@(?:unq\.gbl\.spaces|thread\.v2|thread\.skype)")
 
 
 def is_level(service: str, value: object) -> bool:
@@ -84,6 +95,11 @@ class Policy:
     # SharePoint: the tenant's address, or "", and the sites agents may read.
     sharepoint_address: str = ""
     sharepoint_sites: tuple[str, ...] = ()
+    # Teams: whether the person connected it, for which account (its oid and tid), and the
+    # chats of that account they keep private.
+    teams_on: bool = False
+    teams_account: tuple[str, str] | None = None
+    teams_private: tuple[str, ...] = ()
 
     def level(self, service: str) -> str | None:
         return self.levels.get(service)
@@ -111,6 +127,13 @@ class Policy:
         """Whether a server-relative path is on a listed site, or below one."""
         site = site_of(path)
         return bool(site) and site.lower() in {listed.lower() for listed in self.sharepoint_sites}
+
+    def teams_allowed(self, oid: str, tid: str) -> bool:
+        """Whether agents may read the chats of this account: the one the person reviewed."""
+        return self.teams_on and self.permits(TEAMS, "readonly") and self.teams_account == (oid, tid)
+
+    def keeps_private(self, chat: str) -> bool:
+        return chat.lower() in {kept.lower() for kept in self.teams_private}
 
     def allows_shared(self, mailbox: str) -> bool:
         value = mailbox.strip().lower()
@@ -146,6 +169,25 @@ def site_of(path: str) -> str:
     return f"/{segments[1].lower()}/{segments[2]}"
 
 
+def is_chat_id(value: object) -> bool:
+    """Whether this has the form of a chat's id, and so is one segment of a path."""
+    return isinstance(value, str) and _CHAT.fullmatch(value) is not None
+
+
+def _chats_of(value: object) -> tuple[str, ...]:
+    out: dict[str, str] = {}
+    for item in value if isinstance(value, list) else []:
+        if is_chat_id(item):
+            out.setdefault(item.lower(), item)
+    return tuple(out.values())
+
+
+def _account_of(value: object) -> tuple[str, str] | None:
+    if isinstance(value, list) and len(value) == 2 and all(isinstance(part, str) and part for part in value):
+        return value[0], value[1]
+    return None
+
+
 def _sites_of(value: object) -> tuple[str, ...]:
     out: dict[str, str] = {}
     for item in value if isinstance(value, list) else []:
@@ -178,12 +220,19 @@ def parse_policy(value: object) -> Policy:
     levels, address = _levels_of(raw.get("levels")), sharepoint_address(raw.get("sharepointAddress"))
     if not address:
         levels[SHAREPOINT] = None
+    account = _account_of(raw.get("teamsAccount"))
+    teams_on = raw.get("teamsOn") is True and account is not None
+    if not teams_on:
+        levels[TEAMS] = None
     return Policy(
         levels=levels,
         allowed_recipients=tuple(normalize_entries(raw.get("allowedRecipients") or [])),
         shared_mailboxes=_mailboxes_of(raw.get("sharedMailboxes")),
         sharepoint_address=address,
         sharepoint_sites=_sites_of(raw.get("sharepointSites")),
+        teams_on=teams_on,
+        teams_account=account,
+        teams_private=_chats_of(raw.get("teamsPrivate"))[:MAX_PRIVATE_CHATS] if account else (),
     )
 
 
@@ -194,6 +243,9 @@ def policy_to_json(policy: Policy) -> dict[str, object]:
         "sharedMailboxes": list(policy.shared_mailboxes),
         "sharepointAddress": policy.sharepoint_address,
         "sharepointSites": list(policy.sharepoint_sites),
+        "teamsOn": policy.teams_on,
+        "teamsAccount": list(policy.teams_account) if policy.teams_account else None,
+        "teamsPrivate": list(policy.teams_private),
     }
 
 
@@ -245,6 +297,9 @@ def apply_update(current: Policy, body: object) -> Policy:
     address, sites = _sharepoint_update(current, body)
     if next_levels.get(SHAREPOINT) and not address:
         raise InvalidPolicy(f"SharePoint needs your address. {SHAREPOINT_FORM}")
+    teams = _teams_update(current, body)
+    if next_levels.get(TEAMS) and not teams[0]:
+        raise InvalidPolicy("Connect Teams first.")
 
     return replace(
         current,
@@ -253,7 +308,38 @@ def apply_update(current: Policy, body: object) -> Policy:
         shared_mailboxes=next_mailboxes,
         sharepoint_address=address,
         sharepoint_sites=sites,
+        teams_on=teams[0],
+        teams_account=teams[1],
+        teams_private=teams[2],
     )
+
+
+def _teams_update(
+    current: Policy, body: dict[object, object]
+) -> tuple[bool, tuple[str, str] | None, tuple[str, ...]]:
+    """Whether Teams is on, for which account, and its private chats after an update.
+    Another account has none of the earlier one's."""
+    on, account, private = current.teams_on, current.teams_account, current.teams_private
+    if "teamsAccount" in body:
+        account = _account_of(body["teamsAccount"])
+        if account is None:
+            raise InvalidPolicy("teamsAccount must be an account and its tenant")
+        if account != current.teams_account:
+            private = ()
+    if "teamsOn" in body:
+        if not isinstance(body["teamsOn"], bool):
+            raise InvalidPolicy("teamsOn must be true or false")
+        on = body["teamsOn"]
+    if on and account is None:
+        raise InvalidPolicy("Sign in to Outlook first.")
+    if "teamsPrivate" in body:
+        raw = body["teamsPrivate"]
+        if not isinstance(raw, list) or not all(is_chat_id(chat) for chat in raw):
+            raise InvalidPolicy("teamsPrivate must be a list of chat ids")
+        private = _chats_of(raw)
+        if len(private) > MAX_PRIVATE_CHATS:
+            raise InvalidPolicy(f"At most {MAX_PRIVATE_CHATS} chats can be marked private.")
+    return on, account, private
 
 
 def _sharepoint_update(current: Policy, body: dict[object, object]) -> tuple[str, tuple[str, ...]]:

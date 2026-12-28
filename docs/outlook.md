@@ -1,8 +1,8 @@
 # Outlook
 
 Each stack can connect **one Outlook mailbox** for its agents: mail, calendar and
-tasks, plus read-only access to shared mailboxes and, if the person turns it on, to the
-SharePoint sites they list. The person signs in to Outlook on
+tasks, plus read-only access to shared mailboxes and, if the person turns them on, to the
+SharePoint sites they list and to their Teams chats inside the organization. The person signs in to Outlook on
 their Outlook page, in a browser that runs on the server and is shown on the page,
 and decides there exactly how far agents may go — read only, organise, draft,
 send — and who they may send to. It is opt-in, behind the `lollo-outlook` profile.
@@ -63,7 +63,7 @@ How it is built and wired, for developers: [outlook/README.md](../outlook/README
      them. Leave empty for no restriction.
    - **Shared mailboxes:** one address per line. Agents may *read* these mailboxes
      and never write to them.
-   - **SharePoint** has its own form, further down the page ([SharePoint](#sharepoint)).
+   - **SharePoint** and **Teams chats** have their own sections, further down the page ([SharePoint](#sharepoint), [Teams chats](#teams-chats)).
 
 **What agents get of a message, event or task** is the text you would see when you open it. Text the sender hid is left out: white on white, a size of zero, comments, the description of an image. Text quoted from earlier mail and a forwarded message come apart from what the sender wrote. A very long part (over 12,000 characters) keeps its start and its end; the middle is left out, and the agent is told.
 
@@ -117,8 +117,39 @@ A file in a **site below another site** may be answered as not found, because it
 
 To stop, set SharePoint to **off** and save. This deletes the SharePoint sign-in from the server and keeps your address and list.
 
+### Teams chats
+Agents can also list, read and search your Teams chats with people inside your organization: one-to-one, group and meeting chats. It is **off until you turn it on**, and it is **read only**: agents can't write, react or delete.
+
+> **Not yet tried as a whole on a real account.** How it connects, how it recognizes people from outside and the search were each tried on one. Whether reading a chat leaves its messages unread for you, and shows your colleagues nothing, still has to be checked.
+
+> **Ask your IT department first.** This uses your own sign-in, not an app your company approved, so its usual approval of apps doesn't see it. For a company account, get their agreement before you turn it on.
+
+1. Under **Teams chats** on the Outlook page, press **Connect Teams**. The page connects with the sign-in it already has, which takes up to a minute; reload to see how it ended. If it could not, the page says why, with **Try again** and **Sign in to Outlook and Teams**. A problem with Teams never disconnects your mail. No agent can read yet.
+2. Press **Review your chats**. The page lists your recent chats, 50 at a time, and says for each one that is left out why. Tick the ones to **keep private**, if any.
+3. Press **Save and let agents read**. From then on agents can read every chat that isn't left out, **new ones included**. To mark another chat later, open **See and mark private chats**; it works from the next thing an agent asks. You can keep at most 500 chats private.
+
+#### What is left out
+- **Chats you keep private.**
+- **Every chat with someone from outside your organization**, guests included, for as long as they are in it. Many meeting chats are left out for this. No setting allows them, because nothing checks chats for text written to mislead an agent. People are recognized by the organization their account belongs to and by your company's directory. When that can't be told for someone, the chat is left out. Someone from a sister company, whose outside account was added to yours, counts as from outside. An outside account that your company gave an ordinary name in its directory could be missed.
+- **Channels** of a team.
+- **Parts of a message:** forwarded messages, cards, pictures, posts by an app, and everything written by someone who isn't in the chat any more, colleagues included. The agent is told that there was one, not what it said. A deleted message shows only that it was deleted.
+
+An agent isn't told that a chat was left out: a private chat looks to it like one that doesn't exist. A search says when it stopped early, though. If a word is in very many messages that are left out, an agent can tell that there are some, but not where or what they say.
+
+#### Finding messages
+An agent can list chats by a topic or a name, read one chat back from any date, and search all of them by words, by person and between two dates. The search is Microsoft's own, so it may not hold every old message. The agent is told which period was searched and when a search stopped early, and can read an old chat by its date instead. Searches may show in your own search history at Microsoft; this was not checked. A message over 12,000 characters is shortened, and the agent is told.
+
+The link of a file in a chat opens only if its site is one you listed under [SharePoint](#sharepoint).
+
+#### Good to know
+- **Your colleagues aren't told** that agents can read what they write to you.
+- **Nothing checks chats** for text written to mislead an agent, whether screening is on or off. A colleague can paste text from outside, and a colleague's account can be taken over.
+- **What an agent read stays in its conversation**, also after you mark the chat private.
+
+To stop, press **Turn Teams off**. This deletes the Teams access from the server and keeps your list of private chats. When you connect again, agents wait until you let them read. Signing in with another account empties the list, and you review that account's chats first.
+
 ### Disconnecting
-To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off. Disconnecting ends a sign-in under way and deletes the kept sign-in, SharePoint's included.
+To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off. Disconnecting ends a sign-in under way and deletes the kept sign-in, SharePoint's and Teams' included.
 
 ## Running it
 - **Turn it on:**
@@ -133,10 +164,11 @@ To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off. Di
   `add` does this for a new stack, and `profiles` prints, for each stack, whether it is registered or the entry to add by hand. `mcp` adds `{"name": "outlook", "transport": "http", "url": "http://lollo-outlook:8000/mcp"}` once per stack (`OUTLOOK_MCP_REGISTERED` in `stack.env`), so a person who removes it keeps it removed; `mcp <name> --force` adds it again. An HTTP entry with that exact URL counts as Outlook whatever its name; a different server named `outlook` is left alone, and nothing is added (it says so). It then restarts the stack's BFF alone so agents see it. With `lollo-outlook` dropped from the list, `up` and `profiles` remove the entry they registered; if that fails, the next `up` or `profiles` retries it.
 - **Mail screening** needs a model you choose; until you set one, people can't turn screening on. The profile also starts `lollo-mail-screen`, the one Gmail triggers uses, one per stack. Set `MAIL_SCREEN_URL`, `MAIL_SCREEN_MODEL`, the key and the daily limit as [Gmail triggers' guide](gmail-triggers.md#running-it) says; the limit counts Outlook and Gmail triggers apart. Every email and invitation an agent lists or reads then goes to that model, once for the same content: choose a provider you trust with that mail, or a model server on this host. The first `up` after the upgrade makes `SCREEN_TOKEN_OUTLOOK` in `stack.env` and recreates `lollo-outlook` and `lollo-mail-screen` once. Neither service logs a sender, a subject or text.
 - **SharePoint** needs nothing from you: no profile, no setting, and no other address or container. Each person turns it on for their own stack, and the page tells them to ask the IT department first. Agents learn to use it from the `using-sharepoint` skill, which `lolloctl skills all` installs (`apply` and `self-upgrade` run it). The Outlook service reads SharePoint directly, never through pipelock. With screening on, each part of a page an agent reads counts against Outlook's daily limit.
-- **Data:** the sealed sign-in (Outlook's token and the sign-in browser's Microsoft cookies), SharePoint's own sealed cookies while it is on, the policy with the listed sites, the sign-in hosts people allowed, and screening's settings, results and withheld items (with their senders and subjects, never their text) live in the Docker volume `lollo-<name>_outlook-data`, not under `stacks/<name>/`. `lolloctl backup` deliberately does **not** copy it: signing in again is cheap, and a backup should not carry a live mail credential. After a restore, the person signs in again, sets the policy again and turns screening on again. Signing in as another account deletes the first one's results, withheld items and releases.
+- **Teams chats** need nothing from you either, and no skill. The Outlook service asks Microsoft Graph (`graph.microsoft.com`) and Microsoft's search (`substrate.office.com`) directly, never through pipelock. Chats never go to the mail screen or its model.
+- **Data:** the sealed sign-in (Outlook's token and the sign-in browser's Microsoft cookies), SharePoint's own sealed cookies and Teams' own sealed token while each is on, the policy with the listed sites and the ids of the private chats, the sign-in hosts people allowed, and screening's settings, results and withheld items (with their senders and subjects, never their text) live in the Docker volume `lollo-<name>_outlook-data`, not under `stacks/<name>/`. `lolloctl backup` deliberately does **not** copy it: signing in again is cheap, and a backup should not carry a live mail credential. After a restore, the person signs in again, sets the policy again and turns screening on again. Signing in as another account deletes the first one's results, withheld items and releases.
 - **The first `up` after the upgrade** from the earlier version, where people connected with a bookmark, makes `OUTLOOK_SIGNIN_SECRET`, starts the sign-in browser and recreates `lollo-outlook`. The connection from before reads as none: each person signs in once on the page. Their levels, recipients, shared mailboxes and screening settings stay as they were. The old bookmark does nothing any more; they can delete it.
 - **Removal:** `lolloctl remove <name>` deletes the volume, so removing a stack deletes its Outlook session and policy.
-- **Isolation:** the Outlook container has a read-only root filesystem, no capabilities, no host mounts, and only the stack's default network (to Microsoft), its internal `agents` network (where agents reach it) and the internal `outlook-signin` network, which it shares with the sign-in browser alone. Its volume is mounted by nothing else. The sign-in browser has no volume, the `outlook-signin` network only, Chromium's sandbox on and the browser engine's seccomp profile; its only way out is the Outlook service's proxy, which lets it reach port 443 of Microsoft's sign-in and Outlook hosts, the person's own two SharePoint hosts while they have SharePoint on, and the hosts people allowed, never a private address. With `lollo-pipelock`, agents' calls to the Outlook service bypass the proxy (`NO_PROXY`), and the service itself calls Microsoft directly, so pipelock never sees the token or the mail. `lolloctl check` refuses a stack where any of that is not true.
+- **Isolation:** the Outlook container has a read-only root filesystem, no capabilities, no host mounts, and only the stack's default network (to Microsoft), its internal `agents` network (where agents reach it) and the internal `outlook-signin` network, which it shares with the sign-in browser alone. Its volume is mounted by nothing else. The sign-in browser has no volume, the `outlook-signin` network only, Chromium's sandbox on and the browser engine's seccomp profile; its only way out is the Outlook service's proxy, which lets it reach port 443 of Microsoft's sign-in and Outlook hosts, the person's own two SharePoint hosts while they have SharePoint on, Microsoft Graph while they have Teams on, and the hosts people allowed, never a private address. With `lollo-pipelock`, agents' calls to the Outlook service bypass the proxy (`NO_PROXY`), and the service itself calls Microsoft directly, so pipelock never sees the token or the mail. `lolloctl check` refuses a stack where any of that is not true.
 
 ## Security model
 What the Outlook connection protects, and what it does not.
@@ -151,12 +183,17 @@ What the Outlook connection protects, and what it does not.
   keeps the sign-in browser's Microsoft cookies. Like a browser where you stay signed
   in, they can sign in to your other Microsoft 365 apps (Teams, OneDrive, SharePoint)
   as you, for as long as Microsoft accepts them. The service uses them only to renew
-  its Outlook access and, while you have SharePoint on, to connect SharePoint.
+  its Outlook access and, while you have SharePoint or Teams on, to connect those.
 - **SharePoint's read-only is ours, not Microsoft's.** With SharePoint on, the service
   also keeps SharePoint's own cookies, sealed the same way. They could do whatever you can
   do there, on every site you can open, writing and deleting included. The service only
   ever reads, and only the sites you listed; someone who took the cookies would not be
   held to that.
+- **Teams' read-only is ours too.** With Teams on, the service also keeps the token that
+  Outlook's own page uses for Microsoft Graph, sealed the same way. It could do more than
+  read chats: write messages as you, for one. The service only ever reads, and only the
+  chats that aren't left out; someone who took the token would not be held to that.
+  Microsoft can end this way in at any time, without notice, and then only Teams stops.
 - **Your company's approval of apps doesn't see this.** It acts as you in a browser, not
   as an app your IT department can allow, limit or withdraw. For a company account, get
   their agreement first. They can still end it, by signing you out everywhere or refusing
@@ -194,7 +231,7 @@ What the Outlook connection protects, and what it does not.
   model will give other numbers. The level and the recipient list stay the limits, and
   no result relaxes them.
 - **What screening does not cover.** What is inside an attachment is not checked, only
-  its name and type. Nor is the text inside a SharePoint file, or the name of one. Mail an agent read before you turned screening on, or marked
+  its name and type. Nor is the text inside a SharePoint file, or the name of one, or anything in a Teams chat. Mail an agent read before you turned screening on, or marked
   `unscreened`, has been read. An agent can ask you to release an item: look at the
   item in Outlook before you do.
 - **The sender check has not been tried on a real mailbox yet.** It follows Microsoft's

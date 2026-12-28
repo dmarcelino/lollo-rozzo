@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Teams chats{% endblock %}
+{% block content %}
+<section class="card review">
+  <p><a href="{{ base }}/#teams">Back to Outlook</a></p>
+  <h1>Your Teams chats</h1>
+  {% if teams_error %}<div class="banner bad" role="alert"><p>{{ teams_error }}</p></div>{% endif %}
+  {% if saved %}<div class="banner good" role="status"><p>Your private chats were saved.</p></div>{% endif %}
+  {% if teams.allowed %}
+  <p>Agents <strong>can read</strong> your chats, except private ones and those with anyone from outside your organization.</p>
+  {% else %}
+  <p>Agents <strong>can't read</strong> any chat yet. Mark the chats to keep private, if any, then let agents read the others at the end of this page.</p>
+  {% endif %}
+
+  <form method="post" action="{{ base }}/teams/private">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="account" value="{{ account }}">
+    {% if chats %}
+    <fieldset class="chats">
+      <legend>{{ "Older chats" if older else "Recent chats" }}, the latest first</legend>
+      <ul class="items">
+        {% for chat in chats %}
+        <li class="item">
+          {% if chat.markable %}
+          <input type="hidden" name="shown" value="{{ chat.id }}">
+          <label class="check"><input type="checkbox" name="private" value="{{ chat.id }}"{{ " checked" if chat.private }}>
+            <span><span class="visually-hidden">Keep private: </span><span class="item-subject">{{ chat.name }}</span></span></label>
+          {% else %}
+          <p class="item-subject">{{ chat.name }}</p>
+          {% endif %}
+          <p class="muted">{{ chat.kind }}{% if chat.last %}, last message {{ chat.last }} UTC{% endif %}</p>
+          {% if chat.why %}<p>Left out: {{ chat.why }}.</p>{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </fieldset>
+    <p class="muted">A ticked chat is private: no agent can list, read or search it.</p>
+    {% elif loaded %}
+    <p class="muted">There are no {{ "older " if older }}chats.</p>
+    {% endif %}
+    {% if chats %}
+    <button class="button{{ " ghost" if not teams.allowed }}">Save private chats</button>
+    {% endif %}
+    {% if more %}
+    <p><a href="{{ base }}/teams?older={{ more }}">Show older chats</a> <span class="muted">Save first: ticks you did not save are lost.</span></p>
+    {% endif %}
+    {% if older %}<p><a href="{{ base }}/teams">Back to recent chats</a></p>{% endif %}
+
+    <h2>What agents will see</h2>
+    <ul class="points">
+      <li>Agents can read all your chats except the private ones and those with anyone from outside your organization. That
+        includes new chats, from their first message, until you mark them private.</li>
+      <li>What an agent has already read stays in its conversation, also when you mark the chat private later.</li>
+      <li>Your colleagues are not told that agents can read what they write to you.</li>
+      <li>Nothing checks the text of chats for instructions meant for agents, also when screening is on. A colleague can paste
+        text from outside, and a colleague's account can be taken over.</li>
+      <li>For a company account, your IT department has to agree first: this uses your own sign-in, not an app your
+        company approved.</li>
+    </ul>
+    {% if not teams.allowed and loaded %}
+    <button class="button" name="allow" value="1">Save and let agents read</button>
+    {% endif %}
+  </form>
+</section>
+{% endblock %}

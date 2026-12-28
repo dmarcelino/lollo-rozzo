@@ -27,10 +27,10 @@
   function say(text) {
     status.textContent = text;
   }
-  // Outlook is in, and the picture goes on to SharePoint.
+  // Outlook is in, and the picture goes on to Teams or SharePoint.
   function showStep(step) {
     document.querySelectorAll("[data-step]").forEach(function (part) {
-      part.hidden = part.getAttribute("data-step") !== step;
+      part.hidden = part.getAttribute("data-step").split(" ").indexOf(step) < 0;
     });
   }
   function send(message) {

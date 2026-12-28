@@ -4,6 +4,7 @@ per-tool level and recipient rules; this module holds state and persists it."""
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import logging
@@ -16,16 +17,20 @@ from lollo_common.screenclient import ScreenClient
 from .config import PREFIX, SIGNIN_HOST, Settings
 from .gate import Gate
 from .guard import SigninNetwork
-from .levels import SHAREPOINT, Policy, apply_update, parse_policy, policy_to_json, serving, site_entry
+from .levels import SHAREPOINT, TEAMS, InvalidPolicy, Policy, apply_update, parse_policy, policy_to_json, serving, site_entry
 from .outlook_client import OutlookClient
 from .paging import PageStore
 from .recipients import AllowedRecipients
 from .screenstore import ScreenStore
 from .sharepoint_client import SharepointClient
 from .sharepoint_session import SharepointSession
-from .signin import SHAREPOINT_AGAIN, SIGN_IN_AGAIN, Signin
+from .signin import SHAREPOINT_AGAIN, SIGN_IN_AGAIN, TEAMS_AGAIN, Signin
 from .signinhosts import SigninHosts
 from .signinproxy import SigninProxy
+from .teams_client import EXPIRY_WINDOW_SECONDS, TeamsClient
+from .teams_rules import ChatRules
+from .teams_search import TeamsSearch
+from .teams_session import TeamsSession
 from .tokens import Session, SessionStore
 
 log = logging.getLogger("lollo_outlook.service")
@@ -51,6 +56,7 @@ class Service:
         http: Any | None = None,
         screen: ScreenClient | None = None,
         sharepoint_http: Any | None = None,
+        teams_http: Any | None = None,
     ):
         self._settings = settings
         self.store = SessionStore(settings)
@@ -87,14 +93,25 @@ class Service:
         self.sharepoint_pages = PageStore()
         self._refused_sites: OrderedDict[str, str] = OrderedDict()
         self.hosts.use_sharepoint(self._policy.sharepoint_hosts)
+        # Teams, apart in the same way: its token, its client for Graph, the one search,
+        # the rules for which chats, and cursors.
+        self.teams = TeamsSession(settings, self.store, self._policy.teams_on)
+        self.teams_client = TeamsClient(self.store, self.teams, teams_http)
+        self.teams_search = TeamsSearch(self.store, teams_http)
+        self.teams_rules = ChatRules(self.teams_client, self.store, lambda: self._policy)
+        self.teams_pages = PageStore()
+        self.hosts.use_teams(self._policy.teams_on)
         self.use_signin(self.signin)
 
     def use_signin(self, signin: Signin) -> None:
-        """What drives the sign-in browser, for both services."""
+        """What drives the sign-in browser, for every service."""
         self.signin = signin
         self.client.use_renewer(signin.renew)
         signin.use_sharepoint(self.sharepoint)
         self.sharepoint_client.use_renewer(signin.renew_sharepoint, signin.asks_person)
+        signin.use_teams(self.teams)
+        self.teams_client.use_renewer(signin.renew_teams)
+        self.teams_search.use_renewer(signin.renew)
 
     async def start(self) -> None:
         """What runs beside the app: the sign-in browser's proxy."""
@@ -126,6 +143,7 @@ class Service:
         self._policy = apply_update(self._policy, body)
         self._save_policy(self._policy)
         self.sharepoint_pages.clear()
+        self.teams_pages.clear()
         # Other hosts than before, or none, end the session here and now: a run that is
         # still opening one finds nothing to store it for.
         self.hosts.use_sharepoint(self._policy.sharepoint_hosts)
@@ -160,6 +178,66 @@ class Service:
     def refused_sites(self) -> list[str]:
         return [site for site in reversed(self._refused_sites.values()) if not self._policy.lists_site(site)]
 
+    # -- Teams --------------------------------------------------------------
+
+    async def connect_teams(self) -> None:
+        """The person connects Teams, or tries again. Agents may read nothing yet: that is
+        a step of its own, also when they could before it was turned off."""
+        session = self.store.session
+        if session is None:
+            raise InvalidPolicy("Sign in to Outlook first.")
+        if not self._policy.teams_on:
+            self.update_policy({"teamsOn": True, "teamsAccount": [session.oid, session.tid], "levels": {TEAMS: None}})
+            self._use_teams()
+        self.signin.connect_teams()
+
+    async def turn_off_teams(self) -> None:
+        """Ends what opens Teams and deletes its token. The private chats stay listed."""
+        self.update_policy({"teamsOn": False, "levels": {TEAMS: None}})
+        self._use_teams()
+        await self.signin.stop_teams()
+        self.teams.use(False)
+
+    def allow_teams(self) -> None:
+        """The person reviewed their chats and lets agents read."""
+        session = self.store.session
+        if session is None or not self._policy.teams_on or self._policy.teams_account != (session.oid, session.tid):
+            raise InvalidPolicy("Connect Teams first.")
+        if not self.teams.token:
+            raise InvalidPolicy("Teams isn't connected yet, so there are no chats to review.")
+        self.update_policy({"levels": {TEAMS: "readonly"}})
+
+    def teams_review_id(self) -> str:
+        """Names the connected account to the review's form, without giving its id."""
+        session = self.store.session
+        return hashlib.sha256(f"teams-review\0{session.oid}\0{session.tid}".encode()).hexdigest()[:32] if session else ""
+
+    def set_private(self, shown: list[str], private: list[str]) -> None:
+        """Of the chats the person was shown, the ones they keep private; others stay."""
+        seen, marked = {chat.lower() for chat in shown}, {chat.lower(): chat for chat in private}
+        kept = [chat for chat in self._policy.teams_private if chat.lower() not in seen]
+        self.update_policy({"teamsPrivate": [*kept, *(c for key, c in marked.items() if key in seen)]})
+
+    def _use_teams(self) -> None:
+        self.hosts.use_teams(self._policy.teams_on)
+        self.teams.use(self._policy.teams_on)
+        self.teams_rules.clear()
+
+    def _teams_status(self) -> dict[str, Any]:
+        session = self.store.session
+        asks = session is not None and self.signin.asks_person(TEAMS)
+        # An expired token alone is renewed at the next call; one that could not be is no connection.
+        failed = self.teams.expired(EXPIRY_WINDOW_SECONDS) and bool(self.teams.why)
+        connected = bool(self.teams.token) and session is not None and not asks and not failed
+        state = "connecting" if self.teams.is_opening else "connected" if connected else "not connected"
+        return {
+            "on": self._policy.teams_on,
+            "state": state,
+            "why": "" if state != "not connected" else self.teams.why or (TEAMS_AGAIN if asks else ""),
+            "allowed": session is not None and self._policy.teams_allowed(session.oid, session.tid),
+            "private": len(self._policy.teams_private),
+        }
+
     def allowed_recipients(self) -> AllowedRecipients:
         """The guard for sends and invitations: the list plus the connected account."""
         return AllowedRecipients(self._policy.allowed_recipients, self.store.account)
@@ -170,6 +248,13 @@ class Service:
         """Keep the session a sign-in on the page ended with (signin.py)."""
         self.store.set(session)
         self.sharepoint.use_account()
+        account = (session.oid, session.tid)
+        if self._policy.teams_account not in (None, account):
+            # Another mailbox: its chats were never reviewed, and none of them is marked.
+            self.update_policy({"teamsAccount": list(account), "levels": {TEAMS: None}})
+        self.teams.use_account()
+        self.teams_rules.clear()
+        self.teams_pages.clear()
         self.pages.clear()
         self.sharepoint_pages.clear()
         self.gate.use_account(session.account)
@@ -178,7 +263,10 @@ class Service:
         """Delete the sign-in, and end a sign-in or renewal under way."""
         await self.signin.stop()
         self.sharepoint.clear()
+        self.teams.clear()
         self.store.disconnect()
+        self.teams_rules.clear()
+        self.teams_pages.clear()
         self.pages.clear()
         self.sharepoint_pages.clear()
         self.gate.disconnect()
@@ -208,6 +296,7 @@ class Service:
                 "allowed": self.hosts.allowed(),
             },
             "sharepoint": self._sharepoint_status(),
+            "teams": self._teams_status(),
             "policy": policy_to_json(self._policy),
         }
 
@@ -238,4 +327,6 @@ class Service:
         await self.gate.aclose()
         await self.client.aclose()
         await self.sharepoint_client.aclose()
+        await self.teams_client.aclose()
+        await self.teams_search.aclose()
         self.screening.close()

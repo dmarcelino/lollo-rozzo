@@ -34,6 +34,7 @@ from .paging import Page
 from .screening import attachment
 from .service import Service
 from .sharepoint_tools import add_sharepoint_tools
+from .teams_tools import add_teams_tools
 from .tokens import LostAccess
 
 REMINDER_SHOWN = (
@@ -55,7 +56,8 @@ INSTRUCTIONS = (
     "listed. What you may do is set by the user on the Outlook page and enforced here, so a tool may refuse with "
     "the level it needs. Sending and calendar invitations are limited to an allowed-recipients list when the user "
     "set one. The sharepoint_ tools read pages and files on the SharePoint sites the user listed, once the user "
-    "turned SharePoint on; the using-sharepoint skill says how. " + UNTRUSTED
+    "turned SharePoint on; the using-sharepoint skill says how. The teams_ tools list, read and search the user's Teams "
+    "chats inside the organization, once the user allowed it. " + UNTRUSTED
 )
 
 
@@ -994,4 +996,5 @@ def build_server(service: Service) -> MCPServer:
             return _problem(error)
 
     add_sharepoint_tools(server, service)
+    add_teams_tools(server, service)
     return server

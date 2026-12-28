@@ -238,8 +238,9 @@ def test_the_viewer_is_told_when_sharepoint_opens(page, service, browsers, signi
     wait_for(lambda: browsers and browsers[0].methods("Page.navigate"))
     html = page.get("/outlook/", headers=NAVIGATE).text
     # Both texts are on the page, SharePoint's hidden until its step.
-    assert '<span data-step="outlook">Outlook</span><span data-step="sharepoint" hidden>SharePoint</span>' in html
+    assert '<span data-step="outlook teams">Outlook</span><span data-step="sharepoint" hidden>SharePoint</span>' in html
     assert '<p class="muted" data-step="sharepoint" hidden>Outlook is connected.' in html
+    assert '<p class="muted" data-step="teams" hidden>Outlook is connected. Now Teams connects by itself' in html
     granted = ticket(page).json()
     with page.websocket_connect(f"/outlook/signin/ws?ticket={granted['ticket']}", headers=ws_headers(signing_key)) as ws:
         run = service.signin.run
@@ -251,7 +252,7 @@ def test_the_viewer_is_told_when_sharepoint_opens(page, service, browsers, signi
             pass
         assert message == {"type": "step", "step": "sharepoint"} and service.signin.step == "sharepoint"
         html = page.get("/outlook/", headers=NAVIGATE).text
-        assert '<span data-step="outlook" hidden>Outlook</span><span data-step="sharepoint">SharePoint</span>' in html
+        assert '<span data-step="outlook teams" hidden>Outlook</span><span data-step="sharepoint">SharePoint</span>' in html
     wait_for(lambda: run.unwatched_for() > 0)
     post(page, "/signin/cancel")
     wait_for(lambda: not service.signin.signing_in)

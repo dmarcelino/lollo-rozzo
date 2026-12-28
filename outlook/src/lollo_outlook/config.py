@@ -38,6 +38,11 @@ MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024
 SHAREPOINT_HTTP_SECONDS = 30
 SHAREPOINT_TOOL_SECONDS = 55
 MAX_SHAREPOINT_FILE_BYTES = 8 * 1024 * 1024
+# Teams (openspec teams-read-only): one request, and a whole tool call, as SharePoint's.
+TEAMS_HTTP_SECONDS = 30
+TEAMS_TOOL_SECONDS = 55
+# After a renewal that brought no token Teams takes, how long calls don't try another.
+TEAMS_REST_SECONDS = 600.0
 # The most messages/events/tasks a list tool returns in one call.
 MAX_PAGE = 100
 
@@ -79,6 +84,10 @@ class Settings:
     @property
     def sharepoint_path(self) -> str:
         return os.path.join(self.data_dir, "sharepoint.enc")
+
+    @property
+    def teams_path(self) -> str:
+        return os.path.join(self.data_dir, "teams.enc")
 
     @property
     def policy_path(self) -> str:

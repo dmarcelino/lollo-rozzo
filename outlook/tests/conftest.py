@@ -375,10 +375,20 @@ def fake_sharepoint() -> Any:
 
 
 @pytest.fixture
-def service(settings: Settings, fake_outlook: FakeOutlook, fake_screen: FakeScreen, fake_sharepoint: Any) -> Service:
+def fake_teams() -> Any:
+    from .teams import FakeTeams
+
+    return FakeTeams()
+
+
+@pytest.fixture
+def service(
+    settings: Settings, fake_outlook: FakeOutlook, fake_screen: FakeScreen, fake_sharepoint: Any, fake_teams: Any
+) -> Service:
     http = httpx.AsyncClient(transport=fake_outlook.transport())
     sharepoint = httpx.AsyncClient(transport=fake_sharepoint.transport())
-    svc = Service(settings, http=http, screen=fake_screen.client(), sharepoint_http=sharepoint)
+    teams = httpx.AsyncClient(transport=fake_teams.transport())
+    svc = Service(settings, http=http, screen=fake_screen.client(), sharepoint_http=sharepoint, teams_http=teams)
 
     async def renew(connection: int) -> None:
         # What a renewal in the sign-in browser ends with: a new token, the same account.

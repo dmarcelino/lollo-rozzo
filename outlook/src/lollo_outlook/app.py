@@ -2,10 +2,12 @@
 host only) and the Outlook page at /outlook/ (every route needs a verified Access
 JWT of the lollo's application). The page signs the person in to Outlook through
 the sign-in browser's stream (signin.py, stream.py), sets the policy and
-screening, sets SharePoint's address and sites, and releases withheld mail."""
+screening, sets SharePoint's address and sites, connects Teams and reviews its
+chats, and releases withheld mail."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -27,9 +29,9 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import icons
-from .config import PREFIX
+from .config import PREFIX, TEAMS_TOOL_SECONDS
 from .guard import Guard
-from .levels import InvalidPolicy, LEVELS, MAX_SITES, SERVICES, SHAREPOINT
+from .levels import InvalidPolicy, LEVELS, MAX_SITES, SERVICES, SHAREPOINT, TEAMS, is_chat_id
 from .mcp_tools import build_server
 from .service import Service
 from .screenstore import MAX_TRUSTED, TrustedError
@@ -37,7 +39,11 @@ from .sharepoint_tools import AfterAnswer
 from .signin import SHAREPOINT as SHAREPOINT_ALONE
 from .signin import SigninError
 from .signinhosts import HostError
+from .paging import Page
 from .stream import Stream, Tickets
+from .teams_client import TeamsError
+from .teams_rules import OTHER_KIND, OUTSIDE, PRIVATE, UNKNOWN, Reviewed
+from .tokens import LostAccess
 
 log = logging.getLogger("lollo_outlook.app")
 
@@ -91,10 +97,38 @@ def reasons(verdict: Verdict) -> list[str]:
     return [reason(f) for f in verdict.findings] or ["the model found it suspicious"]
 
 
+def reviewed(chat: Reviewed) -> dict[str, Any]:
+    """A chat as the review shows it."""
+    names = ", ".join(chat.names[:CHAT_NAMES])
+    if len(chat.names) > CHAT_NAMES:
+        names += f" and {len(chat.names) - CHAT_NAMES} more"
+    kind = chat.kind[:1].upper() + chat.kind[1:] or "Other"
+    return {
+        "id": chat.id,
+        "markable": is_chat_id(chat.id),
+        "private": chat.why == PRIVATE,
+        "name": chat.topic or names or "(no name)",
+        "kind": f"{kind} with {names}" if chat.topic and names else kind,
+        "last": chat.last[:16].replace("T", " "),
+        "why": LEFT_OUT_WORDS[chat.why],
+    }
+
+
 Handler = Callable[[HttpRequest, str], Awaitable[Response]]
 # The services of the page's one policy form, which sends every one of them: a missing
-# one means off. SharePoint has a form of its own, so saving the others leaves it alone.
-PAGE_SERVICES = tuple(service for service in SERVICES if service != SHAREPOINT)
+# one means off. SharePoint and Teams have forms of their own, so saving the others leaves
+# them alone.
+PAGE_SERVICES = tuple(service for service in SERVICES if service not in (SHAREPOINT, TEAMS))
+# Why a chat is left out (teams_rules.py), for the person whose chats they are.
+LEFT_OUT_WORDS = {
+    "": "",
+    PRIVATE: "you keep it private",
+    OUTSIDE: "someone from outside your organization is in it",
+    UNKNOWN: "its members could not be checked",
+    OTHER_KIND: "it is no one-to-one, group or meeting chat",
+}
+CHAT_NAMES = 10
+REVIEW = "review"
 KIND_WORDS = {"event": "Invitation", "page": "SharePoint page"}
 # How agents address the sidecar on the stack network (compose/outlook.yml).
 INTERNAL_NAME = "lollo-outlook"
@@ -158,6 +192,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         signin_error: str = "",
         sharepoint_error: str = "",
         sharepoint_form: dict[str, Any] | None = None,
+        teams_error: str = "",
     ) -> Response:
         store = service.screening
         items = [
@@ -186,6 +221,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             trusted_text="\n".join(store.trusted()) if trusted_text is None else trusted_text,
             max_trusted=MAX_TRUSTED,
             sharepoint_error=sharepoint_error,
+            teams_error=teams_error,
             # What the person typed, when it was refused.
             sharepoint_form=sharepoint_form
             or {
@@ -254,6 +290,80 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             return await show(email, 409, sharepoint_error=str(e))
         log.info("a SharePoint sign-in was started on the page")
         return signin_section()
+
+    # ── Teams ────────────────────────────────────────────────────────────
+    async def teams_connect(request: HttpRequest, email: str) -> Response:
+        try:
+            await service.connect_teams()
+        except InvalidPolicy as e:
+            return await show(email, 409, teams_error=str(e))
+        log.info("Teams is being connected")
+        return signin_section("teams")
+
+    async def teams_off(request: HttpRequest, email: str) -> Response:
+        await service.turn_off_teams()
+        log.info("Teams was turned off")
+        return signin_section("teams")
+
+    async def review(email: str, older: str = "", status: int = 200, problem: str = "", saved: bool = False) -> Response:
+        """The person's chats, with the ones agents can't have and why. It asks Microsoft,
+        so it is a page of its own."""
+        teams = service.status()["teams"]
+        if not teams["on"] or not service.teams.token:
+            return signin_section("teams")
+        connection, clears = service.store.connection, service.teams_pages.clears
+        at = service.teams_pages.find(older, REVIEW, connection, False) if older else None
+        chats: list[Reviewed] = []
+        link, loaded = "", False
+        if older and at is None:
+            problem = problem or "That list is no longer up to date; these are your recent chats."
+        try:
+            async with asyncio.timeout(TEAMS_TOOL_SECONDS):
+                rows, link = await service.teams_client.chats(at.link if at else "")
+                chats = await service.teams_rules.review(rows)
+            loaded = True
+        except (TeamsError, LostAccess, TimeoutError) as e:
+            # Not a 502: Cloudflare shows a page of its own instead of it.
+            why = "Teams took too long" if isinstance(e, TimeoutError) else str(e).rstrip(".")
+            problem, status = f"Your chats can't be shown: {why}. Reload the page to try again.", max(status, 503)
+        more = service.teams_pages.keep(Page(link, REVIEW, connection, False, {}), clears) if link else ""
+        return render(
+            "teams.html",
+            email,
+            status=status,
+            teams=teams,
+            teams_error=problem,
+            saved=saved,
+            loaded=loaded,
+            # Letting agents read counts only for the account whose chats were shown.
+            account=service.teams_review_id(),
+            chats=[reviewed(chat) for chat in chats],
+            older=at is not None,
+            more=more,
+        )
+
+    async def teams_review(request: HttpRequest, email: str) -> Response:
+        query = request.query_params
+        return await review(email, query.get("older", "")[:100], saved=query.get("saved") == "1")
+
+    async def teams_private(request: HttpRequest, email: str) -> Response:
+        """Saves what was ticked, of the chats that were shown; then, if the person asks
+        for it, lets agents read. In that order, so that no tick comes too late."""
+        form = await request.form()
+        shown, private = ([str(v) for v in form.getlist(name)] for name in ("shown", "private"))
+        allow = form.get("allow") == "1"
+        if form.get("account") != service.teams_review_id():
+            return await review(email, status=409, problem="Another mailbox was connected meanwhile, so nothing was saved.")
+        try:
+            service.set_private(shown, private)
+            if allow:
+                service.allow_teams()
+        except InvalidPolicy as e:
+            return await review(email, status=400, problem=str(e))
+        log.info("the private chats were saved allow=%s", allow)
+        if allow:
+            return signin_section("teams")
+        return RedirectResponse(f"{PREFIX}/teams?saved=1", status_code=303, headers=SECURITY_HEADERS)
 
     # ── sign-in ──────────────────────────────────────────────────────────
     tickets = Tickets()
@@ -406,6 +516,10 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         Route("/sharepoint", page(update_sharepoint, post=True), methods=["POST"]),
         Route("/sharepoint/sites/add", page(add_site, post=True), methods=["POST"]),
         Route("/sharepoint/signin", page(sharepoint_signin, post=True), methods=["POST"]),
+        Route("/teams", page(teams_review)),
+        Route("/teams/connect", page(teams_connect, post=True), methods=["POST"]),
+        Route("/teams/off", page(teams_off, post=True), methods=["POST"]),
+        Route("/teams/private", page(teams_private, post=True), methods=["POST"]),
         Route("/signin/start", page(signin_start, post=True), methods=["POST"]),
         Route("/signin/cancel", page(signin_cancel, post=True), methods=["POST"]),
         Route("/signin/ticket", page(signin_ticket, post=True), methods=["POST"]),

@@ -94,6 +94,62 @@ details summary {
   font-weight: 600;
 }
 
+/* Teams: the chats to keep private. A topic is a colleague's, and can be one long word. */
+.chats {
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.chats legend {
+  padding: 0;
+  font-weight: 600;
+}
+.item .check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.item .check > span {
+  min-width: 0;
+}
+.item .check input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+}
+.item p {
+  margin: 4px 0;
+}
+.card.review h1 {
+  margin: 10px 0 6px;
+}
+.card.review h2 {
+  margin: 26px 0 0;
+}
+.card.review form > p,
+.actions {
+  margin: 12px 0;
+}
+.points {
+  padding-left: 20px;
+}
+.points li {
+  margin: 6px 0;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* The sign-in stream. */
 form.inline {
   display: inline-block;

@@ -26,6 +26,11 @@ own. What it got is confirmed and kept by the `SharePoint` this is given
 (sharepoint_session.py). Each service has its own mark for "Microsoft asked for the
 person", so one never takes the other down.
 
+With Teams on (openspec teams-read-only, D1, D2), the Microsoft Graph token that the same
+Outlook page sends is kept too (teams_session.py). It comes later than Outlook's, so mail
+never waits for it: a renewal for mail keeps one only if it was there already, and Teams
+has renewals of its own, which keep Outlook's token on the way.
+
 Nothing here logs a token, a cookie, a URL's path or what the person types.
 """
 
@@ -46,7 +51,8 @@ from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import InvalidStatus, WebSocketException
 
-from .signinhosts import SHAREPOINT_DOMAINS, SigninHosts, under
+from .config import TEAMS_REST_SECONDS
+from .signinhosts import GRAPH_HOST, SHAREPOINT_DOMAINS, SigninHosts, under
 from .tokens import (
     ConnectError,
     LostAccess,
@@ -77,6 +83,10 @@ HOLD_POLL_SECONDS = 2.0
 # page is back.
 TURN_POLL_SECONDS = 0.1
 STEP_POLL_SECONDS = 0.5
+# How long a sign-in waits for Graph's token once Outlook is stored. It came 13 s after
+# Outlook's on a real tenant.
+TEAMS_STEP_SECONDS = 30.0
+MAX_GRAPH_TOKENS = 20
 MAX_MESSAGE = 32 * 2**20
 MAX_TRACKED = 2000
 
@@ -124,7 +134,9 @@ SIGNING_IN = "The person is signing in to Outlook on the Outlook page; try again
 SIGN_IN_AGAIN = "The saved sign-in has expired; sign in again on the Outlook page."
 BUSY = "The sign-in browser is busy; try again in a minute."
 # What the lock is held for: the person's sign-in, or the renewal of a service.
-PERSON, OUTLOOK, SHAREPOINT = "person", "outlook", "sharepoint"
+PERSON, OUTLOOK, SHAREPOINT, TEAMS = "person", "outlook", "sharepoint", "teams"
+TEAMS_AGAIN = "Microsoft asks for you: sign in to Outlook again on the Outlook page to read Teams chats."
+TEAMS_CANCELLED = "The sign-in ended before Teams was connected."
 # SharePoint, as the page and the tools say it. The page opened on each host is the one
 # sharepoint-access opens (MIT; NOTICE-sharepoint-access.txt).
 SHAREPOINT_START = "https://{host}/_layouts/15/sharepoint.aspx"
@@ -161,6 +173,10 @@ def is_api(url: str) -> bool:
     if host.endswith(".mcas.ms"):
         return ("outlook" in host or "office" in host) and ("/api/" in lower or "/ows/" in lower)
     return False
+
+
+def is_graph(url: str) -> bool:
+    return url.startswith(f"https://{GRAPH_HOST}/")
 
 
 def bearer(headers: Any) -> str:
@@ -209,6 +225,31 @@ class SigninError(Exception):
 class NeedsPerson(SigninError):
     """Microsoft asked for the person, or answered as someone else: trying again
     without them does not help."""
+
+
+class NoToken(SigninError):
+    """Outlook's page sent no token that reads chats: asking again soon finds none either."""
+
+
+class Teams(Protocol):
+    """What Teams' part needs from the rest (teams_session.py)."""
+
+    @property
+    def on(self) -> bool: ...
+
+    @property
+    def token(self) -> str: ...
+
+    @property
+    def why(self) -> str: ...
+
+    def take(self, connection: int, tokens: list[str]) -> str:
+        """Keep the one of these tokens that reads the connected account's chats: "", or
+        why there is none."""
+
+    def opening(self, opening: bool) -> None: ...
+
+    def note(self, why: str) -> None: ...
 
 
 class SharePoint(Protocol):
@@ -348,6 +389,11 @@ class Run:
         self._hosts = hosts
         self._agent = agent
         self.token: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        # The bearers sent to Microsoft Graph, while Teams is on: which of them reads chats
+        # is teams_session.py's to say.
+        self.watch_graph = False
+        self.graph: list[str] = []
+        self.graph_seen = asyncio.Event()
         # Page sessions, the newest last: a popup is shown until it closes.
         self.pages: list[str] = []
         self.targets: dict[str, str] = {}
@@ -465,6 +511,11 @@ class Run:
             pass
 
     def _consider(self, url: str, token: str) -> None:
+        if token and self.watch_graph and is_graph(url):
+            if token not in self.graph and len(self.graph) < MAX_GRAPH_TOKENS:
+                self.graph.append(token)
+                self.graph_seen.set()
+            return
         if not token or self.token.done() or not is_api(url):
             return
         self.token.set_result(token)
@@ -565,6 +616,8 @@ class Signin:
         self._secret = secret
         self._open = opener or (lambda purpose: Browser.open(url, secret, purpose))
         self._sharepoint: SharePoint | None = None
+        self._teams: Teams | None = None
+        self._teams_rest = 0.0  # until when no renewal is tried for Teams (monotonic)
         # One Chromium: whoever drives it holds the lock, and _holder says for what.
         self._lock = asyncio.Lock()
         self._holder = ""
@@ -590,13 +643,17 @@ class Signin:
     def use_sharepoint(self, sharepoint: SharePoint) -> None:
         self._sharepoint = sharepoint
 
+    def use_teams(self, teams: Teams) -> None:
+        self._teams = teams
+
     @property
     def expired(self) -> int | None:
         """The connection whose Outlook renewal Microsoft refused."""
         return self._refused.get(OUTLOOK)
 
     def asks_person(self, host: str) -> bool:
-        """Whether Microsoft refused to renew this SharePoint host without the person."""
+        """Whether Microsoft refused to renew this SharePoint host, or Teams, without the
+        person."""
         return self._refused.get(host) == self._store.connection
 
     @property
@@ -613,6 +670,7 @@ class Signin:
             if not self.agent:
                 self.agent = str((await browser.call("Browser.getVersion")).get("userAgent") or "")
             run = Run(browser, purpose, self._hosts, self.agent)
+            run.watch_graph = self._teams is not None and self._teams.on
             await run.start()
             return run
         except BaseException:
@@ -670,6 +728,8 @@ class Signin:
             await self._sign_in_outlook(run, until)
         else:
             self.outcome = "connected"  # SharePoint's own words are on its hosts
+        if self.outcome == "connected" and service == OUTLOOK:
+            await self._sign_in_teams(run, until)  # from the page that is open
         if self.outcome == "connected":
             await self._sign_in_sharepoint(run, until)
 
@@ -759,6 +819,94 @@ class Signin:
                 log.info("a captured token was not used: %s", error)
                 run.refuse_token()
         return None
+
+    # -- Teams, from Outlook's page --------------------------------------------
+
+    async def _sign_in_teams(self, run: Run, until: float) -> None:
+        """Teams' step of a sign-in: wait a little for the token Outlook's page sends to
+        Graph. Whatever happens here, Outlook stays as it is."""
+        teams = self._teams
+        if teams is None or not teams.on or self._store.session is None:
+            return
+        self._step = TEAMS
+        self._teams_rest = 0.0
+        teams.opening(True)
+        why = ""
+        try:
+            await self._graph_token(run, self._store.connection, min(until, time.monotonic() + TEAMS_STEP_SECONDS), True)
+        except asyncio.CancelledError:
+            why = TEAMS_CANCELLED
+            raise
+        except (SigninError, LostAccess) as error:
+            why = str(error)
+        except Exception as error:  # a bug here must not read as Outlook's
+            log.error("Teams' step of a sign-in failed: %s", type(error).__name__)
+            why = "The sign-in to Teams failed."
+        finally:
+            teams.opening(False)
+            if why:
+                teams.note(why)
+
+    async def _graph_token(self, run: Run, connection: int, until: float, hold: bool) -> None:
+        """Wait until the page sent a token that reads chats, and it is kept. Without hold
+        (a renewal), Outlook's token is kept on the way, and a sign-in form ends it."""
+        teams = self._teams
+        assert teams is not None
+        settle = time.monotonic() + SETTLE_SECONDS
+        outlook, looked, why = hold, -1, ""
+        while True:
+            if not teams.on:
+                raise LostAccess("Teams was turned off")
+            if run.browser.closed.done():
+                raise SigninError("The sign-in browser closed.")
+            if not outlook and run.token.done():
+                outlook = await self._keep_outlook(run, connection)
+            if len(run.graph) != looked:
+                looked = len(run.graph)
+                why = teams.take(connection, run.graph)
+                if not why:
+                    self._teams_kept()
+                    await self._keep_sign_in(run, connection)
+                    return
+            now = time.monotonic()
+            if now >= until:
+                raise NoToken(why)
+            # Once Outlook's token came, the page is Outlook's own.
+            if not outlook and now >= settle and (run.off_site() or await run.on_sign_in()):
+                raise NeedsPerson(TEAMS_AGAIN)
+            run.graph_seen.clear()
+            try:
+                await asyncio.wait_for(run.graph_seen.wait(), min(STEP_POLL_SECONDS, max(0.01, until - now)))
+            except TimeoutError:
+                pass
+
+    async def _keep_outlook(self, run: Run, connection: int) -> bool:
+        """Store the Outlook token a renewal for Teams saw: a mail call that waits for its
+        own turn goes on with it."""
+        try:
+            renewed = await run.session(run.token.result())
+        except ConnectError:
+            run.refuse_token()
+            return False
+        self._store.apply_renewal(connection, renewed)
+        if self.expired == connection:
+            del self._refused[OUTLOOK]
+        return True
+
+    def _teams_kept(self) -> None:
+        self._teams_rest = 0.0
+        self._refused.pop(TEAMS, None)
+
+    async def _keep_sign_in(self, run: Run, connection: int) -> None:
+        """The sign-in cookies Microsoft refreshed until now. Teams is connected already,
+        so a browser that closes meanwhile takes nothing back."""
+        session = self._store.session
+        if session is None:
+            return
+        try:
+            self._store.refresh_sign_in(connection, session.oid, session.tid, await run.cookies())
+        except SigninError:
+            log.info("the sign-in cookies could not be read after Teams was connected")
 
     # -- SharePoint, after Outlook or alone -----------------------------------
 
@@ -879,11 +1027,17 @@ class Signin:
 
     # -- renewal, without the person -----------------------------------------
 
-    async def _in_turn(self, service: str, work: Callable[[float, bool], Awaitable[None]]) -> None:
+    async def _in_turn(
+        self,
+        service: str,
+        work: Callable[[float, bool], Awaitable[None]],
+        done: Callable[[], bool] = lambda: False,
+    ) -> None:
         """Run a renewal once the browser is free, all within RENEW_TOTAL_SECONDS. The
         person's sign-in is not waited for: LostAccess at once. `work` gets when it must
         end (monotonic), and whether waiting took a part of its time: then running out
-        of it says nothing about Microsoft, and is "busy"."""
+        of it says nothing about Microsoft, and is "busy". `done` says that another run
+        did this work meanwhile."""
         end = time.monotonic() + RENEW_TOTAL_SECONDS
         waited = False
         while True:
@@ -895,6 +1049,8 @@ class Signin:
                 raise LostAccess(BUSY)
             waited = True
             await asyncio.sleep(TURN_POLL_SECONDS)
+            if done():
+                return
         async with self._lock:
             self._holder = service
             try:
@@ -951,8 +1107,14 @@ class Signin:
             self._sharepoint.note(host, SHAREPOINT_LEFT)
 
     async def _renew_outlook(self, connection: int) -> None:
+        before = self._store.session.token if self._store.session else ""
+
+        def done() -> bool:  # a renewal for Teams keeps Outlook's token as soon as it is there
+            session = self._store.session
+            return connection == self._store.connection and session is not None and session.token != before
+
         try:
-            await self._in_turn(OUTLOOK, lambda end, waited: self._renew(connection, end, waited))
+            await self._in_turn(OUTLOOK, lambda end, waited: self._renew(connection, end, waited), done)
         except SignInAgain:
             self._refused[OUTLOOK] = connection
             raise
@@ -980,6 +1142,8 @@ class Signin:
                     raise SignInAgain(SIGN_IN_AGAIN) from None
                 raise LostAccess(str(error)) from None
         self._store.apply_renewal(connection, renewed)
+        if self._teams is not None and run.graph and not self._teams.take(connection, run.graph):
+            self._teams_kept()
         log.info("the token was renewed in %ds", time.monotonic() - started)
 
     @asynccontextmanager
@@ -1090,6 +1254,78 @@ class Signin:
                 raise LostAccess(str(error)) from None
             await self._open_hosts(run, hosts, until, False, slow, got, failed)
 
+    async def renew_teams(self, connection: int, used: str) -> None:
+        """Renew Teams for a call whose token `used` has expired, sharing a renewal under
+        way. LostAccess when it can't."""
+        teams = self._teams
+        assert teams is not None
+        if teams.token != used:
+            return
+        if self.signing_in:
+            raise LostAccess(SIGNING_IN)
+        if self._refused.get(TEAMS) == connection:
+            raise SignInAgain(TEAMS_AGAIN)
+        running = self._under_way(TEAMS, connection)
+        if running is None and time.monotonic() < self._teams_rest:
+            raise LostAccess(teams.why or "Outlook's page gave no access to Teams; try again later")
+        task = running[1] if running else self._begin_renewal(TEAMS, connection, "", self._renew_teams(connection))
+        await self._shared(task)
+
+    def connect_teams(self) -> None:
+        """Try to connect Teams with the kept sign-in, in the background: the person just
+        turned it on, or asked to try again."""
+        teams = self._teams
+        if teams is None or not teams.on or self._store.session is None:
+            return
+        connection = self._store.connection
+        self._teams_rest = 0.0
+        self._refused.pop(TEAMS, None)
+        if self._under_way(TEAMS, connection) is None:
+            teams.opening(True)
+            self._begin_renewal(TEAMS, connection, "", self._renew_teams(connection))
+
+    async def _renew_teams(self, connection: int) -> None:
+        teams = self._teams
+        assert teams is not None
+        started = time.monotonic()
+        teams.opening(True)
+        try:
+            await self._in_turn(TEAMS, lambda end, waited: self._renew_graph(connection, end, waited))
+            log.info("Teams was renewed in %ds", time.monotonic() - started)
+        except (SigninError, LostAccess) as error:
+            if isinstance(error, SignInAgain):  # the cap of it all
+                error = NoToken("Outlook's page did not open in time.")
+            log.info("a renewal for Teams ended: %s", error)
+            if connection == self._store.connection and teams.on:
+                teams.note(str(error))
+                if isinstance(error, NeedsPerson):
+                    self._refused[TEAMS] = connection
+                elif isinstance(error, NoToken):
+                    self._teams_rest = time.monotonic() + TEAMS_REST_SECONDS
+            raise (SignInAgain if isinstance(error, NeedsPerson) else LostAccess)(str(error)) from None
+        finally:
+            teams.opening(False)
+
+    async def _renew_graph(self, connection: int, end: float, waited: bool) -> None:
+        session = self._store.session
+        if session is None or connection != self._store.connection:
+            raise LostAccess("the connection changed; try again")
+        if not self.available:
+            raise LostAccess(NOT_RUNNING)
+        async with self._renewal_run() as run:
+            until, short = _until(end)
+            await run.browser.call("Storage.setCookies", {"cookies": _settable(session.cookies)})
+            try:
+                await run.navigate(MAIL_URLS[0])
+            except SigninError:
+                pass  # the page says what came of it
+            try:
+                await self._graph_token(run, connection, until, False)
+            except NoToken:
+                if waited and short:
+                    raise LostAccess(BUSY) from None
+                raise
+
     async def stop(self) -> None:
         """End a sign-in or renewal under way (Disconnect, or the service stopping)."""
         await self.cancel()
@@ -1101,6 +1337,11 @@ class Signin:
         if self.signing_in and self._step == SHAREPOINT:
             await self.cancel()
         await self._stop_renewal(SHAREPOINT)
+
+    async def stop_teams(self) -> None:
+        """End a renewal for Teams. A sign-in at its step sees that Teams is off, and goes
+        on to SharePoint."""
+        await self._stop_renewal(TEAMS)
 
     async def _stop_renewal(self, service: str) -> None:
         _, _, task = self._renewals.pop(service, (0, "", None))

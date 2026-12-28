@@ -5,7 +5,8 @@ during the current sign-in, kept in memory for the page.
 
 SharePoint's hosts are apart (openspec sharepoint-read-only, D4): the person's two, by
 their exact names, and only while SharePoint is on. No other name under sharepoint.com
-is ever reached, not even one allowed by hand.
+is ever reached, not even one allowed by hand. Microsoft Graph's host is reached the same
+way, by its exact name and only while Teams is on (openspec teams-read-only, D1).
 
 Only the page changes the person's list. No MCP tool shows or changes it.
 """
@@ -46,6 +47,7 @@ FIXED = (
     "mcas.ms",
 )
 SHAREPOINT_DOMAINS = ("sharepoint.com",)
+GRAPH_HOST = "graph.microsoft.com"
 HOST = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
 MAX_ALLOWED = 50
 MAX_REFUSED = 30
@@ -69,10 +71,15 @@ class SigninHosts:
         self._allowed: list[str] = self._load()
         self._refused: OrderedDict[str, None] = OrderedDict()
         self._sharepoint: frozenset[str] = frozenset()
+        self._graph = False
 
     def use_sharepoint(self, hosts: tuple[str, ...]) -> None:
         """The person's SharePoint hosts; none while SharePoint is off."""
         self._sharepoint = frozenset(hosts)
+
+    def use_teams(self, on: bool) -> None:
+        """Whether Outlook's page may call Microsoft Graph."""
+        self._graph = on
 
     def _load(self) -> list[str]:
         try:
@@ -96,6 +103,8 @@ class SigninHosts:
         host = normalize(host)
         if under(host, SHAREPOINT_DOMAINS):
             return host in self._sharepoint
+        if under(host, (GRAPH_HOST,)):
+            return self._graph and host == GRAPH_HOST
         return bool(HOST.fullmatch(host)) and (under(host, FIXED) or under(host, self._allowed))
 
     def allowed(self) -> list[str]:
@@ -104,7 +113,8 @@ class SigninHosts:
     def refused(self) -> list[str]:
         """Hosts refused since the current sign-in started, not since allowed, that the
         person can allow."""
-        return [h for h in self._refused if not self.allows(h) and not under(h, SHAREPOINT_DOMAINS)]
+        apart = (*SHAREPOINT_DOMAINS, GRAPH_HOST)
+        return [h for h in self._refused if not self.allows(h) and not under(h, apart)]
 
     def note_refused(self, host: str) -> None:
         host = normalize(host)
@@ -124,6 +134,8 @@ class SigninHosts:
             raise HostError("That is not a host name.")
         if under(host, SHAREPOINT_DOMAINS):
             raise HostError("SharePoint is turned on in its own section, with your SharePoint address.")
+        if under(host, (GRAPH_HOST,)):
+            raise HostError("Microsoft Graph is used for Teams alone, which is connected in its own section.")
         if under(host, FIXED) or host in self._allowed:
             return host
         if len(self._allowed) >= MAX_ALLOWED:
