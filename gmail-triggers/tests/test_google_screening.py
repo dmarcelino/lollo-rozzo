@@ -47,7 +47,8 @@ async def test_multipart_alternative_bodies_decode(settings, clock):
     gmail = await gmail_for(settings, clock, fake)
     full = await gmail.message_full(mid)
     call = fake.gmail_calls[-1]
-    assert call.url.params["format"] == "full" and call.url.params["fields"] == "id,labelIds,payload"
+    assert call.url.params["format"] == "full"
+    assert call.url.params["fields"] == "id,labelIds,internalDate,payload"
     assert full.text == BODY and full.html == f"<p>{BODY}</p>" and not full.cut
     assert full.attachments == ()
     assert {k for k, _ in full.headers} == {"Authentication-Results", "From", "Subject", "Reply-To"}

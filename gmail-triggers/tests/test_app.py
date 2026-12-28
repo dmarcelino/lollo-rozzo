@@ -8,8 +8,8 @@ import pytest
 from starlette.testclient import TestClient
 
 from gmail_triggers.app import EXAMPLES, create_app, gap_text
-from gmail_triggers.config import HANDLED_KEEP_SECONDS, MAX_LISTED_MESSAGES, PREFIX
-from gmail_triggers.store import GAP_DROPPED, GAP_PAUSED, Held, Rule, Run, new_request_id
+from gmail_triggers.config import CATCH_UP_SECONDS, HANDLED_KEEP_SECONDS, MAX_LISTED_MESSAGES, PREFIX
+from gmail_triggers.store import GAP_DROPPED, GAP_OLDER, GAP_PAUSED, Held, Rule, Run, new_request_id
 
 from .conftest import AGENT, BODY, NAVIGATE, ORIGIN, OTHER_AGENT, TOKEN, make_jwt, write_creds, write_policy
 
@@ -604,6 +604,28 @@ def test_dropped_matches_get_their_own_notice():
     title, text = gap_text({"start": 0, "end": 0, "kind": GAP_DROPPED, "skipped": 2})
     assert title == "Some matched mail wasn't sent"
     assert text.startswith("2 matched emails around ") and "more than 500 were waiting" in text
+
+
+def test_the_older_part_of_a_long_outage_is_named_with_its_own_times(client, env):
+    """Spec google-outages: The page names only the mail that was skipped."""
+    start = int(time.mktime((2027, 3, 1, 10, 0, 0, 0, 0, -1)))
+    back = int(time.mktime((2027, 3, 21, 8, 0, 0, 0, 0, -1)))
+    env.clock.t = back
+    env.store.record_poll(handled=[], history_id="1", held={}, sent=[], gap=(start, back, GAP_OLDER))
+    env.clock.t = back + 6 * 86400
+    page = client.get(f"{B}/").text
+    shown = time.strftime("%Y-%m-%d %H:%M", time.localtime(back - CATCH_UP_SECONDS))
+    assert shown == "2027-03-19 08:00"
+    assert f"Mail between 2027-03-01 10:00 and {shown} was not checked" in page
+    assert "Newer mail, from the 48 hours before you reconnected, was checked." in page
+    assert f"from 2027-03-01 10:00 to {shown}" in re.search(r'aria-label="(Dismiss[^"]*)"', page).group(1)
+    assert "2027-03-21" not in page
+    env.clock.t = back + 8 * 86400
+    assert "Mail between" not in client.get(f"{B}/").text
+    env.clock.t = back + 6 * 86400
+    [gap] = env.store.gaps_since(0)
+    assert post(client, f"{B}/gaps/{gap['id']}/dismiss").status_code == 303
+    assert "Mail between" not in client.get(f"{B}/").text
 
 
 def test_waiting_matches_are_not_blamed_on_the_hourly_limit(client, env):

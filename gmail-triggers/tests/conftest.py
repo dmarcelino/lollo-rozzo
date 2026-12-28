@@ -129,12 +129,15 @@ def snapshot(directory: str) -> dict[str, tuple[bytes, int]]:
 
 
 class FakeGoogle:
-    def __init__(self) -> None:
+    def __init__(self, clock: Any = None) -> None:
+        # What dates each message (make_env gives the test's clock).
+        self.clock = clock or Clock()
         self.history_id = 5000
         self.records: list[dict[str, Any]] = []
         self.messages: dict[str, dict[str, Any]] = {}
         self.requests: list[httpx.Request] = []
-        self.expired = False
+        # History positions before this one are refused (`expired`).
+        self.history_from = 0
         self.token_error: str | None = None
         self.page_size = 100
         self.access_token = "fresh-access-token"
@@ -145,6 +148,8 @@ class FakeGoogle:
         self.file_token_valid = True
         # Called with each message id Gmail is asked for (tests change things mid-poll).
         self.on_message: Any = None
+        # Called with the label of each search (mail arrives, Gmail fails meanwhile).
+        self.on_search: Any = None
         self.labels = [
             {"id": "INBOX", "name": "INBOX", "type": "system"},
             {"id": "SENT", "name": "SENT", "type": "system"},
@@ -159,6 +164,16 @@ class FakeGoogle:
         self.modify_status: int | None = None
         self._n = 0
 
+    @property
+    def expired(self) -> bool:
+        return self.history_from > 0
+
+    @expired.setter
+    def expired(self, value: bool) -> None:
+        """Gmail drops its history up to now: older positions get a 404, new ones work."""
+        self.history_id += 1
+        self.history_from = self.history_id if value else 0
+
     def add(
         self,
         sender: str | tuple[str, ...] = "Hal <hal@example.com>",
@@ -167,10 +182,12 @@ class FakeGoogle:
         auth: str | None = PASS_EXAMPLE,
         body: dict[str, Any] | None = None,
         reply_to: str | tuple[str, ...] = (),
+        at: float | None = None,
     ) -> str:
         """A new message. `body`: its MIME payload for format=full (default: a
         multipart/alternative holding BODY as text and HTML). `sender` and
-        `reply_to`: a tuple gives a header for each value, so () gives none."""
+        `reply_to`: a tuple gives a header for each value, so () gives none. `at`: when it arrived
+        (default: the clock's now)."""
         self._n += 1
         mid = f"18c{self._n:013x}"
         self.history_id += 7
@@ -186,6 +203,7 @@ class FakeGoogle:
             "id": mid,
             "threadId": mid,
             "labelIds": list(labels),
+            "internalDate": str(int((self.clock() if at is None else at) * 1000)),
             "snippet": BODY,
             "payload": {"headers": headers, "body": {"data": BODY}},
         }
@@ -209,6 +227,36 @@ class FakeGoogle:
     def formats(self) -> list[str]:
         """The format of every message read, in order."""
         return [r.url.params.get("format", "") for r in self.gmail_calls if "/messages/" in r.url.path]
+
+    @property
+    def searches(self) -> list[httpx.Request]:
+        return [r for r in self.gmail_calls if r.url.path.endswith("/messages")]
+
+    def _search(self, params: httpx.QueryParams) -> httpx.Response:
+        """messages.list: one label's mail after a time, newest first, without Spam and Trash."""
+        [label] = params.get_list("labelIds")
+        after = int(params["q"].removeprefix("after:"))
+        if self.on_search:
+            self.on_search(label)
+        if self.gmail_status:
+            return httpx.Response(self.gmail_status, json={"error": {"code": self.gmail_status}})
+        if label not in {lb["id"] for lb in self.labels}:
+            return httpx.Response(400, json={"error": {"code": 400, "message": "Invalid label"}})
+        found = [
+            m
+            for m in self.messages.values()
+            if label in m["labelIds"]
+            and not {"SPAM", "TRASH"} & set(m["labelIds"])
+            and int(m["internalDate"]) > after * 1000
+        ]
+        # Ids count up, so equal times keep their order of arrival.
+        found.sort(key=lambda m: (int(m["internalDate"]), m["id"]), reverse=True)
+        offset = int(params.get("pageToken") or 0)
+        page = found[offset : offset + self.page_size]
+        body: dict[str, Any] = {"messages": [{"id": m["id"], "threadId": m["id"]} for m in page]} if page else {}
+        if offset + self.page_size < len(found):
+            body["nextPageToken"] = str(offset + self.page_size)
+        return httpx.Response(200, json=body)
 
     def label_id(self, name: str) -> str | None:
         return next((lb["id"] for lb in self.labels if lb["name"] == name), None)
@@ -270,9 +318,9 @@ class FakeGoogle:
         if path == "/labels":
             return httpx.Response(200, json={"labels": self.labels})
         if path == "/history":
-            if self.expired:
-                return httpx.Response(404, json={"error": {"code": 404}})
             start = int(params["startHistoryId"])
+            if start < self.history_from:
+                return httpx.Response(404, json={"error": {"code": 404}})
             assert params["historyTypes"] == "messageAdded"
             records = [r for r in self.records if int(r["id"]) > start]
             offset = int(params.get("pageToken") or 0)
@@ -283,6 +331,8 @@ class FakeGoogle:
             if offset + self.page_size < len(records):
                 body["nextPageToken"] = str(offset + self.page_size)
             return httpx.Response(200, json=body)
+        if path == "/messages":
+            return self._search(params)
         if path.startswith("/messages/"):
             mid = path.rsplit("/", 1)[1]
             if self.on_message:
@@ -301,7 +351,14 @@ class FakeGoogle:
                     200,
                     headers={"content-type": "application/json"},
                     content=json.dumps(
-                        {"id": mid, "threadId": mid, "labelIds": msg["labelIds"], "snippet": BODY, "payload": payload}
+                        {
+                            "id": mid,
+                            "threadId": mid,
+                            "labelIds": msg["labelIds"],
+                            "internalDate": msg["internalDate"],
+                            "snippet": BODY,
+                            "payload": payload,
+                        }
                     ).encode(),
                 )
             # Like Gmail with format=metadata: the snippet comes back unless
@@ -317,6 +374,7 @@ class FakeGoogle:
                         "id": mid,
                         "threadId": mid,
                         "labelIds": msg["labelIds"],
+                        "internalDate": msg["internalDate"],
                         "snippet": msg["snippet"],
                         "payload": {"headers": headers + [{"name": "X-Body-Preview", "value": BODY}]},
                     }
@@ -473,7 +531,7 @@ class FakeNotifier:
 
 
 def make_env(settings: Settings, clock: Clock, fake: FakeGoogle | None = None) -> Env:
-    fake = fake or FakeGoogle()
+    fake = fake or FakeGoogle(clock)
     client = httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))
     store = Store(settings.db_path, clock=clock)
     google = Google(settings.policy_dir, settings.creds_dir, client, clock=clock)

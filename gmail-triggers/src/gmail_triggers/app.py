@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import logging
 import re
-import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -32,6 +31,7 @@ from starlette.routing import Mount, Route
 
 from . import icons
 from .config import (
+    CATCH_UP_SECONDS,
     DEFAULT_MAX_PER_HOUR,
     HEARTBEAT_STALE_SECONDS,
     LOST_AFTER_SECONDS,
@@ -54,8 +54,8 @@ from .google import LABEL_ID, MESSAGE_ID, QUARANTINE_LABEL, Google, GoogleUnavai
 from .matcher import ADDRESS
 from .poller import Poller
 from .screening import write
-from .store import GAP_DROPPED, GAP_PAUSED, GAP_SKIPPED, RULE_ID, Agent, Flagged, Rule, Store
-from .triggers import send_test
+from .store import GAP_DROPPED, GAP_OLDER, GAP_PAUSED, GAP_SKIPPED, RULE_ID, Agent, Flagged, Rule, Store
+from .triggers import local_time, send_test
 
 log = logging.getLogger("gmail_triggers.ui")
 
@@ -191,10 +191,6 @@ READ_ONLY = (
 )
 
 
-def _fmt_time(ts: float | None) -> str:
-    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else ""
-
-
 def _status_text(status: str) -> tuple[str, str]:
     return STATUS_TEXT.get(status, ("", status))
 
@@ -210,9 +206,16 @@ class FormError(Exception):
     pass
 
 
+def gap_times(gap: dict[str, Any]) -> tuple[str, str]:
+    """Between which times mail was not checked, as shown. A GAP_OLDER ends where
+    the caught-up mail begins."""
+    end = gap["end"] - (CATCH_UP_SECONDS if gap["kind"] == GAP_OLDER else 0)
+    return local_time(gap["start"]), local_time(end)
+
+
 def gap_text(gap: dict[str, Any]) -> tuple[str, str]:
     """The notice's title and text."""
-    start, end = _fmt_time(gap["start"]), _fmt_time(gap["end"])
+    start, end = gap_times(gap)
     n = gap["skipped"]
     if gap["kind"] == GAP_DROPPED:
         return "Some matched mail wasn't sent", (
@@ -221,6 +224,12 @@ def gap_text(gap: dict[str, Any]) -> tuple[str, str]:
             "Raise its runs per hour, or narrow its labels or senders."
         )
     title = "Some mail wasn't checked"
+    if gap["kind"] == GAP_SKIPPED and gap["start"] < gap["end"]:
+        # A catch-up after an outage: the newest were checked.
+        return title, (
+            f"{n} new message{'s' if n != 1 else ''} between {start} and {end} {'were' if n != 1 else 'was'} "
+            "not checked: too many arrived while Google was unavailable. The oldest were skipped."
+        )
     if gap["kind"] == GAP_SKIPPED:
         return title, (
             f"{n} new message{'s' if n != 1 else ''} around {end} {'were' if n != 1 else 'was'} not checked: "
@@ -230,6 +239,12 @@ def gap_text(gap: dict[str, Any]) -> tuple[str, str]:
         return title, (
             f"Mail between {start} and {end} was not checked while Google was unavailable. "
             "Old mail is not replayed; checking continues from now."
+        )
+    if gap["kind"] == GAP_OLDER:
+        return title, (
+            f"Mail between {start} and {end} was not checked: Google's sign-in had expired. "
+            f"Newer mail, from the {CATCH_UP_SECONDS // 3600} hours before you reconnected, was checked"
+            + (f", except {n} message{'s' if n != 1 else ''}: too many arrived at once." if n else ".")
         )
     return title, (
         f"Mail between {start} and {end} was not checked (Gmail's change history had expired). "
@@ -409,7 +424,7 @@ def create_app(
     # Without a screen client (no SCREEN_TOKEN) screening is unavailable.
     screen = screen or ScreenClient("", "")
     env = Environment(loader=PackageLoader("gmail_triggers", "templates"), autoescape=select_autoescape(default=True))
-    env.filters["time"] = _fmt_time
+    env.filters["time"] = local_time
     env.filters["line"] = lambda value: one_line(value, MAX_SUBJECT)
     env.globals.update(
         base=PREFIX,
@@ -488,7 +503,7 @@ def create_app(
                 {
                     "level": "bad",
                     "title": "Lettuce isn't picking up requests",
-                    "text": f"Lettuce last checked for requests at {_fmt_time(beat.at)}. Matches wait until it does.",
+                    "text": f"Lettuce last checked for requests at {local_time(beat.at)}. Matches wait until it does.",
                 }
             )
         elif not beat.letta_ok:
@@ -511,7 +526,7 @@ def create_app(
             )
         for gap in store.gaps_since(now - 7 * 86400)[:3]:
             title, text = gap_text(gap)
-            start, end = _fmt_time(gap["start"]), _fmt_time(gap["end"])
+            start, end = gap_times(gap)
             when = f"at {end}" if start == end else f"from {start} to {end}"
             out.append(
                 {
