@@ -605,6 +605,29 @@ async def test_a_network_error_is_not_a_pause(env):
     assert len(env.requests()) == 1
 
 
+async def test_the_log_says_why_gmail_was_not_checked(env, settings, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    add_rule(env)
+    await started(env)
+    env.fake.gmail_status = 503
+    await env.poller.run_once()
+    assert "not polling: error reason=Gmail answered 503" in caplog.text
+    env.fake.gmail_status = None
+
+    async def slow(*args, **kwargs):
+        raise httpx.ReadTimeout("https://gmail.googleapis.com/secret-in-a-url")
+
+    with monkeypatch.context() as m:
+        m.setattr(env.client, "request", slow)
+        await env.poller.run_once()
+    assert "not polling: error reason=could not reach Gmail (ReadTimeout)" in caplog.text
+    # The kind of error only, never its message.
+    assert "secret-in-a-url" not in caplog.text
+    write_policy(settings.policy_dir, enabled=False)
+    await env.poller.run_once()
+    assert "not polling: disabled reason=-" in caplog.text
+
+
 async def test_a_rate_limit_is_never_a_pause(env):
     add_rule(env)
     await started(env)

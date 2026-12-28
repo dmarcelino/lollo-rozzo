@@ -162,6 +162,64 @@ async def test_mail_no_rule_matches_is_screened_and_labelled(env):
     assert env.requests() == []
 
 
+def skip_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("not screened")]
+
+
+async def test_the_log_says_why_incoming_mail_is_not_screened(env, caplog):
+    caplog.set_level(logging.DEBUG)
+    await screening(env)
+    expected = [
+        (env.fake.add(labels=("SPAM", "UNREAD")), "arrived_in_spam"),
+        (env.fake.add(labels=("TRASH",)), "arrived_in_trash"),
+        (env.fake.add(labels=("CATEGORY_UPDATES",)), "not_in_inbox"),
+        (env.fake.add(labels=("INBOX", "SENT")), "own_mail"),
+        (env.fake.add(sender=f"Alfred <{EMAIL}>"), "own_mail"),
+    ]
+    # Not incoming mail: a draft, and mail sent to someone else.
+    env.fake.add(labels=("DRAFT",))
+    env.fake.add(labels=("SENT",))
+    screened = env.fake.add()
+    await env.poller.run_once()
+    assert sorted(skip_lines(caplog)) == sorted(f"not screened message={m} reason={why}" for m, why in expected)
+    assert [c["caller_ref"] for c in env.screen.checks] == [screened]
+    # Said once, and never who wrote or about what.
+    env.store.set(history_id="1")
+    await env.poller.run_once()
+    assert len(skip_lines(caplog)) == len(expected)
+    for text in ("example.com", EMAIL, "Invoice 42", BODY):
+        assert text not in caplog.text
+
+
+@pytest.mark.parametrize("now, reason", [("SPAM", "moved_away"), ("TRASH", "moved_away"), (None, "deleted")])
+async def test_the_log_says_when_mail_left_before_its_turn(env, caplog, monkeypatch, now, reason):
+    import gmail_triggers.poller as poller_mod
+
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr(poller_mod, "MAX_SCREEN_PER_POLL", 1)
+    await screening(env)
+    env.fake.add()
+    second = env.fake.add()
+    await env.poller.run_once()
+    if now is None:
+        del env.fake.messages[second]
+    else:
+        env.fake.messages[second]["labelIds"] = [now]
+    for _ in range(2):
+        env.clock.t += 120
+        await env.poller.run_once()
+    assert skip_lines(caplog) == [f"not screened message={second} reason={reason}"]
+
+
+async def test_skipped_mail_is_not_logged_with_screening_off(env, caplog):
+    caplog.set_level(logging.DEBUG)
+    await env.poller.run_once()
+    env.fake.add(labels=("SPAM",))
+    env.fake.add(labels=("CATEGORY_UPDATES",))
+    await env.poller.run_once()
+    assert skip_lines(caplog) == []
+
+
 async def test_only_new_inbox_mail_is_screened(env):
     await screening(env)
     env.fake.add(labels=("CATEGORY_UPDATES",))

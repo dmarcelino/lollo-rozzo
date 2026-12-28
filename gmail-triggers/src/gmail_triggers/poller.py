@@ -100,6 +100,20 @@ PAUSED = frozenset({Status.DISABLED, Status.NOT_CONNECTED, Status.GMAIL_NOT_GRAN
 CHOSEN = frozenset({Status.DISABLED, Status.NOT_CONNECTED, Status.GMAIL_NOT_GRANTED})
 
 
+def _arrival_skip(labels: frozenset[str]) -> str | None:
+    """Why a new message with these labels is not screened, as a code for the log;
+    None when it is, or when it isn't arriving mail (drafts, mail sent to others)."""
+    if "DRAFT" in labels:
+        return None
+    if "SENT" in labels:
+        return "own_mail" if "INBOX" in labels else None
+    if "SPAM" in labels:
+        return "arrived_in_spam"
+    if "TRASH" in labels:
+        return "arrived_in_trash"
+    return None if "INBOX" in labels else "not_in_inbox"
+
+
 @dataclass
 class _Screened:
     """One message the screening stage looked at."""
@@ -193,7 +207,7 @@ class Poller:
             if e.status in PAUSED:
                 self._note_pause(e.status)
                 await self._pause_notice(e.status)
-            log.info("not polling: %s", e.status.value)
+            log.info("not polling: %s reason=%s", e.status.value, e.reason())
 
     def _note_pause(self, status: Status) -> None:
         store, now = self.store, self.store.now()
@@ -348,6 +362,11 @@ class Poller:
             checked=checked,
             gap=batch.gap,
         )
+        if screening:
+            # After the commit, so that a poll tried again doesn't say it twice.
+            for mid in new_ids:
+                if why := _arrival_skip(added[mid]):
+                    log.info("not screened message=%s reason=%s", mid, why)
         # After the commit: a slow or absent notifications service never holds
         # up a poll, and a notice never decides whether a run is queued.
         for notice in screened.notices:
@@ -512,6 +531,7 @@ class Poller:
                     r.unfetched = True
                     return
                 if r.full is None:
+                    log.info("not screened message=%s reason=deleted", mid)
                     return
                 try:
                     message = parse_message(r.full.metadata())
@@ -523,6 +543,8 @@ class Poller:
                 # Moved to Spam or Trash meanwhile, or the account's own mail:
                 # never "arriving mail" (matcher.is_ignored).
                 if set(r.full.label_ids) & IGNORED_LABELS or is_ignored(message, gmail.email):
+                    removed = set(r.full.label_ids) & {"SPAM", "TRASH"}
+                    log.info("not screened message=%s reason=%s", mid, "moved_away" if removed else "own_mail")
                     r.skip = True
                     return
                 r.trusted = is_trusted(message, self.allowed_users, listed)

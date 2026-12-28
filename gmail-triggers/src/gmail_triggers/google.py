@@ -98,6 +98,13 @@ class GoogleUnavailable(Exception):
         self.status = status
         self.detail = detail
 
+    def reason(self) -> str:
+        """For the log: the fixed text in `detail`, and what kind of network error
+        it was, by its class name alone (its message could hold a URL)."""
+        cause = self.__cause__
+        kind = f" ({type(cause).__name__})" if isinstance(cause, httpx.HTTPError) else ""
+        return (self.detail or "-") + kind
+
 
 class HistoryExpired(Exception):
     """Gmail no longer has history from the stored historyId (HTTP 404)."""

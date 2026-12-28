@@ -128,6 +128,13 @@
   - stop `lollo-mail-screen` and check that a trigger still runs marked `unscreened`.
 
   Record the results, with no real addresses, in the PR description.
+
+  Partly done on 2026-12-28, on a maintainer's stack with a real Gmail account and a local model, not on `lollito`:
+  - screening turned on from the page;
+  - an ordinary mail from a stranger: `clean`, complete, left as it was, its runs free to go ahead;
+  - a stranger's mail asking for data to be sent: `suspect` (`asks_send_data@own`), complete, the label written, held for the person.
+
+  Read from the two services' logs; the model answered each in about 1.5 seconds. Still to check: both hidden-text mails, the invoice request, the Spam move, the review lists and notices on the page, the triggered requests' rows, and a trigger running `unscreened` with `lollo-mail-screen` stopped.
 - [ ] 7.2 Check whether Lettuce's `gmail_search` finds quarantined mail with an ordinary query and with `in:anywhere`. Write the result into `docs/gmail-triggers.md`'s security model, replacing the "expected" wording in design D9.
 - [x] 7.3 Run every command in the "Build and test" sections of the folders touched (lib, compose, gmail-triggers, mail-screen, lollo-common's seven suites, agent-skills), `tests/run.sh`, the shellcheck line and `node scripts/check-doc-links.mjs`. Verify that all pass.
 
