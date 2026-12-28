@@ -102,8 +102,10 @@ services:
     # Ready once code-server listens and the shell's keys are written.
     healthcheck:
       test: ["CMD", "sh", "-c", "test -S /run/code-server/editor.sock && test -s /keys/authorized_keys"]
-      interval: 30s
+      # The shell waits for this one (compose/healthchecks.yml has the reasons).
+      interval: 1m
       timeout: 5s
+      retries: 2
       start_period: 2m
       start_interval: 1s
     restart: unless-stopped

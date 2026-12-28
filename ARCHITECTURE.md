@@ -105,6 +105,7 @@ Each stack runs as Compose project `lollo-<name>` with `--env-file stacks/<name>
 | `compose/hardening.yml` | `no-new-privileges`, memory caps for every service, a pid cap on the app-server, no `NET_RAW` where agents run nor in the upstream helpers on the stack network, letta-code self-update off |
 | `compose/multi.yml` | drops all published ports, so stacks never collide |
 | `compose/networks.yml` | the internal `agents` and `lettuce-ingress` networks, which let the app-server's namespace leave `default` with `lollo-pipelock` |
+| `compose/healthchecks.yml` | how often Docker runs each health check: rarely once a service is up |
 | `compose/vault.yml`, [`vault/`](vault/README.md) | the optional vault (`lollo-vault` profile) and its source |
 | `compose/gmail-triggers.yml`, [`gmail-triggers/`](gmail-triggers/README.md) | optional Gmail triggers (`lollo-gmail-triggers` profile) and their source |
 | `compose/news-radar.yml`, [`news-radar/`](news-radar/README.md) | the optional News Radar (`lollo-news-radar` profile) and its source |

@@ -174,6 +174,8 @@ def test_the_page_has_no_script_and_strict_headers(landing):
     assert r.headers["cache-control"] == "no-store"
     assert r.headers["referrer-policy"] == "same-origin"
     assert f"Signed in as {EMAIL}" in r.text
+    # The whole body is in Cloudflare's email_off region, so the address is not obfuscated.
+    assert r.text.index("<!--email_off-->") < r.text.index(f"Signed in as {EMAIL}") < r.text.index("<!--/email_off-->")
 
 
 def test_no_response_allows_script(landing):
