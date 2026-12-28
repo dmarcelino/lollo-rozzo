@@ -845,6 +845,7 @@ compose_env() {
     -f "$LOLLO_HOME/compose/browser.yml" \
     -f "$LOLLO_HOME/compose/notifications.yml" \
     -f "$LOLLO_HOME/compose/landing.yml" \
+    -f "$LOLLO_HOME/compose/healthchecks.yml" \
     "${extra[@]}" \
     --env-file "$env_file" \
     "$@"

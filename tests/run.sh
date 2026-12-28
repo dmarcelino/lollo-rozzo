@@ -2527,6 +2527,66 @@ test_compose_renders_the_notifications_service_with_either_sender_only() {
   done
 }
 
+# health_timing FILE SERVICE KEY -> KEY of the service's health check in the
+# overlay FILE, whether it is written on one line ({interval: 1m, ...}) or over
+# several; empty when the service or the key is not there
+health_timing() {
+  awk -v svc="  $2:" -v key="$3" '
+    /^  [^ #]/ { on = ($0 == svc); hc = 0 }
+    on && /^    [^ #]/ { hc = ($1 == "healthcheck:") }
+    on && hc && match($0, "(^|[ {])" key ": *[^,} ]+") {
+      v = substr($0, RSTART, RLENGTH); sub(/.*: */, "", v); print v; exit
+    }' "$1"
+}
+
+# Every published image with a HEALTHCHECK has its timing set in the overlay, so
+# no new service is left at its image's 30 seconds.
+test_healthchecks_time_every_published_image_with_a_health_check() {
+  local image context services svc n=0 y=$ROOT/compose/healthchecks.yml
+  while read -r image context _ services; do
+    [[ -n $image && $image != \#* && $services != - ]] || continue
+    grep -q '^HEALTHCHECK' "$ROOT/$context/Dockerfile" || continue
+    for svc in ${services//,/ }; do
+      n=$((n + 1))
+      case $(health_timing "$y" "$svc" interval) in
+      1m | 5m) ;;
+      "") fail "$svc: its image ($image) has a HEALTHCHECK, but compose/healthchecks.yml has no interval for it" ;;
+      *) fail "$svc: its health check's interval must be 1m or 5m" ;;
+      esac
+    done
+  done <"$ROOT/release/images"
+  ((n > 0)) || fail "found no published image with a HEALTHCHECK"
+}
+
+# A service others wait for is found broken in about 2 minutes; any interval
+# is long only once the first check passed.
+test_healthchecks_keep_start_up_quick() {
+  local svc y=$ROOT/compose/healthchecks.yml waited
+  waited="app-server lollo-browser-engine lollo-code-server-editor"
+  # What our own overlays wait for is in the list (upstream waits for the app-server).
+  while read -r svc; do
+    [[ " $waited " == *" $svc "* ]] || fail "$svc is waited for (service_healthy): give it a 1m interval and add it here"
+  done < <(awk '$1 == "condition:" && $2 == "service_healthy" { sub(/:$/, "", prev); print prev } { prev = $1 }' "$ROOT"/compose/*.yml)
+  for svc in app-server lollo-browser-engine; do
+    eq "$svc $(health_timing "$y" "$svc" interval) $(health_timing "$y" "$svc" retries)" "$svc 1m 2"
+  done
+  eq "$(health_timing "$ROOT/compose/code-server.yml" lollo-code-server-editor interval)" 1m
+  eq "$(health_timing "$ROOT/compose/code-server.yml" lollo-code-server-editor retries)" 2
+  eq "$(health_timing "$ROOT/compose/shared/gotenberg.yml" gotenberg interval)" 5m
+  eq "$(health_timing "$ROOT/compose/shared/gotenberg.yml" gotenberg start_interval)" 2s
+  while read -r svc; do
+    eq "$svc $(health_timing "$y" "$svc" start_period) $(health_timing "$y" "$svc" start_interval)" "$svc 60s 2s"
+  done < <(sed -n 's/^  \([a-z-]*\):$/\1/p' "$y")
+}
+
+# Timing only: with a `test`, the overlay would replace the image's or
+# upstream's own check.
+test_healthchecks_overlay_sets_timing_only() {
+  local y=$ROOT/compose/healthchecks.yml got
+  got=$(grep -vE '^ *(#|$)' "$y" | grep -vE '^services:$|^  [a-z-]+:$|^    healthcheck: \{interval: [15]m, (retries: 2, )?start_period: 60s, start_interval: 2s\}$') || true
+  [[ -z $got ]] || fail "compose/healthchecks.yml holds more than health check timing: $got"
+}
+
 test_the_notifications_overlay_has_exactly_the_senders_profiles() {
   local senders yml
   senders=$(. "$ROOT/lib/common.sh" && for e in "${NOTIFY_SOURCES[@]}"; do echo "${e#* }"; done | sort | paste -sd,)
@@ -3142,7 +3202,7 @@ test_compose_ignores_the_callers_environment() {
   PUBLIC_ORIGIN=https://evil.example ctl up alfred
   ok_rc
   log_lacks "PUBLIC_ORIGIN=https://evil.example"
-  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "--project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml --env-file $D/stacks/alfred/stack.env"
   log_lacks "pipelock-proxy.yml"
 }
 
@@ -3151,7 +3211,7 @@ test_compose_adds_the_proxy_overlay_only_with_pipelock() {
   with_pipelock
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/pipelock-proxy.yml --env-file $D/stacks/alfred/stack.env"
 }
 
 # The proxy overlay replaces the app-server's networks (agents and
@@ -3163,7 +3223,7 @@ test_compose_merges_doc_tools_after_the_proxy_overlay() {
   ctl compose alfred ps
   ok_rc
   log_has "-f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml"
-  log_has "-f $H/compose/landing.yml -f $H/compose/pipelock-proxy.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/pipelock-proxy.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
 }
 
 # PIPELOCK_DIRECT: private destinations the agents' pipelock may reach (a model
@@ -7205,7 +7265,7 @@ test_compose_adds_the_doc_tools_overlay_and_its_values_only_with_the_profile() {
   with_docs
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env"
   log_has "docker-env DOC_TOOLS_NETWORK=lollo-doc-tools-alfred DOC_TOOLS_VOLUME=lollo-doc-tools-$(docs_tag)"
   grep -q '^DOC_TOOLS' "$D/stacks/alfred/stack.env" && fail "doc-tools values written to stack.env"
   true
@@ -7221,7 +7281,7 @@ test_up_with_doc_tools_builds_creates_and_connects_before_reporting() {
   log_has "docker network create --internal --label lollo.doc-tools.stack=alfred lollo-doc-tools-alfred"
   log_has "docker network connect --alias gotenberg lollo-doc-tools-alfred gotenberg-id"
   # The network exists before the app-server joins it, and Gotenberg joins after.
-  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
+  (($(line_of "network create") < $(line_of "-p lollo-alfred --project-directory $U/docker -f $U/docker/compose.yml -f $H/compose/hardening.yml -f $H/compose/multi.yml -f $H/compose/networks.yml -f $H/compose/vault.yml -f $H/compose/gmail-triggers.yml -f $H/compose/news-radar.yml -f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml -f $H/compose/doc-tools.yml --env-file $D/stacks/alfred/stack.env up -d"))) ||
     fail "the network was created after compose up"
   (($(line_of "-p lollo_shared") > $(line_of "up -d --no-build --pull missing --remove-orphans"))) || fail "gotenberg started before the stack"
 }
@@ -8448,7 +8508,7 @@ test_compose_always_merges_the_code_editor_overlay() {
   added
   ctl up alfred
   ok_rc
-  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml --env-file"
+  log_has "-f $H/compose/pipelock.yml -f $H/compose/code-server.yml -f $H/compose/browser.yml -f $H/compose/notifications.yml -f $H/compose/landing.yml -f $H/compose/healthchecks.yml --env-file"
 }
 
 test_profiles_routes_the_code_editor_and_lists_it_on_the_landing_page() {
