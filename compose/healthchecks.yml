@@ -50,5 +50,7 @@ services:
     healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
   lollo-notifications:
     healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
+  lollo-mail-screen:
+    healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}
   landing:
     healthcheck: {interval: 5m, start_period: 60s, start_interval: 2s}

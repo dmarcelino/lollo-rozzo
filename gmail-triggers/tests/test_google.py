@@ -124,7 +124,7 @@ async def test_metadata_only_and_no_snippet(settings, clock):
     raw = await gmail.message(mid)
     call = fake.gmail_calls[-1]
     assert call.url.params["format"] == "metadata"
-    assert call.url.params["fields"] == "id,labelIds,payload/headers"
+    assert call.url.params["fields"] == "id,labelIds,internalDate,payload/headers"
     assert sorted(call.url.params.get_list("metadataHeaders")) == ["Authentication-Results", "From", "Subject"]
     assert BODY not in repr(raw)
     assert {name for name, _ in raw["headers"]} == {"Authentication-Results", "From", "Subject"}
@@ -219,3 +219,68 @@ async def test_a_permission_403_means_gmail_not_granted(settings, clock, body):
     with pytest.raises(GoogleUnavailable) as e:
         await (await google.connect()).labels()
     assert e.value.status == Status.GMAIL_NOT_GRANTED
+
+
+# -- arrived_since: what arrived after a time, under each label -----------------
+
+
+async def connected(settings, clock, fake):
+    write_policy(settings.policy_dir)
+    write_creds(settings.creds_dir)
+    return await google_for(settings, clock, fake).connect()
+
+
+async def test_a_search_lists_the_inbox_first_and_asks_for_it_last(settings, clock):
+    fake = FakeGoogle(clock)
+    since = int(clock.t)
+    old = fake.add(labels=("INBOX", "Label_1"), at=since - 60)
+    bill = fake.add(labels=("Label_1",), at=since + 1)
+    both = fake.add(labels=("INBOX", "Label_1"), at=since + 2)
+    inbox = fake.add(at=since + 3)
+    bill2 = fake.add(labels=("Label_1",), at=since + 4)
+    fake.add(labels=("Label_2",), at=since + 5)
+    gmail = await connected(settings, clock, fake)
+    found = await gmail.arrived_since({"INBOX", "Label_1"}, since)
+    assert [r.url.params["labelIds"] for r in fake.searches] == ["Label_1", "INBOX"]
+    assert found.added == [
+        (both, frozenset({"INBOX", "Label_1"})),
+        (inbox, frozenset({"INBOX"})),
+        (bill, frozenset({"Label_1"})),
+        (bill2, frozenset({"Label_1"})),
+    ]
+    assert found.by_label == {"Label_1": [bill2, both, bill], "INBOX": [inbox, both]}
+    assert old not in dict(found.added)
+
+
+async def test_a_search_asks_only_for_ids_and_follows_pages(settings, clock):
+    fake = FakeGoogle(clock)
+    fake.page_size = 2
+    ids = [fake.add(at=clock.t + n) for n in range(1, 6)]
+    gmail = await connected(settings, clock, fake)
+    found = await gmail.arrived_since(["INBOX"], int(clock.t))
+    assert [mid for mid, _ in found.added] == ids
+    assert len(fake.searches) == 3
+    for request in fake.searches:
+        assert request.url.params["fields"] == "messages/id,nextPageToken"
+        assert request.url.params["q"] == f"after:{int(clock.t)}"
+
+
+async def test_a_search_leaves_out_malformed_ids(settings, clock, monkeypatch):
+    fake = FakeGoogle(clock)
+    gmail = await connected(settings, clock, fake)
+    items = [{"id": "18c1"}, {"id": "../profile"}, {"id": 7}, {}, "x", None, {"id": "18c1"}]
+    monkeypatch.setattr(fake, "_search", lambda params: httpx.Response(200, json={"messages": items}))
+    assert (await gmail.arrived_since(["INBOX"], 1)).added == [("18c1", frozenset({"INBOX"}))]
+    monkeypatch.setattr(fake, "_search", lambda params: httpx.Response(200, json={"messages": "x", "nextPageToken": 3}))
+    assert (await gmail.arrived_since(["INBOX"], 1)).added == []
+
+
+async def test_messages_carry_their_arrival_time(settings, clock):
+    fake = FakeGoogle(clock)
+    mid = fake.add(at=clock.t - 5)
+    gmail = await connected(settings, clock, fake)
+    for date, expected in ((None, int((clock.t - 5) * 1000)), ("soon", None), ("", None)):
+        if date is not None:
+            fake.messages[mid]["internalDate"] = date
+        assert (await gmail.message(mid))["internalDate"] == expected
+        assert (await gmail.message_full(mid)).metadata()["internalDate"] == expected
