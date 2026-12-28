@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RSVP</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 640px; padding: 16px; font: 16px/1.45 system-ui, sans-serif; color: #222; background: #f6f6f6; }
+  h1 { font-size: 1.3rem; margin: 4px 0 12px; }
+  .card { background: #fff; border-radius: 10px; padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  label { display: block; font-weight: 600; margin: 8px 0 4px; }
+  input[type=text], textarea { width: 100%; padding: 10px; font: inherit; border: 1px solid #bbb; border-radius: 6px; }
+  .choices { display: flex; gap: 8px; flex-wrap: wrap; }
+  .choices label { font-weight: 400; border: 1px solid #bbb; border-radius: 6px; padding: 8px 12px; margin: 0; }
+  button { margin-top: 12px; padding: 10px 18px; font: inherit; font-weight: 600; color: #fff; background: #2f6fde; border: 0; border-radius: 6px; }
+  button:disabled { background: #999; }
+  #status { min-height: 1.4em; margin: 8px 0 0; }
+  #status.error { color: #b00020; }
+  .totals { display: flex; gap: 16px; font-weight: 600; }
+  ul { padding-left: 18px; margin: 8px 0 0; }
+  .note { color: #555; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>RSVP</h1>
+<!-- A worked example for agents (the mini-apps skill): one answer per person,
+     everyone sees every answer. Copy its patterns:
+     - who is who comes from lollo.whoami().email, never from a name people type;
+     - each person's record has an id made from their email, so a second write
+       for the same person is a conflict, never a duplicate;
+     - every write passes the rev it read, and a conflict is shown, not retried;
+     - messages go in the page (#status): alert, confirm and prompt do nothing here;
+     - text from data is set with textContent, never innerHTML;
+     - viewers can read but not write "shared", so the form is hidden for them. -->
+
+<p id="preview" class="card" hidden>This is a test copy of the data: what you change here is not kept.</p>
+
+<form id="form" class="card" hidden>
+  <label for="name">Your name</label>
+  <input id="name" type="text" maxlength="60" autocomplete="name" required>
+  <label>Are you coming?</label>
+  <div class="choices">
+    <label><input type="radio" name="answer" value="yes" required> Yes</label>
+    <label><input type="radio" name="answer" value="maybe"> Maybe</label>
+    <label><input type="radio" name="answer" value="no"> No</label>
+  </div>
+  <label for="note">Note (optional)</label>
+  <textarea id="note" rows="2" maxlength="300"></textarea>
+  <button id="save" type="submit">Save my answer</button>
+</form>
+
+<p id="viewer" class="card" hidden>You can see the answers, but not answer: ask the person who shared this app for edit access.</p>
+<p id="status" role="status"></p>
+
+<section class="card">
+  <div class="totals"><span id="yes">Yes: 0</span><span id="maybe">Maybe: 0</span><span id="no">No: 0</span></div>
+  <ul id="answers"></ul>
+</section>
+
+<script>
+const shared = lollo.store("shared");
+const COLLECTION = "answers";
+const $ = (id) => document.getElementById(id);
+let me = null;      // {email, role, preview, ...}
+let mine = null;    // my record, {id, rev, value}, or null before I answer
+let formRev = null; // the rev of the answer the form shows: what a save replaces
+
+// An id made from the email: letters, digits, _ and - only, at most 64.
+// FNV-1a, 64 bits. Not a secret: the email is in the record too.
+function personId(email) {
+  let h = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(email.toLowerCase())) {
+    h = ((h ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return "p-" + h.toString(16).padStart(16, "0");
+}
+
+function say(text, isError = false) {
+  $("status").textContent = text;
+  $("status").className = isError ? "error" : "";
+}
+
+// The form shows one version of my answer, and a save replaces that version
+// only: if it changed elsewhere meanwhile, the save is a conflict, never a
+// silent overwrite of the newer answer.
+function fillForm(record) {
+  const value = record && record.value;
+  formRev = record ? record.rev : null;
+  $("name").value = value ? value.name : "";
+  $("note").value = value ? value.note || "" : "";
+  for (const r of document.querySelectorAll("input[name=answer]")) r.checked = !!value && r.value === value.answer;
+}
+
+function show(records) {
+  const counts = { yes: 0, maybe: 0, no: 0 };
+  const list = $("answers");
+  list.replaceChildren();
+  for (const r of records) {
+    const v = r.value || {};
+    if (counts[v.answer] === undefined) continue;   // a record of another shape: skip it
+    counts[v.answer] += 1;
+    const li = document.createElement("li");
+    li.textContent = `${v.name || "?"}: ${v.answer}`;
+    if (v.note) {
+      const note = document.createElement("span");
+      note.className = "note";
+      note.textContent = ` (${v.note})`;
+      li.append(note);
+    }
+    list.append(li);
+  }
+  for (const k of Object.keys(counts)) $(k).textContent = `${k[0].toUpperCase()}${k.slice(1)}: ${counts[k]}`;
+}
+
+async function load() {
+  try {
+    me = await lollo.whoami();
+    const records = await shared.list(COLLECTION);
+    mine = records.find((r) => r.id === personId(me.email)) || null;
+    $("preview").hidden = !me.preview;
+    $("viewer").hidden = me.role !== "viewer";
+    $("form").hidden = me.role === "viewer";
+    if (!$("form").contains(document.activeElement)) fillForm(mine);   // never under the person's fingers
+    show(records);
+  } catch (err) {
+    say(`Could not load the answers (${err.kind || "error"}): ${err.message}`, true);
+  }
+}
+
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const picked = document.querySelector("input[name=answer]:checked");
+  const value = {
+    email: me.email,
+    name: $("name").value.trim(),
+    answer: picked ? picked.value : "",
+    note: $("note").value.trim(),
+    updated: new Date().toISOString(),
+  };
+  if (!value.name || !value.answer) return say("Write your name and pick an answer.", true);
+  $("save").disabled = true;
+  try {
+    // put replaces the whole value; rev null creates the record.
+    mine = await shared.put(COLLECTION, personId(me.email), value, formRev);
+    formRev = mine.rev;
+    say("Saved. Others see it when they come back to the page.");
+    await load();
+  } catch (err) {
+    if (err.kind === "conflict") {
+      // Changed since this page read it (another tab or device): read again,
+      // show what is there now and let the person decide. Never write again on
+      // their behalf.
+      await load();
+      fillForm(mine);
+      say("Your answer was changed somewhere else. This is the saved one now: change it and save again if you want.", true);
+    } else if (err.kind === "denied") {
+      say("You can't answer in this app: ask the person who shared it for edit access.", true);
+    } else {
+      say(`Could not save (${err.kind || "error"}): ${err.message}`, true);
+    }
+  } finally {
+    $("save").disabled = false;
+  }
+});
+
+$("form").addEventListener("input", () => say(""));   // a new change: the last message no longer applies
+lollo.onRefresh(load);   // no live sync: read again when the person comes back
+load();
+</script>
+</body>
+</html>

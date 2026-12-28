@@ -37,6 +37,7 @@ from .config import (
     SNAPSHOTS_KEPT,
     Settings,
 )
+from .lint import warnings as lint_warnings
 from .steps import NAME, StepError, apply, describe, validate
 from .store import LIVE, PREVIEW, App, Record, Request, Store, Version
 
@@ -46,6 +47,14 @@ EMAIL = re.compile(r"[^@\s,;<>\"']{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,63}")
 SCOPES = ("shared", "mine")
 ROLES = ("viewer", "editor")
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def _with_hint(message: str, found: list[str]) -> str:
+    """A save's message, with one sentence more when the save gave warnings."""
+    if not found:
+        return message
+    n = len(found)
+    return f"{message} {n} warning{'s' if n > 1 else ''}: fix them, check the scripts with the mini-apps skill's check-app.mjs and save again."
 
 
 class Problem(Exception):
@@ -214,6 +223,7 @@ class Service:
         agent_t = self._text(agent, MAX_AGENT_NAME, "agent")
         note_t = self._text(note, MAX_NOTE, "note")
         code, libs = self._clean_code(html, libraries)
+        found = lint_warnings(code, libs)
         with self.store.tx():
             if self.store.count_apps() >= MAX_APPS:
                 raise Limit(f"this stack has reached its limit of {MAX_APPS} apps; the person can delete one first")
@@ -229,10 +239,12 @@ class Service:
             "url": self.url(app_id),
             "manage_url": self.manage_url(app_id),
             "live": True,
-            "message": (
+            "message": _with_hint(
                 "Created. Give the person the URL; only they can open it until they share it, on the app's page "
-                "(manage_url)."
+                "(manage_url).",
+                found,
             ),
+            "warnings": found,
         }
 
     def save_version(
@@ -248,6 +260,7 @@ class Service:
     ) -> dict[str, Any]:
         a = self.app(app_id if isinstance(app_id, str) else "")
         code, libs = self._clean_code(html, libraries)
+        found = lint_warnings(code, libs)
         try:
             clean_steps = validate(steps)
         except StepError as e:
@@ -289,7 +302,8 @@ class Service:
             "url": self.url(a.id),
             "manage_url": self.manage_url(a.id),
             "live": not shared,
-            "message": message,
+            "message": _with_hint(message, found),
+            "warnings": found,
         }
 
     def get_app(self, app_id: Any, version: Any = None) -> dict[str, Any]:
