@@ -41,6 +41,17 @@ MAX_NOTE = 300
 # Records a list returns at most; the SDK's list is for small apps.
 MAX_LIST = 5000
 
+# -- access requests (mini-apps/access-requests) ---------------------------------
+# Pending requests one app holds at most; more are dropped, answered the same.
+MAX_PENDING_REQUESTS = 20
+# A pending request is forgotten after this; the person may then ask again.
+REQUEST_DAYS = 14
+# A declined person can't make a request for the app for this long.
+DECLINE_DAYS = 30
+# At most one notice per app in this many seconds; the rest wait on the page.
+NOTICE_INTERVAL = 3600
+DAY = 86400
+
 # The libraries a version may name, and the file each one is in under LIBS_DIR,
 # with the global it defines (mini-apps/README.md, the skill).
 LIBRARIES = {
@@ -50,15 +61,35 @@ LIBRARIES = {
 
 
 @dataclass(frozen=True)
+class Access:
+    """One listener's Access application and origin, as lollo_common.auth reads it."""
+
+    team_domain: str
+    audience: str
+    issuer: str
+    allowed_users: frozenset[str]
+    public_origin: str
+
+
+@dataclass(frozen=True)
 class Settings:
     team_domain: str
+    # The apps host's Access application (CF_APPS_AUD) and origin: the apps listener's.
     audience: str
     issuer: str
     # The stack's person: every address here owns every app (mini-apps/sharing).
     allowed_users: frozenset[str]
     public_origin: str
+    # The lollo host's (CF_LOLLO_AUD, LOLLO_ORIGIN): the owner listener's, for
+    # the owner pages under /mini-apps/, which only ALLOWED_USERS may open.
+    owner_audience: str
+    owner_origin: str
     data_dir: str = "/data"
     libs_dir: str = "/app/libs"
+
+    @property
+    def owner_access(self) -> Access:
+        return Access(self.team_domain, self.owner_audience, self.issuer, self.allowed_users, self.owner_origin)
 
     @property
     def db_path(self) -> str:
@@ -85,12 +116,22 @@ class Settings:
         origin = required("PUBLIC_ORIGIN").rstrip("/")
         if not origin.startswith("https://"):
             raise ConfigError("PUBLIC_ORIGIN must be https://")
+        owner_origin = required("OWNER_ORIGIN").rstrip("/")
+        if not owner_origin.startswith("https://"):
+            raise ConfigError("OWNER_ORIGIN must be https://")
+        audience, owner_audience = required("CF_ACCESS_AUD"), required("OWNER_ACCESS_AUD")
+        # One audience for both would let a token from the apps host, where
+        # anyone signs in, open the owner pages.
+        if audience == owner_audience or origin == owner_origin:
+            raise ConfigError("the owner pages need the lollo's Access application and host, not the apps host's")
         return cls(
             team_domain=team,
-            audience=required("CF_ACCESS_AUD"),
+            audience=audience,
             issuer=env.get("CF_ACCESS_ISSUER", "").strip() or f"https://{team}.cloudflareaccess.com",
             allowed_users=users,
             public_origin=origin,
+            owner_audience=owner_audience,
+            owner_origin=owner_origin,
             data_dir=env.get("MINI_APPS_DATA", "").strip() or "/data",
             libs_dir=env.get("MINI_APPS_LIBS", "").strip() or "/app/libs",
         )

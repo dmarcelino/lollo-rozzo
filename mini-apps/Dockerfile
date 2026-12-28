@@ -44,7 +44,8 @@ RUN groupadd --system --gid 10006 mini-apps \
  && mkdir /data && chown 10006:10006 /data && chmod 700 /data
 USER 10006
 VOLUME /data
-EXPOSE 8000
+# 8000: the apps host and /mcp; 8001: the owner pages under /mini-apps/ on the lollo host.
+EXPOSE 8000 8001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
 CMD ["python", "-m", "lollo_mini_apps"]

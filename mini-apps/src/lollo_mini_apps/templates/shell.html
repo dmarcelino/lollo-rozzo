@@ -4,12 +4,12 @@
 {% block body_class %}framed{% endblock %}
 {% block topbar %}
 <header class="appbar">
-  <a class="appbar-home" href="/" title="Mini Apps"><img src="/static/icon-192.png" width="22" height="22" alt="Mini Apps"></a>
+  <a class="appbar-home" href="/" title="Mini Apps"><img src="{{ root }}/static/icon-192.png" width="22" height="22" alt="Mini Apps"></a>
   <span class="appbar-name">{{ view.app.name }}</span>
   <span class="appbar-note">made by an agent &middot; version {{ view.version }}</span>
   {% if view.role == "owner" and view.draft %}<span class="pill warn">draft, not published</span>{% endif %}
   {% if view.preview %}<span class="pill bad">test copy of the data: changes here are not kept</span>{% endif %}
-  {% if view.role == "owner" %}<a class="appbar-link" href="/a/{{ view.app.id }}/manage">Manage</a>{% endif %}
+  {% if view.role == "owner" %}<a class="appbar-link" href="{{ manage }}">Manage</a>{% endif %}
 </header>
 {% endblock %}
 {% block main %}

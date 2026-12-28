@@ -1,10 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Manage {{ app.name }}{% endblock %}
 {% block content %}
-<p class="crumb"><a href="/">Mini Apps</a> / <a href="/a/{{ app.id }}/">{{ app.name }}</a></p>
+<p class="crumb"><a href="{{ root }}/">Mini Apps</a> / <a href="{{ url }}">Open {{ app.name }}</a></p>
 <h1>{{ app.name }}</h1>
 {% if notice %}<div class="banner ok" role="status"><p>{{ notice }}</p></div>{% endif %}
 <p class="muted">Its address: <code>{{ url }}</code></p>
+{% if requests %}<div class="banner warn" role="status"><p>{{ requests }} {{ "person asks" if requests == 1 else "people ask" }} to use this app. <a href="{{ root }}/requests">Answer</a></p></div>{% endif %}
 
 <h2>Publish</h2>
 {% if plan.waiting %}
@@ -16,7 +17,7 @@
   <p>A copy of the data is kept first, so restoring version {{ app.published }} can put it back.</p>
 </div>
 {% endif %}
-<form method="post" action="/a/{{ app.id }}/publish">
+<form method="post" action="{{ root }}/a/{{ app.id }}/publish">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="version" value="{{ plan.version }}">
   <button class="button" type="submit">Publish version {{ plan.version }}</button>
@@ -26,13 +27,13 @@
 {% endif %}
 
 <h2>Sharing</h2>
-<p class="muted">People sign in with their Google account at this app's address. Viewers can use the app and keep their own data in it; editors can also change its shared data. Only you can change the app, its sharing and its versions.</p>
+<p class="muted">People sign in at this app's address with their Google account, or with a code sent to their email. Viewers can use the app and keep their own data in it; editors can also change its shared data. Only you can change the app, its sharing and its versions.</p>
 {% if grants %}
 <ul class="grants">
   {% for who, role in grants %}
   <li class="grant-row">
     <span>{{ who }}</span><span class="pill">{{ role }}</span>
-    <form method="post" action="/a/{{ app.id }}/unshare">
+    <form method="post" action="{{ root }}/a/{{ app.id }}/unshare">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="email" value="{{ who }}">
       <button class="button ghost" type="submit">Remove</button>
@@ -44,7 +45,7 @@
 <p>Private: only you can open it.</p>
 {% endif %}
 {% if grants|length < max_grants %}
-<form method="post" action="/a/{{ app.id }}/share" class="share-form">
+<form method="post" action="{{ root }}/a/{{ app.id }}/share" class="share-form">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <div class="field"><label for="email">Google account email</label><input id="email" name="email" type="email" required autocomplete="off"></div>
   <div class="field"><label for="role">Can</label>
@@ -63,7 +64,7 @@
     <td>{{ v.created|time }}</td>
     <td>{% if v.agent %}an agent that calls itself &ldquo;{{ v.agent }}&rdquo;{% else %}an agent{% endif %}</td>
     <td>{{ v.note }}{% if v.steps %} <span class="muted small">({{ v.steps|length }} data change{{ "s" if v.steps|length != 1 }})</span>{% endif %}</td>
-    <td>{% if v.n != app.published %}<a href="/a/{{ app.id }}/restore/{{ v.n }}">Restore</a>{% endif %}</td>
+    <td>{% if v.n != app.published %}<a href="{{ root }}/a/{{ app.id }}/restore/{{ v.n }}">Restore</a>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>
@@ -71,12 +72,12 @@
 <p class="muted small">The last {{ snapshots_kept }} copies of the data are kept, one before each change to its shape.</p>
 
 <h2>Data</h2>
-<form method="post" action="/a/{{ app.id }}/export">
+<form method="post" action="{{ root }}/a/{{ app.id }}/export">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button class="button ghost" type="submit">Export the shared data and yours (JSON)</button>
 </form>
 <p class="muted small">Other people's own data stays theirs and is not in the export.</p>
 
 <h2>Delete</h2>
-<p><a class="button danger outline" href="/a/{{ app.id }}/delete">Delete this app</a></p>
+<p><a class="button danger outline" href="{{ root }}/a/{{ app.id }}/delete">Delete this app</a></p>
 {% endblock %}

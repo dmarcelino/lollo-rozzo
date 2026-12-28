@@ -399,6 +399,7 @@ def test_any_other_sender_is_named_by_its_source(hub_for):
 
 GMAIL_TOKEN = "c3" * 32
 RADAR_TOKEN = "d4" * 32
+MINI_APPS_TOKEN = "e5" * 32
 
 
 @pytest.mark.parametrize(
@@ -416,9 +417,15 @@ RADAR_TOKEN = "d4" * 32
             {"title": "Confirm a monitor", "body": "x", "url": "/news-radar/", "tag": "news-radar-confirm-1"},
             "News Radar: Confirm a monitor",
         ),
+        (
+            "mini-apps",
+            MINI_APPS_TOKEN,
+            {"title": "Access request", "body": "x", "url": "/mini-apps/requests", "tag": "mini-apps-request-abc"},
+            "Mini Apps: Access request",
+        ),
     ],
 )
-def test_gmail_triggers_and_news_radar_are_named(hub_for, source, token, payload, title):
+def test_gmail_triggers_news_radar_and_mini_apps_are_named(hub_for, source, token, payload, title):
     hub = hub_for(tokens={"vault": VAULT_TOKEN, source: token})
     device = hub.enroll(1)
     assert hub.send(payload, token=token).status_code == 202
@@ -438,6 +445,22 @@ def test_news_radar_posing_as_another_sender_is_refused(hub_for, payload):
     hub = hub_for(tokens={"vault": VAULT_TOKEN, "news-radar": RADAR_TOKEN})
     hub.enroll(1)
     assert hub.send(payload, token=RADAR_TOKEN).status_code == 400
+    hub.stop()
+    assert hub.sender.calls == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"title": "Approve", "body": "x", "url": "/vault/r/abc", "tag": "mini-apps-request-abc"},
+        {"title": "Approve", "body": "x", "url": "/mini-apps/requests", "tag": "vault-request"},
+        {"title": "Approve", "body": "x", "url": "/notifications/", "tag": "mini-apps-request-abc"},
+    ],
+)
+def test_mini_apps_posing_as_another_sender_is_refused(hub_for, payload):
+    hub = hub_for(tokens={"vault": VAULT_TOKEN, "mini-apps": MINI_APPS_TOKEN})
+    hub.enroll(1)
+    assert hub.send(payload, token=MINI_APPS_TOKEN).status_code == 400
     hub.stop()
     assert hub.sender.calls == []
 

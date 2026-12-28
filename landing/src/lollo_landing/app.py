@@ -61,11 +61,12 @@ LABELS = {
     "lollo-news-radar": ("News Radar", "What your agents keep an eye on, and when they report"),
     "lollo-code-server": ("Code editor", "Your agents' files in VS Code"),
     "lollo-browser": ("Browser", "Watch, take over and limit what your agents do on the web"),
+    "lollo-mini-apps": ("Mini Apps", "Small apps your agents made for you: who may use them, and who asks to"),
 }
 
 # The profiles whose services send notifications: with any on, lollo-notifications
 # runs and the page links to it (compose/notifications.yml has the same list).
-SENDERS = ("lollo-vault", "lollo-browser", "lollo-gmail-triggers", "lollo-news-radar")
+SENDERS = ("lollo-vault", "lollo-browser", "lollo-gmail-triggers", "lollo-news-radar", "lollo-mini-apps")
 NOTIFICATIONS = "/notifications/"
 
 # The one Home Screen app for the whole lollo host: its id, scope and start page are
@@ -154,8 +155,7 @@ def create_app(settings: Settings, authenticator: Authenticator, agents: AgentLi
             "landing.html",
             email=email,
             features=[f for f in features if not (settings.lists_agents and f.profile == EDITOR)],
-            any_feature=bool(features) or bool(settings.apps_origin),
-            apps=f"{settings.apps_origin}/" if settings.apps_origin else None,
+            any_feature=bool(features),
             notifications=NOTIFICATIONS if notifications else None,
             lists_agents=settings.lists_agents,
             agents=None if listed is None else agent_rows(listed),

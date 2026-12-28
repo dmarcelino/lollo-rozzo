@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 1234 1490" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14" style="--flow-cycle: 5.532s; width: 1234px; height: 1490px; min-width: 0px;" width="1234" height="1490" xmlns="http://www.w3.org/2000/svg"><style>
+<svg viewBox="0 0 1234 1494" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-quality-profile="showcase" data-node-ui="" data-reader-fit="intrinsic-height" data-reader-min-text="7.5" data-reader-primary-text="14" style="--flow-cycle: 5.532s; width: 1234px; height: 1494px; min-width: 0px;" width="1234" height="1494" xmlns="http://www.w3.org/2000/svg"><style>
 /*
 JetBrains Mono variable WOFF2 subsets from Google Fonts service revision v24.
 These fixed bytes are shared by the viewer and its SVG/raster exports.
@@ -601,14 +601,14 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
 }
 @keyframes archify-relay-comet-14 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  1.518% { opacity: var(--flow-peak, 0.9); }
-  7.592% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
-  10.484%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
+  1.872% { opacity: var(--flow-peak, 0.9); }
+  9.359% { stroke-dashoffset: var(--flow-shift, 0px); opacity: var(--flow-peak, 0.9); }
+  12.251%, 100% { stroke-dashoffset: var(--flow-shift, 0px); opacity: 0; }
 }
 @keyframes archify-relay-wake-14 { 
   0% { stroke-dashoffset: var(--flow-len, 0px); opacity: var(--flow-peak, 0.3); animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
-  7.592% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
-  23.861%, 100% { stroke-dashoffset: 0px; opacity: 0; }
+  9.359% { stroke-dashoffset: 0px; opacity: var(--flow-peak, 0.3); }
+  25.628%, 100% { stroke-dashoffset: 0px; opacity: 0; }
 }
 @keyframes archify-relay-comet-15 { 
   0% { stroke-dashoffset: calc(var(--flow-len, 0px) + var(--flow-shift, 0px)); opacity: 0; animation-timing-function: cubic-bezier(0.45, 0.05, 0.35, 1); }
@@ -952,9 +952,9 @@ svg[data-preset="editorial"] { --flow-halo-peak: 0.07; --flow-glow-peak: 0.28; -
 }
 @keyframes archify-relay-node-20 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
-  30.225% { filter: var(--ambient-node-base-filter, none); }
-  32.394%, 37.817% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
-  51.917% { filter: var(--ambient-node-base-filter, none); }
+  31.992% { filter: var(--ambient-node-base-filter, none); }
+  34.162%, 39.584% { filter: var(--ambient-node-base-filter,) drop-shadow(0 0 10px var(--arrow-emphasis)); }
+  53.684% { filter: var(--ambient-node-base-filter, none); }
 }
 @keyframes archify-relay-node-21 { 
   0%, 100% { filter: var(--ambient-node-base-filter, none); }
@@ -1010,7 +1010,7 @@ svg[data-node-ui][data-preset="editorial"] :is([data-graph-role="structural-fram
 svg[data-theme="light"] { --bg: #f4f5f7; --grid: #e9edf2; --canvas-dot: #e2e7ec; --text: #111827; --text-muted: #5b6474; --text-dim: #9aa3b2; --text-faint: #6b7280; --panel: #ffffff; --panel-border: #e5e7eb; --lane-fill: rgba(248, 250, 252, 0.65); --lane-stroke: #cbd5e1; --arrow: #64748b; --arrow-emphasis: #059669; --arrow-security: #b43b57; --arrow-dashed: #6d4fc2; --edge-label: #5b6474; --mask: #ffffff; --frontend-fill: rgba(34, 211, 238, 0.15); --frontend-stroke: #0891b2; --backend-fill: rgba(52, 211, 153, 0.18); --backend-stroke: #059669; --database-fill: rgba(167, 139, 250, 0.2); --database-stroke: #7c3aed; --cloud-fill: rgba(251, 191, 36, 0.18); --cloud-stroke: #d97706; --security-fill: rgba(251, 113, 133, 0.15); --security-stroke: #e11d48; --messagebus-fill: rgba(251, 146, 60, 0.15); --messagebus-stroke: #ea580c; --external-fill: rgba(148, 163, 184, 0.18); --external-stroke: #64748b; --toolbar-bg: rgba(255, 255, 255, 0.92); --toolbar-border: #cbd5e1; --toolbar-text: #334155; --toolbar-hover: #ffffff; --toolbar-menu-bg: #ffffff; --reader-accent: #077f9c; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
 svg[data-theme="dark"] { --bg: #020617; --grid: #1e293b; --canvas-dot: rgba(148, 163, 184, 0.16); --text: #ffffff; --text-muted: #94a3b8; --text-dim: #475569; --text-faint: #7d8da1; --panel: rgba(15, 23, 42, 0.5); --panel-border: #1e293b; --lane-fill: rgba(15, 23, 42, 0.22); --lane-stroke: #334155; --arrow: #94a3b8; --arrow-emphasis: #34d399; --arrow-security: #e28295; --arrow-dashed: #9d8df1; --edge-label: #94a3b8; --mask: #0f172a; --frontend-fill: rgba(8, 51, 68, 0.4); --frontend-stroke: #22d3ee; --backend-fill: rgba(6, 78, 59, 0.4); --backend-stroke: #34d399; --database-fill: rgba(76, 29, 149, 0.4); --database-stroke: #a78bfa; --cloud-fill: rgba(120, 53, 15, 0.3); --cloud-stroke: #fbbf24; --security-fill: rgba(136, 19, 55, 0.4); --security-stroke: #fb7185; --messagebus-fill: rgba(251, 146, 60, 0.3); --messagebus-stroke: #fb923c; --external-fill: rgba(30, 41, 59, 0.5); --external-stroke: #94a3b8; --toolbar-bg: rgba(15, 23, 42, 0.8); --toolbar-border: #334155; --toolbar-text: #e2e8f0; --toolbar-hover: rgba(15, 23, 42, 0.95); --toolbar-menu-bg: #0f172a; --reader-accent: #077f9c; --flow-cycle: ; --flow-halo-peak: ; --flow-glow-peak: ; --flow-tail-peak: ; --flow-head-peak: ; --flow-wake-peak: ; --flow-ripple-peak: ; --flow-peak: ; }
 rect.c-bg-rect { fill: var(--bg); }
-</style><rect x="0" y="0" width="1234" height="1490" class="c-bg-rect"/><metadata id="archify-software-notices">NOTICE
+</style><rect x="0" y="0" width="1234" height="1494" class="c-bg-rect"/><metadata id="archify-software-notices">NOTICE
 Archify
 Copyright (c) 2026 tt-a1i (Archify)
 Copyright (c) 2025 Cocoon AI
@@ -1478,8 +1478,8 @@ opened. The complete license is preserved in
           <path data-edge-from="cloudflared" data-edge-to="gmail" data-edge-key="9" data-composition-points="510,771;560,771" data-composition-crossover="halo" data-composition-independent="true" d="M 510 771 L 560 771" class="a-default" data-animate="edge" style="--step: 9;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:10">
-          <path data-graph-role="automatic-crossover-underlay" d="M 510 891 L 560 891" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="cloudflared" data-edge-to="news-radar" data-edge-key="10" data-composition-points="510,891;560,891" data-composition-crossover="halo" data-composition-independent="true" d="M 510 891 L 560 891" class="a-default" data-animate="edge" style="--step: 10;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 510 876 L 560 876" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="cloudflared" data-edge-to="news-radar" data-edge-key="10" data-composition-points="510,876;560,876" data-composition-crossover="halo" data-composition-independent="true" d="M 510 876 L 560 876" class="a-default" data-animate="edge" style="--step: 10;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:11">
           <path data-graph-role="automatic-crossover-underlay" d="M 510 651 L 560 651" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -1494,8 +1494,8 @@ opened. The complete license is preserved in
           <path data-edge-from="cloudflared" data-edge-to="gate" data-edge-key="13" data-composition-points="510,996;560,996" data-composition-crossover="halo" data-composition-independent="true" d="M 510 996 L 560 996" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:14">
-          <path data-graph-role="automatic-crossover-underlay" d="M 510 1356 L 560 1356" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="cloudflared" data-edge-to="mini-apps" data-edge-label="apps host" data-edge-key="14" data-composition-points="510,1356;560,1356" data-composition-crossover="halo" data-composition-independent="true" d="M 510 1356 L 560 1356" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-graph-role="automatic-crossover-underlay" d="M 457 1402 L 457 1410 Q 457 1418 465 1418 L 568 1418 Q 576 1418 576 1410 L 576 1402" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+          <path data-edge-from="cloudflared" data-edge-to="mini-apps" data-edge-label="apps host; /mini-apps/" data-edge-key="14" data-composition-points="457,1402;457,1418;576,1418;576,1402" data-composition-crossover="halo" data-composition-independent="true" d="M 457 1402 L 457 1410 Q 457 1418 465 1418 L 568 1418 Q 576 1418 576 1410 L 576 1402" class="a-default" data-animate="edge" style="--step: 12;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:15">
           <path data-graph-role="automatic-crossover-underlay" d="M 885.95 202 L 885.95 260" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -1875,8 +1875,8 @@ opened. The complete license is preserved in
         <text x="915" y="1265" class="t-muted" font-size="10.5" text-anchor="middle">letta-home, workspaces</text>
         </g>
 
-        <g id="node-mini-apps" data-node-id="mini-apps" data-node-label="lollo-mini-apps" tabindex="0" role="button" aria-label="Focus lollo-mini-apps, /a/&lt;id&gt;/, mini-apps-data, apps host" aria-pressed="false" data-node-kind="security" data-node-sublabel="/a/&lt;id&gt;/, mini-apps-data" data-node-context="apps host">
-          <title>lollo-mini-apps · /a/&lt;id&gt;/, mini-apps-data · apps host</title>
+        <g id="node-mini-apps" data-node-id="mini-apps" data-node-label="lollo-mini-apps" tabindex="0" role="button" aria-label="Focus lollo-mini-apps, /a/&lt;id&gt;/ :8000, /mini-apps/ :8001, apps host" aria-pressed="false" data-node-kind="security" data-node-sublabel="/a/&lt;id&gt;/ :8000, /mini-apps/ :8001" data-node-context="apps host">
+          <title>lollo-mini-apps · /a/&lt;id&gt;/ :8000, /mini-apps/ :8001 · apps host</title>
           <rect x="560" y="1340" width="170" height="62" rx="8" class="c-mask"/>
           <rect x="560" y="1340" width="170" height="62" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-20;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(566 1346) scale(0.6875)">
@@ -1884,7 +1884,7 @@ opened. The complete license is preserved in
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
           <text data-node-label="" x="645" y="1369" class="t-primary" font-size="13.5" font-weight="600" text-anchor="middle">lollo-mini-apps</text>
-        <text x="645" y="1385" class="t-muted" font-size="10.5" text-anchor="middle">/a/&lt;id&gt;/, mini-apps-data</text>
+        <text x="645" y="1385" class="t-muted" font-size="8.1" text-anchor="middle">/a/&lt;id&gt;/ :8000, /mini-apps/ :8001</text>
         </g>
 
         <!-- Connection labels -->
@@ -1923,9 +1923,9 @@ opened. The complete license is preserved in
 
 
 
-        <g data-edge-from="cloudflared" data-edge-to="mini-apps" data-edge-label="apps host" data-edge-key="14">
-          <rect x="508.4" y="1336" width="53.199999999999996" height="14" rx="3" class="c-mask"/>
-          <text x="535" y="1346" class="t-edge-default" font-size="10" font-weight="500" textLength="49.199999999999996" lengthAdjust="spacingAndGlyphs" text-anchor="middle">apps host</text>
+        <g data-edge-from="cloudflared" data-edge-to="mini-apps" data-edge-label="apps host; /mini-apps/" data-edge-key="14">
+          <rect x="458.7" y="1424" width="115.6" height="14" rx="3" class="c-mask"/>
+          <text x="516.5" y="1434" class="t-edge-default" font-size="10" font-weight="500" textLength="111.6" lengthAdjust="spacingAndGlyphs" text-anchor="middle">apps host; /mini-apps/</text>
         </g>
         <g data-edge-from="bff" data-edge-to="appserver" data-edge-label="one connection" data-edge-key="15">
           <rect x="887.383112582787" y="216" width="77.2" height="14" rx="3" class="c-mask"/>
@@ -2046,30 +2046,30 @@ opened. The complete license is preserved in
 
         <!-- Legend -->
         <g data-legend="">
-          <text x="40" y="1454" class="t-primary" font-size="12" font-weight="650">Legend</text>
-          <g data-legend-semantic-kind="frontend" data-legend-x="40" data-legend-baseline="1474" data-legend-width="93">
-            <rect x="40" y="1465" width="16" height="10" rx="2.5" class="c-frontend" stroke-width="1"/>
-            <text x="62" y="1474" class="t-muted" font-size="10" font-weight="500">Frontend</text>
+          <text x="40" y="1458" class="t-primary" font-size="12" font-weight="650">Legend</text>
+          <g data-legend-semantic-kind="frontend" data-legend-x="40" data-legend-baseline="1478" data-legend-width="93">
+            <rect x="40" y="1469" width="16" height="10" rx="2.5" class="c-frontend" stroke-width="1"/>
+            <text x="62" y="1478" class="t-muted" font-size="10" font-weight="500">Frontend</text>
           </g>
-          <g data-legend-semantic-kind="backend" data-legend-x="155" data-legend-baseline="1474" data-legend-width="87">
-            <rect x="155" y="1465" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
-            <text x="177" y="1474" class="t-muted" font-size="10" font-weight="500">Backend</text>
+          <g data-legend-semantic-kind="backend" data-legend-x="155" data-legend-baseline="1478" data-legend-width="87">
+            <rect x="155" y="1469" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
+            <text x="177" y="1478" class="t-muted" font-size="10" font-weight="500">Backend</text>
           </g>
-          <g data-legend-semantic-kind="database" data-legend-x="264" data-legend-baseline="1474" data-legend-width="93">
-            <rect x="264" y="1465" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
-            <text x="286" y="1474" class="t-muted" font-size="10" font-weight="500">Database</text>
+          <g data-legend-semantic-kind="database" data-legend-x="264" data-legend-baseline="1478" data-legend-width="93">
+            <rect x="264" y="1469" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
+            <text x="286" y="1478" class="t-muted" font-size="10" font-weight="500">Database</text>
           </g>
-          <g data-legend-semantic-kind="cloud" data-legend-x="379" data-legend-baseline="1474" data-legend-width="74">
-            <rect x="379" y="1465" width="16" height="10" rx="2.5" class="c-cloud" stroke-width="1"/>
-            <text x="401" y="1474" class="t-muted" font-size="10" font-weight="500">Cloud</text>
+          <g data-legend-semantic-kind="cloud" data-legend-x="379" data-legend-baseline="1478" data-legend-width="74">
+            <rect x="379" y="1469" width="16" height="10" rx="2.5" class="c-cloud" stroke-width="1"/>
+            <text x="401" y="1478" class="t-muted" font-size="10" font-weight="500">Cloud</text>
           </g>
-          <g data-legend-semantic-kind="security" data-legend-x="475" data-legend-baseline="1474" data-legend-width="93">
-            <rect x="475" y="1465" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
-            <text x="497" y="1474" class="t-muted" font-size="10" font-weight="500">Security</text>
+          <g data-legend-semantic-kind="security" data-legend-x="475" data-legend-baseline="1478" data-legend-width="93">
+            <rect x="475" y="1469" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
+            <text x="497" y="1478" class="t-muted" font-size="10" font-weight="500">Security</text>
           </g>
-          <g data-legend-semantic-kind="external" data-legend-x="590" data-legend-baseline="1474" data-legend-width="93">
-            <rect x="590" y="1465" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
-            <text x="612" y="1474" class="t-muted" font-size="10" font-weight="500">External</text>
+          <g data-legend-semantic-kind="external" data-legend-x="590" data-legend-baseline="1478" data-legend-width="93">
+            <rect x="590" y="1469" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
+            <text x="612" y="1478" class="t-muted" font-size="10" font-weight="500">External</text>
           </g>
         </g>
       </svg>

@@ -67,6 +67,7 @@ case "$method ${path%%\?*}" in
   "GET /accounts/acc1/access/organizations") ok '{"auth_domain":"team.cloudflareaccess.com"}' ;;
   "GET /accounts/acc1/access/identity_providers")
     if [[ -n ${STUB_CF_NO_GOOGLE:-} ]]; then ok '[{"id":"idp-gh","type":"github"}]'
+    elif [[ -n ${STUB_CF_OTP:-} ]]; then ok '[{"id":"idp-gh","type":"github"},{"id":"idp-otp","type":"onetimepin"},{"id":"idp-g","type":"google"}]'
     else ok '[{"id":"idp-gh","type":"github"},{"id":"idp-g","type":"google"}]'; fi ;;
   "GET /zones/zone1/dns_records")
     q=${path#*name.exact=}; q=${q%%&*}

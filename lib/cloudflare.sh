@@ -38,11 +38,15 @@ cf_team() {
   jq -r '.auth_domain // empty | sub("\\.cloudflareaccess\\.com$"; "")' <<<"$r"
 }
 
-# cf_google_idp ACCOUNT -> id of the Google login method (Google Workspace as a fallback)
-cf_google_idp() {
+# cf_login_methods ACCOUNT -> "GOOGLE OTP": the id of the Google login method
+# (Google Workspace as a fallback) and of the one-time PIN login method, each
+# "-" when the account has none. One per account, made in the dashboard: the
+# token only reads them (docs/cloudflare-setup.md, steps 4 and 4.5).
+cf_login_methods() {
   local r
   r=$(cf_api GET "/accounts/$1/access/identity_providers") || return 1
-  jq -r '(map(select(.type == "google")) + map(select(.type == "google-apps")))[0].id // empty' <<<"$r"
+  jq -r '[((map(select(.type == "google")) + map(select(.type == "google-apps")))[0].id // "-"),
+    (map(select(.type == "onetimepin"))[0].id // "-")] | join(" ")' <<<"$r"
 }
 
 # cf_dns_name_taken ZONE HOST -> success when any record with that exact name exists
@@ -69,43 +73,49 @@ cf_policy_update() {
   cf_api PUT "/accounts/$1/access/policies/$2" "$(cf_policy_body "$3" "$4")" >/dev/null
 }
 
-# cf_open_policy_body NAME IDP -> the apps host's policy: anyone who signs in
-# with the Google login method IDP. Mini Apps decides per app who may view,
-# edit or own it (mini-apps/README.md); this host opens nothing else, since
-# every other service refuses its audience.
+# cf_open_policy_body NAME IDPS -> the apps host's policy: anyone who signs in
+# with one of the login methods IDPS, comma-separated (Google, and the one-time
+# PIN when the account has it: apps_login_methods). Each is an include rule, any
+# one of which admits; require rules must all match, so a second one would lock
+# everyone out. Mini Apps decides per app who may view, edit or own it
+# (mini-apps/README.md); this host opens nothing else, since every other
+# service refuses its audience.
 cf_open_policy_body() {
-  jq -cn --arg name "$1" --arg idp "$2" \
-    '{name: $name, decision: "allow", include: [{everyone: {}}], require: [{login_method: {id: $idp}}]}'
+  jq -cn --arg name "$1" --arg idps "$2" \
+    '{name: $name, decision: "allow", include: [$idps | split(",")[] | {login_method: {id: .}}]}'
 }
 
-# cf_open_policy_create ACCOUNT NAME IDP -> policy id
+# cf_open_policy_create ACCOUNT NAME IDPS -> policy id
 cf_open_policy_create() {
   local r
   r=$(cf_api POST "/accounts/$1/access/policies" "$(cf_open_policy_body "$2" "$3")") || return 1
   jq -r '.id' <<<"$r"
 }
 
-# cf_open_policy_update ACCOUNT POLICY_ID NAME IDP
+# cf_open_policy_update ACCOUNT POLICY_ID NAME IDPS
 cf_open_policy_update() {
   cf_api PUT "/accounts/$1/access/policies/$2" "$(cf_open_policy_body "$3" "$4")" >/dev/null
 }
 
-# cf_app_body NAME HOST IDP SESSION_DURATION POLICY_ID -> the stack's Access application as
+# cf_app_body NAME HOST IDPS SESSION_DURATION POLICY_ID -> the stack's Access application as
 # lolloctl defines it; each stack has two, Lettuce's and the lollo's, with the same policy,
 # and with lollo-mini-apps a third, the apps host's, with its open policy (cf_open_policy_body).
 # Its cookie is HttpOnly, so no script on the host (Lettuce, the lollo pages, the code
 # editor) can read the person's Access token and hand it to an agent, and SameSite=Lax. Cloudflare's docs disagree on the defaults, so both are explicit.
+# IDPS is the login methods, comma-separated: Google alone for Lettuce's and the
+# lollo's, which then send people straight to it; the apps host may add the
+# one-time PIN, and then Access lets people choose.
 cf_app_body() {
-  jq -cn --arg name "$1" --arg host "$2" --arg idp "$3" --arg dur "$4" --arg pol "$5" '{
+  jq -cn --arg name "$1" --arg host "$2" --arg idp "$3" --arg dur "$4" --arg pol "$5" '($idp | split(",")) as $idps | {
     type: "self_hosted", name: $name, domain: $host,
     destinations: [{type: "public", uri: $host}],
-    allowed_idps: [$idp], auto_redirect_to_identity: true,
+    allowed_idps: $idps, auto_redirect_to_identity: ($idps | length == 1),
     session_duration: $dur, app_launcher_visible: false,
     http_only_cookie_attribute: true, same_site_cookie_attribute: "lax",
     policies: [{id: $pol, precedence: 1}]}'
 }
 
-# cf_app_create ACCOUNT NAME HOST IDP SESSION_DURATION POLICY_ID -> "app_id aud"
+# cf_app_create ACCOUNT NAME HOST IDPS SESSION_DURATION POLICY_ID -> "app_id aud"
 cf_app_create() {
   local r
   r=$(cf_api POST "/accounts/$1/access/apps" "$(cf_app_body "${@:2}")") || return 1
@@ -143,6 +153,8 @@ PROFILE_ROUTES=(
   'lollo-news-radar ^/news-radar(/|$) http://lollo-news-radar:8000'
   'lollo-code-server ^/code-server(/|$) http://lollo-code-server:8000'
   'lollo-browser ^/browser(/|$) http://lollo-browser:8000'
+  # Mini Apps' owner pages, from its second listener (the apps run on the apps host).
+  'lollo-mini-apps ^/mini-apps(/|$) http://lollo-mini-apps:8001'
 )
 # The landing page and its assets (any file under /assets/), served by the landing
 # service (compose/landing.yml) whenever a lollo page profile is on. Its /executor/v1/

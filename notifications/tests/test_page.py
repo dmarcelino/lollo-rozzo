@@ -38,6 +38,8 @@ def test_the_page_lists_the_persons_own_devices_only(hub):
     assert html.index(device_id(laptop)) < html.index(device_id(phone))
     assert "device-1" not in html and "BKey1" not in html
     assert f"Signed in as {EMAIL}" in html
+    # The whole body is in Cloudflare's email_off region, so the address is not obfuscated.
+    assert html.index("<!--email_off-->") < html.index(f"Signed in as {EMAIL}") < html.index("<!--/email_off-->")
 
 
 def test_with_no_device_the_page_says_so(hub):

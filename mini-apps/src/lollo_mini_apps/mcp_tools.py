@@ -1,7 +1,7 @@
 """The MCP tools agents get (mini-apps/agent-tools): create an app, save a
 version, read an app's code, list apps and versions. None reads app data or
-grants, and none publishes, restores, shares or deletes: those are the
-person's, on the app's page."""
+grants or access requests, and none publishes, restores, shares, deletes or
+answers a request: those are the person's, on the app's page on the lollo host."""
 
 from __future__ import annotations
 
@@ -19,8 +19,9 @@ INSTRUCTIONS = (
     "before creating or changing one: it has the file format, the lollo SDK for data, the libraries and the "
     "migration steps. An app is one HTML file run in a sandbox that blocks fetch, CDNs and external files (never "
     "promise the person it has no network: browsers leave a few channels open); its data goes through the SDK "
-    "only. You never see an app's data, and only the person publishes, shares, restores or deletes an app, on its "
-    "page: give them the URL from the result."
+    "only. You never see an app's data, and only the person publishes, shares, restores or deletes an app, or "
+    "answers access requests, on its page: give them the url (where the app opens) or manage_url (its page) from "
+    "the result."
 )
 
 

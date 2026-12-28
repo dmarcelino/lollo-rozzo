@@ -3,7 +3,7 @@
 <h1>Lollo Rozzo</h1>
 <p class="muted">Extras that run next to your Lettuce, each with its own page.</p>
 {% if any_feature %}
-{% if features or apps %}
+{% if features %}
 <ul class="menu-list">
   {% for f in features %}
   <li>
@@ -15,16 +15,6 @@
     </a>
   </li>
   {% endfor %}
-  {% if apps %}
-  <li>
-    <a class="menu-row" href="{{ apps }}">
-      <span class="menu-row-text">
-        <span class="menu-row-title">Mini Apps</span>
-        <span class="menu-row-desc">Small apps your agents made for you, on their own site</span>
-      </span>
-    </a>
-  </li>
-  {% endif %}
   {% if notifications %}
   <li>
     <a class="menu-row" href="{{ notifications }}">
