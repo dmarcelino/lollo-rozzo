@@ -66,8 +66,8 @@ Lettuce's and the lollo's applications share the stack's Access policy, so `loll
 | `mini-apps-data` | `lollo-mini-apps` | apps, versions, their data, sharing, access requests and data copies; `backup` copies it read-only, `restore` puts it back |
 | `browser-data` | `lollo-browser` | kept sign-ins (per site), settings, hand-offs, audit log; never backed up, so sign-ins and settings are made again after a restore |
 | `notifications-data` | `lollo-notifications` | every device's push subscription for the lollo's notifications; `backup` copies it read-only, `restore` puts it back |
-| `pipelock-data` | `lollo-pipelock` | the agents' pipelock's receipt signing key and receipts; `backup` and `receipts` read it read-only, `restore` puts it back |
-| `browser-pipelock-data` | `lollo-browser-pipelock` | the browser's pipelock's receipt signing key and receipts; `backup` and `receipts --browser` read it read-only, `restore` puts it back |
+| `pipelock-data` | `lollo-pipelock` | the agents' pipelock's receipt signing key and receipts; `backup` and `receipts` read it read-only, `receipts --prune` removes old sessions, `restore` puts it back |
+| `browser-pipelock-data` | `lollo-browser-pipelock` | the browser's pipelock's receipt signing key and receipts; `backup` and `receipts --browser` read it read-only, `receipts --browser --prune` removes old sessions, `restore` puts it back |
 | `google-creds`, `google-policy` | `bff`, `google-mcp`, `lollo-gmail-triggers` (read-only) | upstream's; never the app-server; `backup --with-google` copies them read-only, `restore` puts them back |
 | `bff-data`, `bff-auth` | `bff` | upstream's |
 | `code-server-data` | the editor | its settings and state |

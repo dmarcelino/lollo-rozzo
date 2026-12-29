@@ -229,6 +229,42 @@ case $args in
     [[ ! -f $STUB_ROOT/scan-out ]] || cat "$STUB_ROOT/scan-out"
     exit "${STUB_SCAN_RC:-0}"
     ;;
+  # A pipelock container of `receipts`, once a test built $STUB_ROOT/pipelock-data
+  # (helper pl_session): lolloctl's own scripts run for real, by the host's sh, with
+  # /data there. The n-th verify-receipt answers verify-<n>, or the last one there
+  # is, and fails when that says "failed"; without any it succeeds. STUB_RECEIPTS_FAIL
+  # is the action of RECEIPTS_CHANGE that fails, before it does anything.
+  " run "*" lolloctl.receipts="*)
+    data=$STUB_ROOT/pipelock-data
+    if [[ ! -d $data ]]; then
+      : # answered as any other run, below
+    elif [[ $args == *" verify-receipt "* ]]; then
+      n=$(($(cat "$STUB_ROOT/verifications" 2>/dev/null || echo 0) + 1))
+      echo "$n" >"$STUB_ROOT/verifications"
+      while ((n > 0)) && [[ ! -f $STUB_ROOT/verify-$n ]]; do n=$((n - 1)); done
+      ((n > 0)) || { echo "CHAIN VALID"; exit 0; }
+      cat "$STUB_ROOT/verify-$n"
+      ! grep -qi failed "$STUB_ROOT/verify-$n"
+      exit
+    else
+      script="" sargs=() prev=""
+      for a in "$@"; do
+        if [[ -n $script ]]; then
+          [[ $a != /data ]] || a=$data
+          sargs+=("$a")
+        elif [[ $prev == -c ]]; then
+          script=${a//\/data/$data}
+        fi
+        prev=$a
+      done
+      [[ -z ${STUB_RECEIPTS_FAIL:-} || ${sargs[2]:-} != "$STUB_RECEIPTS_FAIL" ]] || exit 1
+      sh -c "$script" "${sargs[@]}" | sed "s#$data#/data#g"
+      rc=${PIPESTATUS[0]}
+      # As a docker that takes a Ctrl-C itself and still ends well.
+      [[ -z ${STUB_RECEIPTS_INT:-} || ${sargs[2]:-} != "$STUB_RECEIPTS_INT" ]] || kill -INT "$PPID"
+      exit "$rc"
+    fi
+    ;;&
   " run "*)
     # Values passed by name (`-e NAME`) go to run-env.log, so tests can tell them
     # from argv, which is all calls.log sees.

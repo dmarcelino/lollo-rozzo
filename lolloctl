@@ -75,6 +75,9 @@ Operation (<target> is a stack name or "all")
   receipts <name> [--browser]   verify the agents' pipelock's signed receipts (--browser: the browser's pipelock's)
            [<file.html>]        and list its sessions, or write one session's report (default: the newest)
            [<session>]          to <file.html>
+  receipts <name> [--browser] --prune <days> [--dry-run|--yes]
+                                remove the sessions that ended more than <days> days ago, whole and oldest first,
+                                once the rest is known to verify (--dry-run: only show them; --yes: do not ask)
 EOF
 }
 
@@ -3386,7 +3389,7 @@ BACKUP_PLATFORM_FILE=
 # backup_stack NAME -> one backup of the stack into $dest/NAME. Run in a subshell:
 # the lock it takes is released, and its platform file removed, when that exits.
 backup_stack() {
-  local name=$1 f state dir ts prev s p e v only lock choice="" mounts=() excludes=() stale=()
+  local name=$1 f state dir ts prev s p e v only lock moves choice="" mounts=() excludes=() stale=()
   f=$(stack_env "$name")
   state=$(env_get "$f" LETTA_STATE_DIR)
   [[ -d $state ]] || die "$name: no state directory at $state"
@@ -3452,6 +3455,13 @@ backup_stack() {
   audit_summary "$name"
   if stack_running "$name"; then
     choice=$(backup_choice "$name")
+  fi
+  # A removal of old receipts moves sessions for a moment (receipts_lock_moves);
+  # it is over in minutes, so wait for it rather than miss a backup.
+  exec {moves}>"$(stack_dir "$name")/.receipts-moves.lock"
+  if ! flock -sn "$moves"; then
+    info "$name: waiting for a removal of old receipts to finish"
+    flock -s -w 600 "$moves" || die "$name: a removal of old receipts is still running; run the backup again when it is done"
   fi
   (
     if [[ $choice == pause ]]; then
@@ -3542,57 +3552,389 @@ cmd_backup() {
 PIPELOCK_IMAGE=
 PIPELOCK_KEY_PUB=/data/keys/receipt-signing.json.pub
 PIPELOCK_RUN=()
+# The volume pipelock_setup's containers mount, and what receipts_list and
+# receipts_check found on it.
+RECEIPTS_DATA="" RECEIPT_SESSIONS="" RECEIPTS_PRUNING="" RECEIPTS_PRUNED=""
+RECEIPTS_REPORT="" RECEIPTS_CRASHED=() RECEIPTS_UNSEALED=""
+RECEIPTS_MOVES=""
 
 # pipelock_setup NAME -> sets PIPELOCK_RUN to the `docker run` options of
-# pipelock_run: no network, no capabilities, the volume read-only, and the
-# image's Compose labels emptied (compose_label_mask), so Compose and
-# stale_services don't take its containers for the stack's pipelock
+# pipelock_run and pipelock_change, but for the volume: no network, no
+# capabilities, and the image's Compose labels emptied (compose_label_mask), so
+# Compose and stale_services don't take its containers for the stack's pipelock
 pipelock_setup() {
   local name=$1 config mask
   config=$(host_docker image inspect "$PIPELOCK_IMAGE" --format '{{json .Config}}') ||
     die "$name: no $PIPELOCK_IMAGE image; run lolloctl up $name with the lollo-pipelock profile"
   mapfile -t mask < <(compose_label_mask "$config")
   PIPELOCK_RUN=(--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges
-    "${mask[@]}" --label "lolloctl.receipts=$name" -v "$(receipts_volume "$name"):/data:ro")
+    "${mask[@]}" --label "lolloctl.receipts=$name")
+  RECEIPTS_DATA=$(receipts_volume "$name")
 }
 
 # pipelock_run ENTRYPOINT ARGS... -> a one-off container of the pipelock image
-# (after pipelock_setup)
+# (after pipelock_setup), the volume read-only
 pipelock_run() {
   local entry=$1
   shift
-  host_docker run "${PIPELOCK_RUN[@]}" --entrypoint "$entry" "$PIPELOCK_IMAGE" "$@"
+  host_docker run "${PIPELOCK_RUN[@]}" -v "$RECEIPTS_DATA:/data:ro" --entrypoint "$entry" "$PIPELOCK_IMAGE" "$@"
 }
 
-# receipts_verify NAME -> verifies every receipt and prints pipelock's report.
+# Run by sh in pipelock_change's container as: sh -c "$RECEIPTS_CHANGE" sh DATA
+# ACTION [SESSION...], the only thing that ever changes a pipelock's records:
+#   set-aside  moves each SESSION whole (its evidence files, its link to the
+#              next session, its lock and its ael/<run> folder) to pruning/
+#   put-back   moves what is in pruning/ back
+#   delete     renames pruning/ to pruned/, then deletes it
+#   recover    after an interrupted run: finishes deleting pruned/, puts
+#              pruning/ back
+# All on one volume, so each move is a rename, and the folder's name says what
+# an interrupted run was doing. The container could reach the signing key too,
+# so names are held to pipelock's own form before anything moves, and nothing
+# is ever overwritten.
+# shellcheck disable=SC2016 # expanded by sh in the container
+RECEIPTS_CHANGE='set -eu
+LC_ALL=C
+export LC_ALL
+umask 077
+cd "$1"
+action=$2
+shift 2
+stop() { echo "$*" >&2; exit 2; }
+hex32() { case $1 in *[!0-9a-f]*) return 1 ;; esac; [ "${#1}" -eq 32 ]; }
+# run_of SESSION -> its ael folder: the run_nonce of its first line; nothing
+# when a crash left no whole first line
+run_of() {
+  [ -e "evidence/evidence-$1-0.jsonl" ] || return 0
+  head -n 1 "evidence/evidence-$1-0.jsonl" | sed -n "s/^[^}]*\"run_nonce\":\"\([^\"]*\)\".*/\1/p"
+}
+# back FROM TO -> moves FROM to TO; when TO is there already (a backup taken
+# during a removal can hold both), FROM goes only if it is the same
+back() {
+  if [ ! -e "$2" ]; then mv "$1" "$2"; return; fi
+  diff -r "$1" "$2" >/dev/null 2>&1 || stop "$2 exists and is not the same as $1"
+  rm -rf "$1"
+}
+put_back() {
+  [ -d pruning ] || return 0
+  if [ -d pruning/ael ]; then
+    mkdir -p evidence/ael
+    for f in pruning/ael/*; do [ ! -e "$f" ] || back "$f" "evidence/ael/${f##*/}"; done
+    rmdir pruning/ael
+  fi
+  for f in pruning/*; do [ ! -e "$f" ] || back "$f" "evidence/${f##*/}"; done
+  rmdir pruning
+}
+case $action in
+  set-aside)
+    [ ! -e pruning ] && [ ! -e pruned ] || stop "an earlier removal is not finished"
+    for s; do
+      r=${s#proxy.run.}
+      [ "$s" = "proxy.run.$r" ] && hex32 "$r" || stop "not a session: $s"
+      r=$(run_of "$s")
+      [ -z "$r" ] || hex32 "$r" || stop "$s: its run is not 32 hex digits"
+    done
+    mkdir -p pruning/ael
+    for s; do
+      r=$(run_of "$s")
+      if [ -n "$r" ] && [ -d "evidence/ael/$r" ]; then mv "evidence/ael/$r" pruning/ael/; fi
+      for f in "evidence/evidence-$s"-*.jsonl "evidence/chain-link-$s.json" "evidence/writer-$s.lock"; do
+        [ ! -e "$f" ] || mv "$f" pruning/
+      done
+    done
+    ;;
+  put-back) put_back ;;
+  delete)
+    mv pruning pruned
+    sync
+    rm -rf pruned
+    ;;
+  recover)
+    rm -rf pruned
+    put_back
+    ;;
+  *) stop "unknown action $action" ;;
+esac'
+
+# pipelock_change ACTION [SESSION...] -> RECEIPTS_CHANGE in the same container
+# as pipelock_run's, but with the volume writable (after pipelock_setup)
+pipelock_change() {
+  host_docker run "${PIPELOCK_RUN[@]}" -v "$RECEIPTS_DATA:/data" --entrypoint sh "$PIPELOCK_IMAGE" \
+    -c "$RECEIPTS_CHANGE" sh /data "$@"
+}
+
+# receipts_crashes -> reads RECEIPTS_REPORT, pipelock's report of a
+# verification that failed. When crashes explain all of it, sets
+# RECEIPTS_CRASHED to the sessions they cut off and RECEIPTS_UNSEALED to the
+# newest session when it ends in a torn line that pipelock has not sealed yet
+# (it has not started since), and succeeds. Every finding must be one of a
+# pair: a torn last line in session A, and the next session's seal
+# (attested_discontinuity) for A, the same file and position; and the sessions
+# listed as failed must be exactly those A's. Anything else, an unknown line
+# included, is damage. The wording is the pinned pipelock's:
+# tests/run-pipelock.sh holds it.
+receipts_crashes() {
+  local id='proxy\.run\.[0-9a-f]{32}' line s listed="" count="" chains="" alone="" found=0
+  local -A torn=() sealed=()
+  RECEIPTS_CRASHED=() RECEIPTS_UNSEALED=""
+  while IFS= read -r line; do
+    if [[ $line =~ ^\ \ -\ corrupt_chain:\ ($id):\ reading\ (evidence-($id)-[0-9]+\.jsonl):\ reading\ evidence\ file:\ torn\ JSONL\ tail:\ /data/evidence/(evidence-$id-[0-9]+\.jsonl)\ at\ byte\ ([0-9]+)\ \(last\ complete\ boundary\ ([0-9]+)\)$ ]]; then
+      s=${BASH_REMATCH[1]}
+      [[ ${BASH_REMATCH[3]} == "$s" && ${BASH_REMATCH[4]} == "${BASH_REMATCH[2]}" &&
+        ${BASH_REMATCH[5]} == "${BASH_REMATCH[6]}" && -z ${torn[$s]:-} ]] || return 1
+      torn[$s]="${BASH_REMATCH[2]} ${BASH_REMATCH[5]}"
+    elif [[ $line =~ ^\ \ -\ attested_discontinuity:\ $id:\ linked\ across\ attested\ discontinuity\ from\ ($id):\ shard\ (evidence-$id-[0-9]+\.jsonl)\ byte\ ([0-9]+)\;\ evidence\ remains\ damaged$ ]]; then
+      s=${BASH_REMATCH[1]}
+      [[ -z ${sealed[$s]:-} ]] || return 1
+      sealed[$s]="${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"
+    elif [[ $line =~ ^RESTART\ CONTINUITY\ FAILED:.*\ ([0-9]+)\ chain\(s\),.*\ ([0-9]+)\ link\ finding\(s\)$ ]]; then
+      [[ -z $count ]] || return 1
+      chains=${BASH_REMATCH[1]} count=${BASH_REMATCH[2]}
+      continue
+    elif [[ $line == "reading recorder session: "* ]]; then
+      [[ -z $alone ]] || return 1
+      alone=${line#reading recorder session: }
+      continue
+    elif [[ $line =~ ^whole-recorder\ verification\ failed\ for\ [0-9]+\ of\ [0-9]+\ chain\(s\):\ (.+)$ ]]; then
+      [[ -z $listed ]] || return 1
+      listed=${BASH_REMATCH[1]}
+      continue
+    elif [[ $line == "  - "* || $line == "RECORDER CHANGED"* || $line == "RESTART CONTINUITY INCOMPLETE"* || $line == "CHAIN BROKEN"* ]]; then
+      return 1
+    else
+      continue
+    fi
+    found=$((found + 1))
+  done <<<"$RECEIPTS_REPORT"
+  ((${#torn[@]} > 0)) && [[ $count == "$found" ]] || return 1
+  # Of a single session pipelock gives the error itself, not a list of one.
+  if [[ $chains == 1 && -z $listed && $found == 1 ]]; then
+    s=${!torn[*]}
+    [[ $'\n'$RECEIPTS_REPORT$'\n' == *$'\n'"  - corrupt_chain: $s: $alone"$'\n'* ]] || return 1
+    listed=$s
+  fi
+  [[ $(tr -d ' ' <<<"$listed" | tr ',' '\n' | sort) == "$(printf '%s\n' "${!torn[@]}" | sort)" ]] || return 1
+  for s in "${!sealed[@]}"; do
+    [[ ${torn[$s]:-} == "${sealed[$s]}" ]] || return 1
+  done
+  for s in "${!torn[@]}"; do
+    if [[ -n ${sealed[$s]:-} ]]; then
+      RECEIPTS_CRASHED+=("$s")
+    elif [[ -z $RECEIPTS_UNSEALED && $s == "$(head -n 1 <<<"$RECEIPT_SESSIONS" | cut -d' ' -f2)" ]]; then
+      RECEIPTS_UNSEALED=$s
+    else
+      return 1
+    fi
+  done
+}
+
+# receipts_check -> verifies every receipt (after receipts_list): pipelock's
+# report in RECEIPTS_REPORT, the sessions a crash cut off in RECEIPTS_CRASHED;
+# fails on any other damage, a crash pipelock has not sealed yet included
+# (RECEIPTS_UNSEALED).
 # A run pipelock has not sealed yet (it is running, or was killed) has no
 # proven end, so --allow-prefix accepts a valid prefix; the report still
 # labels it VALID PREFIX, END UNPROVEN.
 # pipelock refuses a file that changes while it reads it, which a running
 # pipelock does with every request, so a failure is retried twice.
-receipts_verify() {
-  local name=$1 out i
+receipts_check() {
+  local i
+  RECEIPTS_CRASHED=() RECEIPTS_UNSEALED=""
   for i in 1 2 3; do
     ((i == 1)) || sleep 1
-    if out=$(pipelock_run pipelock verify-receipt --whole-recorder --chain /data/evidence --key "$PIPELOCK_KEY_PUB" --allow-prefix 2>&1); then
-      printf '%s\n' "$out"
+    if RECEIPTS_REPORT=$(pipelock_run pipelock verify-receipt --whole-recorder --chain /data/evidence --key "$PIPELOCK_KEY_PUB" --allow-prefix 2>&1); then
+      RECEIPTS_CRASHED=() RECEIPTS_UNSEALED=""
       return 0
     fi
+    if receipts_crashes && [[ -z $RECEIPTS_UNSEALED ]]; then return 0; fi
   done
-  printf '%s\n' "$out" >&2
-  if compose "$name" ps --status running --services | grep -qx "$RECEIPTS_SVC"; then
-    die "$name: the receipts do not verify, but pipelock is running and may have written to them during each check; retry when the stack is quiet, or after: lolloctl down $name"
-  fi
-  die "$name: the receipts do not verify"
+  # A half-read report is not a crash.
+  receipts_crashes || RECEIPTS_CRASHED=() RECEIPTS_UNSEALED=""
+  return 1
 }
 
-# receipt_sessions NAME -> "<epoch> <session>" per pipelock run, newest first.
-# Each start of the proxy is a session, written as evidence-<session>-<n>.jsonl.
-receipt_sessions() {
+# receipts_failed NAME -> why receipts_check failed, for the message
+receipts_failed() {
+  if compose "$1" ps --status running --services | grep -qx "$RECEIPTS_SVC"; then
+    printf 'the receipts do not verify, but pipelock is running and may have written to them during each check; retry when the stack is quiet, or after: lolloctl down %s' "$1"
+  elif [[ -n $RECEIPTS_UNSEALED ]]; then
+    printf 'the receipts do not verify yet: the newest session, %s, ends in a half-written line, as after a crash, and pipelock has not started since to seal it; run lolloctl up %s, then try again' "$RECEIPTS_UNSEALED" "$1"
+  else
+    printf 'the receipts do not verify'
+  fi
+}
+
+# receipts_say_crashes NAME -> names each session a crash cut off, with the
+# time of its last write, and what its seal does and does not show
+receipts_say_crashes() {
+  local t s
+  ((${#RECEIPTS_CRASHED[@]})) || return 0
+  while read -r t s; do
+    [[ " ${RECEIPTS_CRASHED[*]} " == *" $s "* ]] || continue
+    info "$1: a crash cut off session $s at $(date -d "@$t" '+%F %T'): its last line is incomplete, and whatever pipelock was writing then is lost"
+  done <<<"$RECEIPT_SESSIONS"
+  info "$1: pipelock sealed what the crash left when it started again: the seal shows that the file has not changed since then, not that the crash was an accident"
+  info "$1: everything else verifies"
+}
+
+# receipts_verify NAME -> verifies every receipt and prints pipelock's report,
+# and any session a crash cut off, which is no failure: a crash is a fact about
+# the past that no later run can mend. Dies on any other damage.
+receipts_verify() {
+  if ! receipts_check; then
+    printf '%s\n' "$RECEIPTS_REPORT" >&2
+    die "$1: $(receipts_failed "$1")"
+  fi
+  printf '%s\n' "$RECEIPTS_REPORT"
+  receipts_say_crashes "$1"
+}
+
+# receipts_list NAME -> sets RECEIPT_SESSIONS to "<epoch> <session>" per
+# pipelock run, newest first (each start of the proxy is a session, written as
+# evidence-<session>-<n>.jsonl; the epoch is its last write), and
+# RECEIPTS_PRUNING and RECEIPTS_PRUNED to how many sessions an interrupted
+# removal left in each folder (RECEIPTS_CHANGE), empty when there is none
+receipts_list() {
+  local out
   # shellcheck disable=SC2016 # expanded by sh in the container
-  pipelock_run sh -c 'for f in /data/evidence/evidence-*.jsonl; do [ -e "$f" ] && stat -c "%Y %n" "$f"; done; true' |
-    sed -E 's#^([0-9]+) /data/evidence/evidence-(.*)-[0-9]+\.jsonl$#\1 \2#' |
-    sort -rn | awk '!seen[$2]++'
+  out=$(pipelock_run sh -c 'cd /data || exit 1
+for f in /data/evidence/evidence-*.jsonl; do [ -e "$f" ] && stat -c "%Y %n" "$f"; done
+for d in pruning pruned; do
+  [ ! -d "$d" ] || echo "$d $(ls "$d" | sed -n "s/^evidence-\(.*\)-[0-9]*\.jsonl\$/\1/p" | sort -u | wc -l)"
+done') || die "$1: could not list the receipts"
+  RECEIPT_SESSIONS=$(sed -nE 's#^([0-9]+) /data/evidence/evidence-(.*)-[0-9]+\.jsonl$#\1 \2#p' <<<"$out" |
+    sort -rn | awk '!seen[$2]++')
+  RECEIPTS_PRUNING=$(awk '$1 == "pruning" { print $2 }' <<<"$out")
+  RECEIPTS_PRUNED=$(awk '$1 == "pruned" { print $2 }' <<<"$out")
+}
+
+# receipts_say_aside NAME -> says when a removal left sessions set aside
+receipts_say_aside() {
+  local again="lolloctl receipts $1"
+  [[ $RECEIPTS_VOL == pipelock-data ]] || again+=" --browser"
+  again+=" --prune <days>"
+  [[ -z $RECEIPTS_PRUNING ]] ||
+    warn "$1: $RECEIPTS_PRUNING session(s) are set aside by a removal that was interrupted (or is running now), so they are missing below; the next '$again' puts them back first"
+  [[ -z $RECEIPTS_PRUNED ]] ||
+    warn "$1: a removal was interrupted (or is running now) while it deleted sessions it had set aside; the next '$again' finishes that"
+}
+
+# receipts_details SESSION... -> "<session> <KiB on disk> <time of its first
+# entry, or ->" per session. Its script runs in pipelock_run's container.
+# shellcheck disable=SC2016 # expanded by sh in the container
+RECEIPTS_DETAILS='cd "$1/evidence" || exit 1
+shift
+for s; do
+  first=$(head -n 1 "evidence-$s-0.jsonl" 2>/dev/null)
+  run=$(printf "%s\n" "$first" | sed -n "s/^[^}]*\"run_nonce\":\"\([0-9a-f]*\)\".*/\1/p")
+  at=$(printf "%s\n" "$first" | sed -n "s/^{\"v\":[0-9]*,\"seq\":0,\"ts\":\"\([0-9T:-]*\)[^\"]*Z\".*/\1Z/p")
+  kib=$(du -ck "evidence-$s"-*.jsonl "chain-link-$s.json" "writer-$s.lock" "ael/${run:--}" 2>/dev/null | tail -n 1 | cut -f 1)
+  echo "$s ${kib:-0} ${at:--}"
+done'
+receipts_details() { pipelock_run sh -c "$RECEIPTS_DETAILS" sh /data "$@"; }
+
+# kib_text KIB -> a size to read
+kib_text() {
+  awk -v k="$1" 'BEGIN { if (k < 1024) printf "%d KB", k; else if (k < 1048576) printf "%.1f MB", k / 1024; else printf "%.1f GB", k / 1048576 }'
+}
+
+# receipts_prune NAME DAYS MODE -> removes the sessions that ended more than
+# DAYS days ago (MODE: ask, yes, or dry to only show them). Always whole
+# sessions, never the newest, which the next start of pipelock links to.
+# Order: verify everything, set the old sessions aside, verify the rest, and
+# only then delete; so stopping it at any moment loses no session that stays,
+# and the next run puts back or finishes what this one left. It works under a
+# running pipelock, which writes only to the newest session.
+receipts_prune() {
+  local name=$1 days=$2 mode=$3 lock cutoff newest t s answer details from kib rest restkib out
+  local -a old=() keep=()
+  [[ $mode != ask ]] || stdin_is_terminal ||
+    die "not a terminal; run with --yes to remove the sessions, or --dry-run to only show them"
+  if [[ $mode != dry ]]; then
+    command -v flock >/dev/null || die "flock is required but not installed (util-linux)"
+    exec {lock}>"$(stack_dir "$name")/.receipts.lock"
+    flock -n "$lock" || die "$name: another removal of $name's receipts, or a restore, is running"
+  fi
+  receipts_list "$name"
+  if [[ $mode == dry ]]; then
+    receipts_say_aside "$name"
+  elif [[ -n $RECEIPTS_PRUNING || -n $RECEIPTS_PRUNED ]]; then
+    receipts_lock_moves "$name"
+    pipelock_change recover || die "$name: could not finish an earlier removal that was interrupted; nothing else was changed"
+    [[ -z $RECEIPTS_PRUNING ]] || info "$name: put back $RECEIPTS_PRUNING session(s) that an interrupted removal had set aside"
+    [[ -z $RECEIPTS_PRUNED ]] || info "$name: finished an earlier removal that was interrupted while deleting"
+    # Not held while it asks: a nightly backup would wait for the answer.
+    exec {RECEIPTS_MOVES}>&-
+    receipts_list "$name"
+  fi
+  [[ -n $RECEIPT_SESSIONS ]] || die "$name: pipelock has written no receipts yet"
+
+  cutoff=$(($(date +%s) - days * 86400))
+  newest=$(head -n 1 <<<"$RECEIPT_SESSIONS" | cut -d' ' -f2)
+  while read -r t s; do
+    if [[ $s != "$newest" ]] && ((t < cutoff)); then
+      old=("$t $s" "${old[@]}")
+    else
+      keep=("$t $s" "${keep[@]}")
+    fi
+  done <<<"$RECEIPT_SESSIONS"
+  if ((${#old[@]} == 0)); then
+    info "$name: no session ended more than $days day(s) ago (the newest one always stays); nothing to remove"
+    return 0
+  fi
+
+  if ! receipts_check; then
+    printf '%s\n' "$RECEIPTS_REPORT" >&2
+    die "$name: $(receipts_failed "$name"); nothing was removed. Find out why before you remove anything"
+  fi
+  receipts_say_crashes "$name"
+
+  details=$(receipts_details "${old[@]#* }" "${keep[@]#* }") || die "$name: could not read the sessions' sizes; nothing was removed"
+  kib=$(printf '%s\n' "${old[@]#* }" | awk 'NR == FNR { o[$1]; next } $1 in o { k += $2 } END { print k + 0 }' - <(printf '%s\n' "$details"))
+  restkib=$(printf '%s\n' "${old[@]#* }" | awk 'NR == FNR { o[$1]; next } !($1 in o) { k += $2 } END { print k + 0 }' - <(printf '%s\n' "$details"))
+  from=$(awk -v s="${old[0]#* }" '$1 == s { print $3 }' <<<"$details")
+  if [[ -n $from && $from != - ]]; then from="from $(date -d "$from" '+%F %T')"; else from="ended from $(date -d "@${old[0]%% *}" '+%F %T')"; fi
+  rest=$(awk -v s="${keep[0]#* }" '$1 == s { print $3 }' <<<"$details")
+  if [[ -n $rest && $rest != - ]]; then rest="from $(date -d "$rest" '+%F %T') on"; else rest="the first ended $(date -d "@${keep[0]%% *}" '+%F %T')"; fi
+  info "$name: the sessions of $RECEIPTS_SVC that ended more than $days day(s) ago:"
+  info "  to remove: ${#old[@]} session(s), $from to $(date -d "@${old[-1]%% *}" '+%F %T'); this frees $(kib_text "$kib")"
+  info "  to keep:   ${#keep[@]} session(s), $rest; $(kib_text "$restkib")"
+  info "Once removed they exist only in earlier backups, and no record shows that they were removed: take a backup first (lolloctl backup $name <dir>) if you may need them."
+  [[ $mode != dry ]] || return 0
+  if [[ $mode == ask ]]; then
+    printf 'Remove them? [y/N] ' >&2
+    read -r answer || true
+    [[ $answer == [yY] || $answer == [yY][eE][sS] ]] || die "aborted; nothing was removed"
+  fi
+
+  receipts_lock_moves "$name"
+  if ! pipelock_change set-aside "${old[@]#* }"; then
+    receipts_put_back "$name"
+    die "$name: could not set the old sessions aside; nothing was removed"
+  fi
+  if ! receipts_check; then
+    out=$(receipts_failed "$name")
+    receipts_put_back "$name"
+    printf '%s\n' "$RECEIPTS_REPORT" >&2
+    die "$name: without the old sessions, $out; they were put back and nothing was removed"
+  fi
+  pipelock_change delete ||
+    die "$name: the rest verifies, but the old sessions could not all be deleted; run the same command again to finish"
+  info "$name: removed ${#old[@]} session(s), $(kib_text "$kib"); the ${#keep[@]} left verify"
+}
+
+# receipts_lock_moves NAME -> keeps backup away while sessions move or go: a copy
+# made meanwhile could miss sessions that are then deleted, and still succeed,
+# since files may vanish during a live copy. backup_stack holds it shared.
+receipts_lock_moves() {
+  exec {RECEIPTS_MOVES}>"$(stack_dir "$1")/.receipts-moves.lock"
+  flock -n "$RECEIPTS_MOVES" || die "$1: a backup of $1 is running; nothing was removed. Run this again when it is done"
+}
+
+# receipts_put_back NAME -> puts back what set-aside moved, or dies saying how to
+receipts_put_back() {
+  pipelock_change put-back ||
+    die "$1: could not put the old sessions back; they are still on the volume $RECEIPTS_DATA, in pruning/, and the next --prune puts them back"
 }
 
 # ── restore ──────────────────────────────────────────────────────────────────
@@ -3700,7 +4042,7 @@ backup_stack_name() {
 
 cmd_restore() {
   local usage="usage: lolloctl restore <name> <backup> [--yes]"
-  local yes="" args=() name b kind entries dir state f files lock e v owner mode vol keep_tools="" answer
+  local yes="" args=() name b kind entries dir state f files lock removal e v owner mode vol keep_tools="" answer
   local emails conf from here me listed src=() mounts=() specs=() names=()
   while (($#)); do
     case $1 in
@@ -3756,6 +4098,9 @@ cmd_restore() {
   chmod 700 "$dir"
   exec {lock}>"$dir/.restore.lock"
   flock -n "$lock" || die "$name: another restore of $name is running"
+  # receipts --prune holds it from its plan to its last deletion.
+  exec {removal}>"$dir/.receipts.lock"
+  flock -n "$removal" || die "$name: a removal of $name's receipts is running; run the restore again when it is done"
 
   # Copying under a stack that has processes, even paused ones, would mix two
   # states; down first, as for an upgrade.
@@ -3874,37 +4219,62 @@ restore_profiles() {
 }
 
 cmd_receipts() {
-  local usage="usage: lolloctl receipts <name> [--browser] [<file.html> [<session>]]"
-  local name=${1:-} report session sessions t s tmp
+  local usage="usage: lolloctl receipts <name> [--browser] [<file.html> [<session>]]
+       lolloctl receipts <name> [--browser] --prune <days> [--dry-run|--yes]"
+  local name=${1:-} report session t s tmp days="" mode="" args=()
   [[ -n $name ]] || die "$usage"
   shift
-  # --browser: the browser's own pipelock (lollo-browser-pipelock), whose
-  # receipts are apart from the agents'.
-  if [[ ${1:-} == --browser ]]; then
-    RECEIPTS_VOL=browser-pipelock-data RECEIPTS_SVC=lollo-browser-pipelock
+  while (($#)); do
+    case $1 in
+      # The browser's own pipelock (lollo-browser-pipelock), whose receipts are
+      # apart from the agents'.
+      --browser) RECEIPTS_VOL=browser-pipelock-data RECEIPTS_SVC=lollo-browser-pipelock ;;
+      --prune)
+        [[ -z $days && ${2:-} =~ ^0*([1-9][0-9]*)$ ]] || die "$usage"
+        days=${BASH_REMATCH[1]}
+        # Longer ago than any record, and safe to multiply.
+        ((${#days} <= 6)) || days=999999
+        shift
+        ;;
+      --dry-run | --yes)
+        [[ -z $mode ]] || die "$usage"
+        mode=${1#--}
+        mode=${mode%-run}
+        ;;
+      -*) die "$usage" ;;
+      *) args+=("$1") ;;
+    esac
     shift
-  fi
-  (($# <= 2)) || die "$usage"
-  report=${1:-} session=${2:-}
-  [[ $report != -* ]] || die "$usage"
+  done
+  ((${#args[@]} <= 2)) || die "$usage"
+  [[ -z $mode || -n $days ]] || die "$usage"
+  [[ -z $days || ${#args[@]} == 0 ]] || die "$usage"
+  report=${args[0]:-} session=${args[1]:-}
   validate_name "$name"
   require_stack "$name"
   has_receipts "$name" || die "$name: no pipelock receipts (its volume $(receipts_volume "$name") does not exist)"
   pipelock_setup "$name"
-  sessions=$(receipt_sessions "$name") || die "$name: could not list the receipts"
-  [[ -n $sessions ]] || die "$name: pipelock has written no receipts yet"
+  if [[ -n $days ]]; then
+    # Whatever docker makes of a Ctrl-C, nothing more happens after one.
+    trap 'warn "$name: interrupted; lolloctl receipts $name$([[ $RECEIPTS_VOL == pipelock-data ]] || echo " --browser") says if sessions are left set aside"; exit 130' INT TERM
+    receipts_prune "$name" "$days" "${mode:-ask}"
+    return
+  fi
+  receipts_list "$name"
+  receipts_say_aside "$name"
+  [[ -n $RECEIPT_SESSIONS ]] || die "$name: pipelock has written no receipts yet"
   if [[ -z $report ]]; then
     receipts_verify "$name"
     info "sessions (one per start of pipelock), newest first:"
     while read -r t s; do
       printf '%s  %s\n' "$(date -d "@$t" '+%F %T')" "$s"
-    done <<<"$sessions"
+    done <<<"$RECEIPT_SESSIONS"
     return 0
   fi
   if [[ -z $session ]]; then
-    session=$(head -n 1 <<<"$sessions" | cut -d' ' -f2)
+    session=$(head -n 1 <<<"$RECEIPT_SESSIONS" | cut -d' ' -f2)
   else
-    awk -v s="$session" '$2 == s { f = 1 } END { exit !f }' <<<"$sessions" || die "$name: no session $session"
+    awk -v s="$session" '$2 == s { f = 1 } END { exit !f }' <<<"$RECEIPT_SESSIONS" || die "$name: no session $session"
   fi
   [[ -d $(dirname -- "$report") ]] || die "$(dirname -- "$report") is not a directory"
   # A clone is public, and receipts name every site the agents reached.
