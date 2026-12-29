@@ -62,6 +62,8 @@ Paths are in the data directory: `~/lollo-rozzo` for a release install, `data/` 
 | the agents' workspaces | `stacks/<name>/state/workspaces` | yes | `remove --purge` |
 | the tools agents installed | `stacks/<name>/state/tools` | yes, unless `--no-tools` | `remove --purge` |
 | background commands' output, subagent runs' logs (Runs -> subagent runs), agents' temporary files | `stacks/<name>/state/task-logs` | no | Lettuce, a run's folder after 14 days; `remove --purge` |
+| conversations deleted in Lettuce, waiting to be removed | `stacks/<name>/state/purge-queue` | yes | the app-server's next start |
+| a linked WhatsApp device's keys | `stacks/<name>/state/whatsapp-auth` | no | `remove --purge` |
 | Gmail trigger rules | `stacks/<name>/state/lollo` | yes | `remove --purge` |
 | the stack's secrets and Cloudflare ids | `stacks/<name>/stack.env` | yes | `remove --purge` |
 | the installation's settings and cached Cloudflare ids | `config.env` | yes, in every stack's backup | never |
