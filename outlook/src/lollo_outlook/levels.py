@@ -24,6 +24,13 @@ whole and without regard to case.
 Teams (openspec teams-read-only, D4) has the one level `readonly` too, which counts only
 once the person connected Teams and only for the account whose chats they reviewed. The
 chats they keep private are a list of ids, compared without regard to case.
+
+Planner (openspec planner-access, D2, D5) has five levels, each a risk the person can see:
+other people's plans, then the person's own tasks, then other people's, then tasks gone for
+good. They count only while Planner is connected and only for the account they were set for.
+Two lists go with them, and both allow nothing when they are empty: the plans agents may
+write in, by id, and the people they may assign tasks to. Mail's own list is the other way
+round.
 """
 
 from __future__ import annotations
@@ -31,6 +38,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+from urllib.parse import parse_qs, urlsplit
 
 from lollo_common.text import one_line
 
@@ -44,10 +52,12 @@ LEVELS: dict[str, tuple[str, ...]] = {
     "tasks": ("readonly", "manage"),
     "sharepoint": ("readonly",),
     "teams": ("readonly",),
+    "planner": ("readonly", "create", "edit", "manage", "full"),
 }
 SERVICES: tuple[str, ...] = tuple(LEVELS)
 SHAREPOINT = "sharepoint"
 TEAMS = "teams"
+PLANNER = "planner"
 
 # At most this many sites: the list goes into the address of a search.
 MAX_SITES = 50
@@ -63,6 +73,13 @@ MAX_PRIVATE_CHATS = 500
 # A chat's id: one to one, a group or a meeting, and a group's older form. A channel's
 # (@thread.tacv2), a feed's (48:...) and one with anything after it are none.
 _CHAT = re.compile(r"19:[A-Za-z0-9_=-]{1,200}@(?:unq\.gbl\.spaces|thread\.v2|thread\.skype)")
+
+MAX_PLANS = 50
+# The id of a plan, a bucket or a task: 28 characters, and their case counts.
+_PLANNER_ID = re.compile(r"[A-Za-z0-9_-]{28}")
+# Where Planner's own links to a plan are, and what comes before its id in their path.
+PLANNER_HOSTS = ("planner.cloud.microsoft", "tasks.office.com")
+_BEFORE_PLAN = ("plan", "planviews")
 
 
 def is_level(service: str, value: object) -> bool:
@@ -100,6 +117,12 @@ class Policy:
     teams_on: bool = False
     teams_account: tuple[str, str] | None = None
     teams_private: tuple[str, ...] = ()
+    # Planner: whether the person connected it, for which account, the plans of that account
+    # agents may write in and who they may assign tasks to. Empty lists allow nothing.
+    planner_on: bool = False
+    planner_account: tuple[str, str] | None = None
+    planner_plans: tuple[str, ...] = ()
+    planner_assignees: tuple[str, ...] = ()
 
     def level(self, service: str) -> str | None:
         return self.levels.get(service)
@@ -134,6 +157,14 @@ class Policy:
 
     def keeps_private(self, chat: str) -> bool:
         return chat.lower() in {kept.lower() for kept in self.teams_private}
+
+    def planner_permits(self, oid: str, tid: str, needed: str) -> bool:
+        """Whether Planner's level is at least `needed`, for this account."""
+        return self.planner_on and self.permits(PLANNER, needed) and self.planner_account == (oid, tid)
+
+    def lists_plan(self, plan: str) -> bool:
+        """Whether the person lets agents write in this plan."""
+        return plan in self.planner_plans
 
     def allows_shared(self, mailbox: str) -> bool:
         value = mailbox.strip().lower()
@@ -172,6 +203,39 @@ def site_of(path: str) -> str:
 def is_chat_id(value: object) -> bool:
     """Whether this has the form of a chat's id, and so is one segment of a path."""
     return isinstance(value, str) and _CHAT.fullmatch(value) is not None
+
+
+def is_planner_id(value: object) -> bool:
+    """Whether this has the form of a plan's, a bucket's or a task's id, and so is one
+    segment of a path."""
+    return isinstance(value, str) and _PLANNER_ID.fullmatch(value) is not None
+
+
+def plan_of_link(value: object) -> str:
+    """The plan a link from Planner's address bar opens, or "" for any other link. The link
+    itself is never opened."""
+    text = value.strip() if isinstance(value, str) else ""
+    try:
+        parts = urlsplit(text)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return ""
+    if parts.scheme != "https" or host not in PLANNER_HOSTS or port or parts.username is not None:
+        return ""
+    segments = parts.path.split("/")
+    for before, plan in zip(segments, segments[1:], strict=False):
+        if before.lower() in _BEFORE_PLAN and is_planner_id(plan):
+            return plan
+    # An older form has it in the address's query, or in one after the "#".
+    for query in (parts.query, urlsplit(parts.fragment).query):
+        named = [plan for name, plans in parse_qs(query).items() if name.lower() == "planid" for plan in plans]
+        if len(named) == 1 and is_planner_id(named[0]):
+            return named[0]
+    return ""
+
+
+def _plans_of(value: object) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(item for item in value if is_planner_id(item))) if isinstance(value, list) else ()
 
 
 def _chats_of(value: object) -> tuple[str, ...]:
@@ -224,6 +288,11 @@ def parse_policy(value: object) -> Policy:
     teams_on = raw.get("teamsOn") is True and account is not None
     if not teams_on:
         levels[TEAMS] = None
+    planner_account = _account_of(raw.get("plannerAccount"))
+    planner_on = raw.get("plannerOn") is True and planner_account is not None
+    if not planner_on:
+        levels[PLANNER] = None
+    assignees = raw.get("plannerAssignees")
     return Policy(
         levels=levels,
         allowed_recipients=tuple(normalize_entries(raw.get("allowedRecipients") or [])),
@@ -233,6 +302,10 @@ def parse_policy(value: object) -> Policy:
         teams_on=teams_on,
         teams_account=account,
         teams_private=_chats_of(raw.get("teamsPrivate"))[:MAX_PRIVATE_CHATS] if account else (),
+        planner_on=planner_on,
+        planner_account=planner_account,
+        planner_plans=_plans_of(raw.get("plannerPlans"))[:MAX_PLANS] if planner_account else (),
+        planner_assignees=tuple(normalize_entries(assignees)) if planner_account and isinstance(assignees, list) else (),
     )
 
 
@@ -246,6 +319,10 @@ def policy_to_json(policy: Policy) -> dict[str, object]:
         "teamsOn": policy.teams_on,
         "teamsAccount": list(policy.teams_account) if policy.teams_account else None,
         "teamsPrivate": list(policy.teams_private),
+        "plannerOn": policy.planner_on,
+        "plannerAccount": list(policy.planner_account) if policy.planner_account else None,
+        "plannerPlans": list(policy.planner_plans),
+        "plannerAssignees": list(policy.planner_assignees),
     }
 
 
@@ -300,6 +377,9 @@ def apply_update(current: Policy, body: object) -> Policy:
     teams = _teams_update(current, body)
     if next_levels.get(TEAMS) and not teams[0]:
         raise InvalidPolicy("Connect Teams first.")
+    planner = _planner_update(current, body)
+    if next_levels.get(PLANNER) and not planner[0]:
+        raise InvalidPolicy("Connect Planner first.")
 
     return replace(
         current,
@@ -311,7 +391,48 @@ def apply_update(current: Policy, body: object) -> Policy:
         teams_on=teams[0],
         teams_account=teams[1],
         teams_private=teams[2],
+        planner_on=planner[0],
+        planner_account=planner[1],
+        planner_plans=planner[2],
+        planner_assignees=planner[3],
     )
+
+
+def _planner_update(
+    current: Policy, body: dict[object, object]
+) -> tuple[bool, tuple[str, str] | None, tuple[str, ...], tuple[str, ...]]:
+    """Whether Planner is on, for which account, and its two lists after an update. Another
+    account has neither of the earlier one's."""
+    on, account = current.planner_on, current.planner_account
+    plans, assignees = current.planner_plans, current.planner_assignees
+    if "plannerAccount" in body:
+        account = _account_of(body["plannerAccount"])
+        if account is None:
+            raise InvalidPolicy("plannerAccount must be an account and its tenant")
+        if account != current.planner_account:
+            plans, assignees = (), ()
+    if "plannerOn" in body:
+        if not isinstance(body["plannerOn"], bool):
+            raise InvalidPolicy("plannerOn must be true or false")
+        on = body["plannerOn"]
+    if on and account is None:
+        raise InvalidPolicy("Sign in to Outlook first.")
+    if "plannerPlans" in body:
+        raw = body["plannerPlans"]
+        if not isinstance(raw, list) or not all(is_planner_id(plan) for plan in raw):
+            raise InvalidPolicy("plannerPlans must be a list of plan ids")
+        plans = _plans_of(raw)
+        if len(plans) > MAX_PLANS:
+            raise InvalidPolicy(f"At most {MAX_PLANS} plans can be listed.")
+    if "plannerAssignees" in body:
+        raw = body["plannerAssignees"]
+        if not isinstance(raw, list) or not all(isinstance(entry, str) for entry in raw):
+            raise InvalidPolicy("plannerAssignees must be a list of text")
+        try:
+            assignees = tuple(validate_entries(raw))
+        except InvalidRecipientEntry as error:
+            raise InvalidPolicy(str(error)) from error
+    return on, account, plans, assignees
 
 
 def _teams_update(

@@ -14,10 +14,27 @@ from starlette.testclient import TestClient
 
 from lollo_outlook import teams_tools
 from lollo_outlook.app import create_app
+from lollo_outlook.config import GRAPH_CALLS_AT_ONCE
 from lollo_outlook.teams_rules import REFUSED
 
+from . import planner
 from .conftest import ORIGIN, PEER, call_tool, connect
-from .teams import ADDED, ALFRED, CUSTOMER, GRAPH, GUEST, HAL, LUCIUS, NOW, SEARCH, chat_id, quote, stamp, turn_on
+from .teams import (
+    ADDED,
+    ALFRED,
+    CUSTOMER,
+    GRAPH,
+    GUEST,
+    HAL,
+    LUCIUS,
+    NOW,
+    SEARCH,
+    chat_id,
+    graph_token,
+    quote,
+    stamp,
+    turn_on,
+)
 
 TOOLS = {"teams_list_chats": {}, "teams_read_chat": {"chat": chat_id("budget")}, "teams_search_chats": {"query": "budget"}}
 
@@ -169,7 +186,36 @@ def test_only_two_calls_hold_answers_at_once(service, tools, fake_teams):
     service.teams_client._http = httpx.AsyncClient(transport=httpx.MockTransport(slow))
     with ThreadPoolExecutor(8) as pool:
         answers = list(pool.map(lambda _: tools("read_chat", chat=chat), range(8)))
-    assert not [a for a in answers if "error" in a] and most == teams_tools.CALLS_AT_ONCE
+    assert not [a for a in answers if "error" in a] and most == GRAPH_CALLS_AT_ONCE
+
+
+def test_planners_calls_count_with_teams(service, client, tools, fake_teams, fake_planner):
+    chat = fake_teams.chat("budget", HAL)
+    fake_teams.token = fake_planner.token = graph_token(scp=planner.BOTH, jti="both")
+    turn_on(service, fake_teams)
+    planner.turn_on(service, fake_planner)
+    plan = fake_planner.plan("launch")
+    running = most = 0
+
+    def slow(fake):
+        async def handle(request):
+            nonlocal running, most
+            running += 1
+            most = max(most, running)
+            await asyncio.sleep(0.05)
+            running -= 1
+            return fake._handle(request)
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+    service.teams_client._http, service.planner_client._http = slow(fake_teams), slow(fake_planner)
+
+    def ask(number):
+        return tools("read_chat", chat=chat) if number % 2 else call_tool(client, "planner_list_buckets", {"plan": plan})
+
+    with ThreadPoolExecutor(8) as pool:
+        answers = list(pool.map(ask, range(8)))
+    assert not [a for a in answers if "error" in a] and most == GRAPH_CALLS_AT_ONCE
 
 
 # ── the list ─────────────────────────────────────────────────────────────────

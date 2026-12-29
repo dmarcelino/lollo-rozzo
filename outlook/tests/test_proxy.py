@@ -301,9 +301,9 @@ async def test_graph_is_reached_by_its_exact_name_only_while_teams_is_on(tmp_pat
     for host in (graph, *others):
         assert not await tunnelled(host), host
     assert graph not in hosts.refused(), "which the page would offer to allow"
-    with pytest.raises(HostError, match="Teams alone"):
+    with pytest.raises(HostError, match="Teams and Planner alone"):
         hosts.allow(graph)
-    hosts.use_teams(True)
+    hosts.use_graph(True)
     assert await tunnelled(graph)
     for host in others:
         assert not await tunnelled(host), host
@@ -311,5 +311,5 @@ async def test_graph_is_reached_by_its_exact_name_only_while_teams_is_on(tmp_pat
     (tmp_path / "signin-hosts.json").write_text(json.dumps({"allowed": [graph, "x.graph.microsoft.com"]}))
     again = SigninHosts(str(tmp_path / "signin-hosts.json"))
     assert not again.allows(graph) and not again.allows("x.graph.microsoft.com")
-    hosts.use_teams(False)
+    hosts.use_graph(False)
     assert not await tunnelled(graph)

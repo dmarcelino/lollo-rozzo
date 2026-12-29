@@ -9,8 +9,16 @@ import pytest
 from starlette.testclient import TestClient
 
 from lollo_outlook.app import create_app
-from lollo_outlook.levels import MAX_PRIVATE_CHATS, InvalidPolicy, Policy, apply_update, is_chat_id, parse_policy, policy_to_json
-from lollo_outlook.teams_session import NO_CHATS
+from lollo_outlook.graph_session import NO_CHATS
+from lollo_outlook.levels import (
+    MAX_PRIVATE_CHATS,
+    InvalidPolicy,
+    Policy,
+    apply_update,
+    is_chat_id,
+    parse_policy,
+    policy_to_json,
+)
 
 from .conftest import NAVIGATE, ORIGIN, PEER, call_tool, make_jwt, session
 from .teams import ALFRED, CUSTOMER, HAL, LUCIUS, TID, chat_id, graph_token, sign_in, turn_on
@@ -260,7 +268,7 @@ def test_each_form_needs_its_token_and_this_site(page, service, fake_teams, path
 
 def test_why_it_is_not_connected_and_what_to_do(page, service, fake_teams):
     turn_on(service, fake_teams, allow=False)
-    service.teams.clear()
+    service.graph.clear()
     service.teams.note(NO_CHATS)
     html = section(page)
     assert NO_CHATS in html.replace("&#39;", "'") and "Try again" in html and "Review your chats" not in html

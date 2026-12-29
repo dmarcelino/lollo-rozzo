@@ -2,7 +2,8 @@
 
 Each stack can connect **one Outlook mailbox** for its agents: mail, calendar and
 tasks, plus read-only access to shared mailboxes and, if the person turns them on, to the
-SharePoint sites they list and to their Teams chats inside the organization. The person signs in to Outlook on
+SharePoint sites they list, to their Teams chats inside the organization and to their
+Microsoft Planner plans. The person signs in to Outlook on
 their Outlook page, in a browser that runs on the server and is shown on the page,
 and decides there exactly how far agents may go — read only, organise, draft,
 send — and who they may send to. It is opt-in, behind the `lollo-outlook` profile.
@@ -63,7 +64,7 @@ How it is built and wired, for developers: [outlook/README.md](../outlook/README
      them. Leave empty for no restriction.
    - **Shared mailboxes:** one address per line. Agents may *read* these mailboxes
      and never write to them.
-   - **SharePoint** and **Teams chats** have their own sections, further down the page ([SharePoint](#sharepoint), [Teams chats](#teams-chats)).
+   - **SharePoint**, **Teams chats** and **Planner** have their own sections, further down the page ([SharePoint](#sharepoint), [Teams chats](#teams-chats), [Planner](#planner)).
 
 **What agents get of a message, event or task** is the text you would see when you open it. Text the sender hid is left out: white on white, a size of zero, comments, the description of an image. Text quoted from earlier mail and a forwarded message come apart from what the sender wrote. A very long part (over 12,000 characters) keeps its start and its end; the middle is left out, and the agent is told.
 
@@ -148,8 +149,40 @@ The link of a file in a chat opens only if its site is one you listed under [Sha
 
 To stop, press **Turn Teams off**. This deletes the Teams access from the server and keeps your list of private chats. When you connect again, agents wait until you let them read. Signing in with another account empties the list, and you review that account's chats first.
 
+### Planner
+Agents can also work with your Microsoft Planner plans: read them, and, as far as you allow, add, change, assign and delete tasks in the plans you list. It is **off until you connect it**. Premium plans can't be used.
+
+> **What an agent deletes or overwrites is gone.** Microsoft offers no way to recover a deleted task, and nothing here brings back a title, a description or a checklist an agent changed. Only `full` deletes.
+
+> **Not yet tried on a real account.** Only that Outlook's sign-in opens Planner, and can create, change and delete a task, was tried, on one. Whether Microsoft tells people when an agent assigns, changes or deletes their task is not known yet.
+
+> **Ask your IT department first.** This uses your own sign-in, not an app your company approved, so its usual approval of apps doesn't see it. For a company account, get their agreement before you turn it on.
+
+1. Under **Planner** on the Outlook page, press **Connect Planner**. The page connects with the sign-in it already has, which takes up to a minute; reload to see how it ended. If it could not, the page says why, with **Try again** and **Sign in to Outlook and Planner**. A problem with Planner never disconnects your mail. No agent can read yet.
+2. Choose a level and press **Save Planner**. From `readonly` on, agents read **every plan your account can open**, not only the ones you list.
+
+The levels, each including the ones before it:
+
+| Level | What it is for |
+|---|---|
+| off | nothing |
+| readonly | read plans, buckets, tasks and their details |
+| create | also add tasks, for nobody or for you |
+| edit | also change your own tasks: title, bucket, dates, priority, progress, description and checklist |
+| manage | also change anyone's tasks, assign them to people you list, and take anyone off a task |
+| full | also delete any task, for good |
+
+- **Your own task** is one with you as its only assignee, also when a colleague created it. A task assigned to nobody is not your own, so at `edit` an agent can't change one it just added for nobody. An agent is told of each task whether it is yours. If a colleague is added at the very moment an agent changes your task, the change can still go through.
+- **Plans agents may write in** and **People agents may assign tasks to** limit the levels that write. **Choose plans** lets you tick your plans, at most 50, or add one by the address your browser shows while it is open. An empty list of plans means none, and an empty list of people means nobody but you: unlike mail's allowed recipients, where empty means no restriction.
+- **What an agent writes shows to everyone in the plan, under your name.** It can't move a task to another plan, or add or change plans, buckets, links, labels or comments.
+- **An agent may say that it doesn't know whether something was written.** When Microsoft gives no answer, the change is not sent again, so that no task is added twice; the agent looks in the plan first.
+- **The list of plans an agent gets may be incomplete.** Microsoft may leave some out. A plan that is not in it can still be read by its id.
+- **Nothing checks plans** for text written to mislead an agent, whether screening is on or off. Anyone who can write in one of your plans can put text in front of an agent.
+
+To stop, press **Turn Planner off**. This deletes the access to Microsoft Graph from the server, unless Teams still uses it, and keeps both lists; you set the level again when you connect again. Signing in with another account turns Planner off and empties both lists.
+
 ### Disconnecting
-To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off. Disconnecting ends a sign-in under way and deletes the kept sign-in, SharePoint's and Teams' included.
+To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off. Disconnecting ends a sign-in under way and deletes the kept sign-in, SharePoint's, Teams' and Planner's included.
 
 ## Running it
 - **Turn it on:**
@@ -165,10 +198,11 @@ To stop, **Disconnect** on the page, or turn the `lollo-outlook` profile off. Di
 - **Mail screening** needs a model you choose; until you set one, people can't turn screening on. The profile also starts `lollo-mail-screen`, the one Gmail triggers uses, one per stack. Set `MAIL_SCREEN_URL`, `MAIL_SCREEN_MODEL`, the key and the daily limit as [Gmail triggers' guide](gmail-triggers.md#running-it) says; the limit counts Outlook and Gmail triggers apart. Every email and invitation an agent lists or reads then goes to that model, once for the same content: choose a provider you trust with that mail, or a model server on this host. The first `up` after the upgrade makes `SCREEN_TOKEN_OUTLOOK` in `stack.env` and recreates `lollo-outlook` and `lollo-mail-screen` once. Neither service logs a sender, a subject or text.
 - **SharePoint** needs nothing from you: no profile, no setting, and no other address or container. Each person turns it on for their own stack, and the page tells them to ask the IT department first. Agents learn to use it from the `using-sharepoint` skill, which `lolloctl skills all` installs (`apply` and `self-upgrade` run it). The Outlook service reads SharePoint directly, never through pipelock. With screening on, each part of a page an agent reads counts against Outlook's daily limit.
 - **Teams chats** need nothing from you either, and no skill. The Outlook service asks Microsoft Graph (`graph.microsoft.com`) and Microsoft's search (`substrate.office.com`) directly, never through pipelock. Chats never go to the mail screen or its model.
-- **Data:** the sealed sign-in (Outlook's token and the sign-in browser's Microsoft cookies), SharePoint's own sealed cookies and Teams' own sealed token while each is on, the policy with the listed sites and the ids of the private chats, the sign-in hosts people allowed, and screening's settings, results and withheld items (with their senders and subjects, never their text) live in the Docker volume `lollo-<name>_outlook-data`, not under `stacks/<name>/`. `lolloctl backup` deliberately does **not** copy it: signing in again is cheap, and a backup should not carry a live mail credential. After a restore, the person signs in again, sets the policy again and turns screening on again. Signing in as another account deletes the first one's results, withheld items and releases.
+- **Planner** needs nothing from you either, and no skill. The Outlook service asks Microsoft Graph directly, never through pipelock, and nothing of Planner goes to the mail screen or its model.
+- **Data:** the sealed sign-in (Outlook's token and the sign-in browser's Microsoft cookies), SharePoint's own sealed cookies while it is on, the sealed Microsoft Graph token while Teams or Planner is on, the policy with the listed sites, the ids of the private chats and of the listed plans, and the people tasks may be assigned to, the sign-in hosts people allowed, and screening's settings, results and withheld items (with their senders and subjects, never their text) live in the Docker volume `lollo-<name>_outlook-data`, not under `stacks/<name>/`. `lolloctl backup` deliberately does **not** copy it: signing in again is cheap, and a backup should not carry a live mail credential. After a restore, the person signs in again, sets the policy again and turns screening on again. Signing in as another account deletes the first one's results, withheld items and releases.
 - **The first `up` after the upgrade** from the earlier version, where people connected with a bookmark, makes `OUTLOOK_SIGNIN_SECRET`, starts the sign-in browser and recreates `lollo-outlook`. The connection from before reads as none: each person signs in once on the page. Their levels, recipients, shared mailboxes and screening settings stay as they were. The old bookmark does nothing any more; they can delete it.
 - **Removal:** `lolloctl remove <name>` deletes the volume, so removing a stack deletes its Outlook session and policy.
-- **Isolation:** the Outlook container has a read-only root filesystem, no capabilities, no host mounts, and only the stack's default network (to Microsoft), its internal `agents` network (where agents reach it) and the internal `outlook-signin` network, which it shares with the sign-in browser alone. Its volume is mounted by nothing else. The sign-in browser has no volume, the `outlook-signin` network only, Chromium's sandbox on and the browser engine's seccomp profile; its only way out is the Outlook service's proxy, which lets it reach port 443 of Microsoft's sign-in and Outlook hosts, the person's own two SharePoint hosts while they have SharePoint on, Microsoft Graph while they have Teams on, and the hosts people allowed, never a private address. With `lollo-pipelock`, agents' calls to the Outlook service bypass the proxy (`NO_PROXY`), and the service itself calls Microsoft directly, so pipelock never sees the token or the mail. `lolloctl check` refuses a stack where any of that is not true.
+- **Isolation:** the Outlook container has a read-only root filesystem, no capabilities, no host mounts, and only the stack's default network (to Microsoft), its internal `agents` network (where agents reach it) and the internal `outlook-signin` network, which it shares with the sign-in browser alone. Its volume is mounted by nothing else. The sign-in browser has no volume, the `outlook-signin` network only, Chromium's sandbox on and the browser engine's seccomp profile; its only way out is the Outlook service's proxy, which lets it reach port 443 of Microsoft's sign-in and Outlook hosts, the person's own two SharePoint hosts while they have SharePoint on, Microsoft Graph while they have Teams or Planner on, and the hosts people allowed, never a private address. With `lollo-pipelock`, agents' calls to the Outlook service bypass the proxy (`NO_PROXY`), and the service itself calls Microsoft directly, so pipelock never sees the token or the mail. `lolloctl check` refuses a stack where any of that is not true.
 
 ## Security model
 What the Outlook connection protects, and what it does not.
@@ -183,7 +217,7 @@ What the Outlook connection protects, and what it does not.
   keeps the sign-in browser's Microsoft cookies. Like a browser where you stay signed
   in, they can sign in to your other Microsoft 365 apps (Teams, OneDrive, SharePoint)
   as you, for as long as Microsoft accepts them. The service uses them only to renew
-  its Outlook access and, while you have SharePoint or Teams on, to connect those.
+  its Outlook access and, while you have SharePoint, Teams or Planner on, to connect those.
 - **SharePoint's read-only is ours, not Microsoft's.** With SharePoint on, the service
   also keeps SharePoint's own cookies, sealed the same way. They could do whatever you can
   do there, on every site you can open, writing and deleting included. The service only
@@ -194,6 +228,11 @@ What the Outlook connection protects, and what it does not.
   read chats: write messages as you, for one. The service only ever reads, and only the
   chats that aren't left out; someone who took the token would not be held to that.
   Microsoft can end this way in at any time, without notice, and then only Teams stops.
+- **Planner's limits are ours too.** Planner uses the same Microsoft Graph token as Teams,
+  kept while either is on. It could do far more than read plans: change and delete tasks,
+  files and groups, for example. The service reads plans and writes only tasks, in the plans
+  you list and as far as your level; someone who took the token would not be held to that. Microsoft can end this way in at any time, without
+  notice, and then only Planner and Teams stop.
 - **Your company's approval of apps doesn't see this.** It acts as you in a browser, not
   as an app your IT department can allow, limit or withdraw. For a company account, get
   their agreement first. They can still end it, by signing you out everywhere or refusing
@@ -231,7 +270,7 @@ What the Outlook connection protects, and what it does not.
   model will give other numbers. The level and the recipient list stay the limits, and
   no result relaxes them.
 - **What screening does not cover.** What is inside an attachment is not checked, only
-  its name and type. Nor is the text inside a SharePoint file, or the name of one, or anything in a Teams chat. Mail an agent read before you turned screening on, or marked
+  its name and type. Nor is the text inside a SharePoint file, or the name of one, or anything in a Teams chat or a Planner plan. Mail an agent read before you turned screening on, or marked
   `unscreened`, has been read. An agent can ask you to release an item: look at the
   item in Outlook before you do.
 - **The sender check has not been tried on a real mailbox yet.** It follows Microsoft's

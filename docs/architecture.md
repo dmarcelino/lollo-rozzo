@@ -44,7 +44,7 @@ An interactive version, [lollo-rozzo-overview.html](diagrams/lollo-rozzo-overvie
 | `lollo-vault` | the vault | `lollo-vault` |
 | `lollo-gmail-triggers` | Gmail triggers | `lollo-gmail-triggers` |
 | `lollo-news-radar` | News Radar | `lollo-news-radar` |
-| `lollo-outlook` | one Outlook mailbox for the agents, under the person's policy, and, once the person turns it on, the SharePoint sites they list and their Teams chats inside the organization, read only | `lollo-outlook` |
+| `lollo-outlook` | one Outlook mailbox for the agents, under the person's policy, and, once the person turns it on, the SharePoint sites they list and their Teams chats inside the organization, read only, and their Planner plans, as far as the level they set | `lollo-outlook` |
 | `lollo-outlook-signin` | the browser where the person signs in to Outlook, shown on the Outlook page; Chromium runs in it only during a sign-in or a renewal, and its only way out is `lollo-outlook` | `lollo-outlook` |
 | `lollo-mini-apps` | Mini Apps: the apps on the apps address, their owners' pages under `/mini-apps/` on the lollo address | `lollo-mini-apps` |
 | `lollo-pipelock` | the agents' egress proxy, their only way out | `lollo-pipelock` |
@@ -75,7 +75,7 @@ Paths are in the data directory: `~/lollo-rozzo` for a release install, `data/` 
 | pipelock's receipts and signing key | Docker volume `lollo-<name>_pipelock-data` | yes, whenever it exists | `remove` |
 | the browser's pipelock's receipts and signing key | Docker volume `lollo-<name>_browser-pipelock-data` | yes, whenever it exists | `remove` |
 | monitors, their sources and what they found | Docker volume `lollo-<name>_news-radar-data` | yes, whenever it exists | `remove` |
-| the Outlook connection (the token and Microsoft's cookies, sealed; SharePoint's cookies and Teams' token too, while each is on), its policy, the allowed sign-in hosts, and screening's settings and withheld items | Docker volume `lollo-<name>_outlook-data` | no; the person signs in again | `remove` |
+| the Outlook connection (the token and Microsoft's cookies, sealed; SharePoint's cookies, and the Graph token of Teams and Planner, while they are on), its policy, the allowed sign-in hosts, and screening's settings and withheld items | Docker volume `lollo-<name>_outlook-data` | no; the person signs in again | `remove` |
 | Mini Apps: apps, versions, their data, sharing, access requests and data copies | Docker volume `lollo-<name>_mini-apps-data` | yes, whenever it exists | `remove` |
 | the browser's kept sign-ins, per-site settings and audit log (hand-offs live in memory and end with their task) | Docker volume `lollo-<name>_browser-data` | no, on purpose: it holds live sign-ins; after a restore, people sign in to those sites and set the browser up again | `remove` |
 | the devices enrolled for the lollo's notifications | Docker volume `lollo-<name>_notifications-data` | yes, whenever it exists, so they keep getting notifications after a restore | `remove` |

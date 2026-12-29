@@ -172,7 +172,7 @@ async def test_401_renews_once_and_asks_once_more(service, client, fake_teams):
 
 
 async def test_an_expired_token_is_not_even_sent(service, client, fake_teams):
-    service.teams._expires_at = 0
+    service.graph._expires_at = 0
     calls = renewing(service, fake_teams)
     await client.chats()
     assert len(calls) == 1 and len(fake_teams.requests) == 1

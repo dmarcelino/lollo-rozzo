@@ -7,15 +7,22 @@ Lets agents create, change, assign and delete Planner tasks as far as the person
 ## ADDED Requirements
 
 ### Requirement: Every write is checked against the task as it is now
-Before each write to an existing task the sidecar SHALL read the task from Microsoft, and SHALL check that its plan is listed, whose task it is, and who would be added or taken off. It SHALL send a change or deletion of the task with the ETag of that same read. What an agent says about a task's plan or assignees SHALL NOT count.
+Before each write to an existing task the sidecar SHALL read the task from Microsoft, and SHALL check that its plan is listed, whose task it is, and who would be added or taken off. What an agent says about a task's plan or assignees SHALL NOT count.
 
 #### Scenario: A plan that is not listed
 - **WHEN** Planner is at `full` and an agent changes a task in a plan the person has not listed
 - **THEN** nothing is written, and the answer says that the person can list the plan on the Outlook page
 
+### Requirement: The task is read again right before the write
+Right before sending a write to an existing task, a repeated one included, the sidecar SHALL read the task again and check it as it is then. It SHALL NOT change or delete a task that changed since the first read. It SHALL send the ETag Microsoft gave. Microsoft accepts an old one when the newer change was to another field, so someone who joins the task between the last read and the write MAY go unnoticed.
+
 #### Scenario: Someone joins the task meanwhile
-- **WHEN** Planner is at `edit`, an agent changes the title of the person's own task, and a colleague is added between the check and the change
-- **THEN** Microsoft refuses the old ETag, nothing is written, and the tool says that the task changed, without trying again
+- **WHEN** Planner is at `edit`, an agent changes the title of the person's own task, and a colleague is added after the task was first read and before it is read again
+- **THEN** nothing is written, and the tool says that the task changed, without trying again
+
+#### Scenario: The same field changed at the last moment
+- **WHEN** someone changes a task's title after the last read, and the agent's change of the title then reaches Microsoft
+- **THEN** Microsoft refuses it, and the tool says that the task changed, without trying again
 
 ### Requirement: Create adds a task for nobody or for the person
 At `create` and above, an agent SHALL be able to create a task in a listed plan with a title and, if given, a bucket of that plan, dates, a priority, a description and a checklist. Below `manage` it SHALL be unassigned or assigned to the person only.

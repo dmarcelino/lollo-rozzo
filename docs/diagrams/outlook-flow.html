@@ -6702,6 +6702,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <li>Tasks: off, readonly or manage</li>
           <li>SharePoint: off, or readonly on the sites you list</li>
           <li>Teams chats: off, or readonly; never the ones you keep private or with people from outside</li>
+          <li>Planner: off, or a level; agents read every plan you can open, and write only in the plans you list</li>
           <li>Sends and invitations only to your allowed recipients; shared mailboxes read-only</li>
           <li>Screening, off until you turn it on: flagged mail from anyone you don&#39;t trust is withheld until you release it</li>
         </ul>
@@ -6716,7 +6717,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <li>It limits who the account mails or invites, not what an agent reads within its level</li>
           <li>Mail, event and task text can still mislead an agent: screening is detection, and an email written to pass it passes</li>
           <li>Outlook REST v2.0 is retired and unsupported by Microsoft, and your tenant can refuse a sign-in from a server</li>
-          <li>Nothing checks Teams chats or the text inside a SharePoint file; read-only is this service&#39;s limit, not Microsoft&#39;s</li>
+          <li>Nothing checks Teams chats, Planner plans or the text inside a SharePoint file; these limits are this service&#39;s, not Microsoft&#39;s</li>
         </ul>
       </div>
 
@@ -6815,7 +6816,7 @@ html .archify-update-notice[data-header] .archify-update-notice__pill{border-col
 html[data-present="true"] .archify-update-notice,html[data-embed="true"] .archify-update-notice{display:none}
 @media (min-width:1080px){html:not([data-present="true"], [data-embed="true"]):has(.archify-update-notice[data-viewer]) .header-row{width:fit-content;max-width:100%}}
 @media print{.archify-update-notice{display:none!important}}</style>
-<div class="archify-update-notice no-print" data-archify-update-notice="" data-installed-version="3.3.4" data-available-version="3.4.0" role="note" aria-label="Archify update"><div class="archify-update-notice__pill"><span class="archify-update-notice__text">↑ Archify 3.4.0 available</span><button class="archify-update-notice__copy" type="button" hidden data-prompt="Update my installed Archify skill to 3.4.0 (confirm my current install method and scope first, then follow https://archify.si/llms.txt)." data-copied-label="Copied for Agent"><span aria-live="polite">Copy update prompt</span></button><a class="archify-update-notice__link" href="https://github.com/tt-a1i/archify/releases/tag/v3.4.0" target="_blank" rel="noopener noreferrer">Notes</a><label class="archify-update-notice__close" title="Dismiss update notice"><input class="archify-update-notice__dismiss" type="checkbox" aria-label="Dismiss update notice"><span aria-hidden="true">×</span></label></div><script>(() => {
+<div class="archify-update-notice no-print" data-archify-update-notice="" data-installed-version="3.3.4" data-available-version="3.5.0" role="note" aria-label="Archify update"><div class="archify-update-notice__pill"><span class="archify-update-notice__text">↑ Archify 3.5.0 available</span><button class="archify-update-notice__copy" type="button" hidden data-prompt="Update my installed Archify skill to 3.5.0 (confirm my current install method and scope first, then follow https://archify.si/llms.txt)." data-copied-label="Copied for Agent"><span aria-live="polite">Copy update prompt</span></button><a class="archify-update-notice__link" href="https://github.com/tt-a1i/archify/releases/tag/v3.5.0" target="_blank" rel="noopener noreferrer">Notes</a><label class="archify-update-notice__close" title="Dismiss update notice"><input class="archify-update-notice__dismiss" type="checkbox" aria-label="Dismiss update notice"><span aria-hidden="true">×</span></label></div><script>(() => {
   const notice = document.currentScript.parentElement;
   const copy = notice.querySelector('.archify-update-notice__copy');
   const label = copy.firstElementChild;

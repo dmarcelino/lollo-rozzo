@@ -31,6 +31,8 @@ from .freebusy import FREE_TIME_EVENT_CAP, free_gaps, parse_dt
 from .gate import View, Withholding
 from .outlook_client import BadId, OutlookError
 from .paging import Page
+from .planner_tools import add_planner_tools
+from .planner_write_tools import planner_write_tools
 from .screening import attachment
 from .service import Service
 from .sharepoint_tools import add_sharepoint_tools
@@ -67,7 +69,8 @@ INSTRUCTIONS = (
     "the level it needs. Sending and calendar invitations are limited to an allowed-recipients list when the user "
     "set one. The sharepoint_ tools read pages and files on the SharePoint sites the user listed, once the user "
     "turned SharePoint on; the using-sharepoint skill says how. The teams_ tools list, read and search the user's Teams "
-    "chats inside the organization, once the user allowed it. " + UNTRUSTED
+    "chats inside the organization, once the user allowed it. The planner_ tools read the user's Microsoft Planner plans "
+    "and tasks, once the user connected Planner, and write in the plans the user listed, as far as the level they set. " + UNTRUSTED
 )
 
 
@@ -343,7 +346,7 @@ def _datetime_tz(value: str, tz: str) -> dict[str, str]:
 
 
 def build_server(service: Service) -> MCPServer:
-    server = MCPServer(name="outlook", instructions=INSTRUCTIONS)
+    server = MCPServer(name="outlook", instructions=INSTRUCTIONS, tools=planner_write_tools(service))
     client, gate = service.client, service.gate
 
     def require(service_name: str, level: str) -> None:
@@ -1027,4 +1030,5 @@ def build_server(service: Service) -> MCPServer:
 
     add_sharepoint_tools(server, service)
     add_teams_tools(server, service)
+    add_planner_tools(server, service)
     return server

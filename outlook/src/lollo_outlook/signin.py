@@ -26,10 +26,11 @@ own. What it got is confirmed and kept by the `SharePoint` this is given
 (sharepoint_session.py). Each service has its own mark for "Microsoft asked for the
 person", so one never takes the other down.
 
-With Teams on (openspec teams-read-only, D1, D2), the Microsoft Graph token that the same
-Outlook page sends is kept too (teams_session.py). It comes later than Outlook's, so mail
-never waits for it: a renewal for mail keeps one only if it was there already, and Teams
-has renewals of its own, which keep Outlook's token on the way.
+With Teams or Planner on (openspec teams-read-only, D1, D2, planner-access, D1), the
+Microsoft Graph token that the same Outlook page sends is kept too, one for both
+(graph_session.py). It comes later than Outlook's, so mail never waits for it: a renewal for
+mail keeps one only if it was there already, and Teams and Planner have renewals of their
+own, which keep Outlook's token on the way.
 
 Nothing here logs a token, a cookie, a URL's path or what the person types.
 """
@@ -141,9 +142,13 @@ RENEWAL_LATE = (
 )
 BUSY = "The sign-in browser is busy; try again in a minute."
 # What the lock is held for: the person's sign-in, or the renewal of a service.
-PERSON, OUTLOOK, SHAREPOINT, TEAMS = "person", "outlook", "sharepoint", "teams"
+PERSON, OUTLOOK, SHAREPOINT, TEAMS, PLANNER = "person", "outlook", "sharepoint", "teams", "planner"
 TEAMS_AGAIN = "Microsoft asks for you: sign in to Outlook again on the Outlook page to read Teams chats."
 TEAMS_CANCELLED = "The sign-in ended before Teams was connected."
+PLANNER_AGAIN = "Microsoft asks for you: sign in to Outlook again on the Outlook page to use Planner."
+PLANNER_CANCELLED = "The sign-in ended before Planner was connected."
+AGAIN = {TEAMS: TEAMS_AGAIN, PLANNER: PLANNER_AGAIN}
+CANCELLED = {TEAMS: TEAMS_CANCELLED, PLANNER: PLANNER_CANCELLED}
 # SharePoint, as the page and the tools say it. The page opened on each host is the one
 # sharepoint-access opens (MIT; NOTICE-sharepoint-access.txt).
 SHAREPOINT_START = "https://{host}/_layouts/15/sharepoint.aspx"
@@ -240,11 +245,18 @@ class NeedsPerson(SigninError):
 
 
 class NoToken(SigninError):
-    """Outlook's page sent no token that reads chats: asking again soon finds none either."""
+    """Outlook's page sent no token that opens what was asked for: asking again soon finds
+    none either."""
 
 
-class Teams(Protocol):
-    """What Teams' part needs from the rest (teams_session.py)."""
+class GraphService(Protocol):
+    """Teams' or Planner's side of the Graph token (graph_session.py)."""
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def label(self) -> str: ...
 
     @property
     def on(self) -> bool: ...
@@ -255,13 +267,20 @@ class Teams(Protocol):
     @property
     def why(self) -> str: ...
 
-    def take(self, connection: int, tokens: list[str]) -> str:
-        """Keep the one of these tokens that reads the connected account's chats: "", or
-        why there is none."""
-
     def opening(self, opening: bool) -> None: ...
 
     def note(self, why: str) -> None: ...
+
+
+class Graph(Protocol):
+    """The Graph token Teams and Planner share (graph_session.py)."""
+
+    @property
+    def services(self) -> tuple[GraphService, ...]: ...
+
+    def take(self, connection: int, tokens: list[str], first: str = "") -> dict[str, str]:
+        """Keep the one of these tokens that opens the connected services. By service: "",
+        or why it isn't opened."""
 
 
 class SharePoint(Protocol):
@@ -401,8 +420,8 @@ class Run:
         self._hosts = hosts
         self._agent = agent
         self.token: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-        # The bearers sent to Microsoft Graph, while Teams is on: which of them reads chats
-        # is teams_session.py's to say.
+        # The bearers sent to Microsoft Graph, while Teams or Planner is on: which of them
+        # opens what is graph_session.py's to say.
         self.watch_graph = False
         self.graph: list[str] = []
         self.graph_seen = asyncio.Event()
@@ -628,8 +647,9 @@ class Signin:
         self._secret = secret
         self._open = opener or (lambda purpose: Browser.open(url, secret, purpose))
         self._sharepoint: SharePoint | None = None
-        self._teams: Teams | None = None
-        self._teams_rest = 0.0  # until when no renewal is tried for Teams (monotonic)
+        self._graph: Graph | None = None
+        # By service, Teams or Planner: until when no renewal is tried for it (monotonic).
+        self._graph_rest: dict[str, float] = {}
         # One Chromium: whoever drives it holds the lock, and _holder says for what.
         self._lock = asyncio.Lock()
         self._holder = ""
@@ -658,8 +678,16 @@ class Signin:
     def use_sharepoint(self, sharepoint: SharePoint) -> None:
         self._sharepoint = sharepoint
 
-    def use_teams(self, teams: Teams) -> None:
-        self._teams = teams
+    def use_graph(self, graph: Graph) -> None:
+        self._graph = graph
+
+    def _graph_on(self) -> list[GraphService]:
+        """Of Teams and Planner, the ones the person connected."""
+        return [service for service in self._graph.services if service.on] if self._graph is not None else []
+
+    def _graph_service(self, name: str) -> GraphService:
+        assert self._graph is not None
+        return next(service for service in self._graph.services if service.name == name)
 
     @property
     def expired(self) -> int | None:
@@ -667,8 +695,8 @@ class Signin:
         return self._refused.get(OUTLOOK)
 
     def asks_person(self, host: str) -> bool:
-        """Whether Microsoft refused to renew this SharePoint host, or Teams, without the
-        person."""
+        """Whether Microsoft refused to renew this SharePoint host, or Teams or Planner,
+        without the person."""
         return self._refused.get(host) == self._store.connection
 
     @property
@@ -691,7 +719,7 @@ class Signin:
             if not self.agent:
                 self.agent = str((await browser.call("Browser.getVersion")).get("userAgent") or "")
             run = Run(browser, purpose, self._hosts, self.agent)
-            run.watch_graph = self._teams is not None and self._teams.on
+            run.watch_graph = bool(self._graph_on())
             await run.start()
             return run
         except BaseException:
@@ -750,7 +778,7 @@ class Signin:
         else:
             self.outcome = "connected"  # SharePoint's own words are on its hosts
         if self.outcome == "connected" and service == OUTLOOK:
-            await self._sign_in_teams(run, until)  # from the page that is open
+            await self._sign_in_graph(run, until)  # from the page that is open
         if self.outcome == "connected":
             await self._sign_in_sharepoint(run, until)
 
@@ -841,68 +869,91 @@ class Signin:
                 run.refuse_token()
         return None
 
-    # -- Teams, from Outlook's page --------------------------------------------
+    # -- Teams and Planner, from Outlook's page --------------------------------
 
-    async def _sign_in_teams(self, run: Run, until: float) -> None:
-        """Teams' step of a sign-in: wait a little for the token Outlook's page sends to
-        Graph. Whatever happens here, Outlook stays as it is."""
-        teams = self._teams
-        if teams is None or not teams.on or self._store.session is None:
+    async def _sign_in_graph(self, run: Run, until: float) -> None:
+        """Teams' and Planner's step of a sign-in: wait a little for the token Outlook's page
+        sends to Graph. Whatever happens here, Outlook stays as it is."""
+        on = self._graph_on()
+        if not on or self._store.session is None:
             return
-        self._step = TEAMS
-        self._teams_rest = 0.0
-        teams.opening(True)
-        why = ""
+        self._step = TEAMS  # one step for both: the page knows which are on
+        lacking = {service.name: "" for service in on}
+        for service in on:
+            self._graph_rest.pop(service.name, None)
+            service.opening(True)
+        why: dict[str, str] = {}
         try:
-            await self._graph_token(run, self._store.connection, min(until, time.monotonic() + TEAMS_STEP_SECONDS), True)
+            step = min(until, time.monotonic() + TEAMS_STEP_SECONDS)
+            await self._graph_token(run, self._store.connection, step, lacking, True)
         except asyncio.CancelledError:
-            why = TEAMS_CANCELLED
+            why = CANCELLED
             raise
+        except NoToken:
+            why = dict(lacking)
         except (SigninError, LostAccess) as error:
-            why = str(error)
+            why = dict.fromkeys(lacking, str(error))
         except Exception as error:  # a bug here must not read as Outlook's
-            log.error("Teams' step of a sign-in failed: %s", type(error).__name__)
-            why = "The sign-in to Teams failed."
+            log.error("the step for Microsoft Graph of a sign-in failed: %s", type(error).__name__)
+            why = {service.name: f"The sign-in to {service.label} failed." for service in on}
         finally:
-            teams.opening(False)
-            if why:
-                teams.note(why)
+            for service in on:
+                service.opening(False)
+                if service.name in lacking and service.on and why.get(service.name):
+                    service.note(why[service.name])
 
-    async def _graph_token(self, run: Run, connection: int, until: float, hold: bool) -> None:
-        """Wait until the page sent a token that reads chats, and it is kept. Without hold
+    async def _graph_token(self, run: Run, connection: int, until: float, lacking: dict[str, str], hold: bool) -> None:
+        """Wait until the page sent a token that opens each service in `lacking`, and it is
+        kept. `lacking` loses each one that is open, and has why for the others. Without hold
         (a renewal), Outlook's token is kept on the way, and a sign-in form ends it."""
-        teams = self._teams
-        assert teams is not None
         settle = time.monotonic() + SETTLE_SECONDS
-        outlook, looked, why = hold, -1, ""
+        first = self._graph_service(next(iter(lacking)))
+        outlook, looked, kept = hold, -1, False
         while True:
-            if not teams.on:
-                raise LostAccess("Teams was turned off")
+            for name in [name for name in lacking if not self._graph_service(name).on]:
+                del lacking[name]
+                if not lacking and not kept:
+                    raise LostAccess(f"{self._graph_service(name).label} was turned off")
             if run.browser.closed.done():
                 raise SigninError("The sign-in browser closed.")
             if not outlook and run.token.done():
                 outlook = await self._keep_outlook(run, connection)
             if len(run.graph) != looked:
                 looked = len(run.graph)
-                why = teams.take(connection, run.graph)
-                if not why:
-                    self._teams_kept()
-                    await self._keep_sign_in(run, connection)
-                    return
+                for name, why in self._take_graph(connection, run.graph, first.name).items():
+                    if why and name in lacking:
+                        lacking[name] = why
+                    elif not why:
+                        lacking.pop(name, None)
+                        kept = True
             now = time.monotonic()
+            if kept and (not lacking or now >= until):
+                await self._keep_sign_in(run, connection)
+            if not lacking:
+                return
             if now >= until:
-                raise NoToken(why)
+                raise NoToken(next(iter(lacking.values())))
             # Once Outlook's token came, the page is Outlook's own.
             if not outlook and now >= settle and (run.off_site() or await run.on_sign_in()):
-                raise NeedsPerson(TEAMS_AGAIN)
+                raise NeedsPerson(AGAIN[first.name])
             run.graph_seen.clear()
             try:
                 await asyncio.wait_for(run.graph_seen.wait(), min(STEP_POLL_SECONDS, max(0.01, until - now)))
             except TimeoutError:
                 pass
 
+    def _take_graph(self, connection: int, tokens: list[str], first: str = "") -> dict[str, str]:
+        """Keep the best of these tokens, and forget what kept its services from renewing."""
+        assert self._graph is not None
+        whys = self._graph.take(connection, tokens, first)
+        for name, why in whys.items():
+            if not why:
+                self._graph_rest.pop(name, None)
+                self._refused.pop(name, None)
+        return whys
+
     async def _keep_outlook(self, run: Run, connection: int) -> bool:
-        """Store the Outlook token a renewal for Teams saw: a mail call that waits for its
+        """Store the Outlook token a renewal for Teams or Planner saw: a mail call that waits for its
         own turn goes on with it."""
         try:
             renewed = await run.session(run.token.result())
@@ -915,20 +966,16 @@ class Signin:
         self._late = None
         return True
 
-    def _teams_kept(self) -> None:
-        self._teams_rest = 0.0
-        self._refused.pop(TEAMS, None)
-
     async def _keep_sign_in(self, run: Run, connection: int) -> None:
-        """The sign-in cookies Microsoft refreshed until now. Teams is connected already,
-        so a browser that closes meanwhile takes nothing back."""
+        """The sign-in cookies Microsoft refreshed until now. The service is connected
+        already, so a browser that closes meanwhile takes nothing back."""
         session = self._store.session
         if session is None:
             return
         try:
             self._store.refresh_sign_in(connection, session.oid, session.tid, await run.cookies())
         except SigninError:
-            log.info("the sign-in cookies could not be read after Teams was connected")
+            log.info("the sign-in cookies could not be read after the token for Microsoft Graph")
 
     # -- SharePoint, after Outlook or alone -----------------------------------
 
@@ -1137,7 +1184,7 @@ class Signin:
         started = time.monotonic()
         before = self._store.session.token if self._store.session else ""
 
-        def done() -> bool:  # a renewal for Teams keeps Outlook's token as soon as it is there
+        def done() -> bool:  # a renewal for Teams or Planner keeps Outlook's token as soon as it is there
             session = self._store.session
             return connection == self._store.connection and session is not None and session.token != before
 
@@ -1176,8 +1223,8 @@ class Signin:
                     raise SignInAgain(SIGN_IN_AGAIN) from None
                 raise LostAccess(str(error)) from None
         self._store.apply_renewal(connection, renewed)
-        if self._teams is not None and run.graph and not self._teams.take(connection, run.graph):
-            self._teams_kept()
+        if self._graph is not None and run.graph:
+            self._take_graph(connection, run.graph)
         log.info("the token was renewed in %ds", time.monotonic() - started)
 
     @asynccontextmanager
@@ -1291,56 +1338,79 @@ class Signin:
     async def renew_teams(self, connection: int, used: str) -> None:
         """Renew Teams for a call whose token `used` has expired, sharing a renewal under
         way. LostAccess when it can't."""
-        teams = self._teams
-        assert teams is not None
-        if teams.token != used:
+        await self._renew_for(TEAMS, connection, used)
+
+    async def renew_planner(self, connection: int, used: str) -> None:
+        """The same for Planner."""
+        await self._renew_for(PLANNER, connection, used)
+
+    async def _renew_for(self, name: str, connection: int, used: str) -> None:
+        service = self._graph_service(name)
+        if not service.on:  # turned off while a call for it was running
+            raise LostAccess(f"{service.label} is off")
+        if service.token != used:
             return
         if self.signing_in:
             raise LostAccess(SIGNING_IN)
-        if self._refused.get(TEAMS) == connection:
-            raise SignInAgain(TEAMS_AGAIN)
-        running = self._under_way(TEAMS, connection)
-        if running is None and time.monotonic() < self._teams_rest:
-            raise LostAccess(teams.why or "Outlook's page gave no access to Teams; try again later")
-        task = running[1] if running else self._begin_renewal(TEAMS, connection, "", self._renew_teams(connection))
+        if self._refused.get(name) == connection:
+            raise SignInAgain(AGAIN[name])
+        running = self._under_way(name, connection)
+        if running is None and time.monotonic() < self._graph_rest.get(name, 0.0):
+            raise LostAccess(service.why or f"Outlook's page gave no access to {service.label}; try again later")
+        task = running[1] if running else self._begin_renewal(name, connection, "", self._renew_service(service, connection))
         await self._shared(task)
 
     def connect_teams(self) -> None:
         """Try to connect Teams with the kept sign-in, in the background: the person just
         turned it on, or asked to try again."""
-        teams = self._teams
-        if teams is None or not teams.on or self._store.session is None:
+        self._connect_graph(TEAMS)
+
+    def connect_planner(self) -> None:
+        """The same for Planner."""
+        self._connect_graph(PLANNER)
+
+    def graph_works(self, name: str) -> None:
+        """The shared token already opens this service, which the person just connected: what
+        an earlier renewal of its own ended with no longer counts."""
+        self._graph_rest.pop(name, None)
+        self._refused.pop(name, None)
+
+    def _connect_graph(self, name: str) -> None:
+        if self._graph is None or self._store.session is None or not (service := self._graph_service(name)).on:
             return
         connection = self._store.connection
-        self._teams_rest = 0.0
-        self._refused.pop(TEAMS, None)
-        if self._under_way(TEAMS, connection) is None:
-            teams.opening(True)
-            self._begin_renewal(TEAMS, connection, "", self._renew_teams(connection))
+        self.graph_works(name)
+        if self._under_way(name, connection) is None:
+            service.opening(True)
+            self._begin_renewal(name, connection, "", self._renew_service(service, connection))
 
-    async def _renew_teams(self, connection: int) -> None:
-        teams = self._teams
-        assert teams is not None
-        started = time.monotonic()
-        teams.opening(True)
+    async def _renew_service(self, service: GraphService, connection: int) -> None:
+        started, before = time.monotonic(), service.token
+
+        def done() -> bool:  # a renewal for the other of the two brings the token of both
+            return bool(service.token) and service.token != before
+
+        service.opening(True)
         try:
-            await self._in_turn(TEAMS, lambda end, waited: self._renew_graph(connection, end, waited))
-            log.info("Teams was renewed in %ds", time.monotonic() - started)
+            await self._in_turn(
+                service.name, lambda end, waited: self._renew_graph(service.name, connection, end, waited), done
+            )
+            log.info("%s was renewed in %ds", service.label, time.monotonic() - started)
         except (SigninError, LostAccess) as error:
             if isinstance(error, RanOut):  # the cap of it all
                 error = NoToken("Outlook's page did not open in time.")
-            log.info("a renewal for Teams ended: %s", error)
-            if connection == self._store.connection and teams.on:
-                teams.note(str(error))
+            log.info("a renewal for %s ended: %s", service.label, error)
+            if connection == self._store.connection and service.on:
+                service.note(str(error))
                 if isinstance(error, NeedsPerson):
-                    self._refused[TEAMS] = connection
+                    self._refused[service.name] = connection
                 elif isinstance(error, NoToken):
-                    self._teams_rest = time.monotonic() + TEAMS_REST_SECONDS
+                    self._graph_rest[service.name] = time.monotonic() + TEAMS_REST_SECONDS
             raise (SignInAgain if isinstance(error, NeedsPerson) else LostAccess)(str(error)) from None
         finally:
-            teams.opening(False)
+            service.opening(False)
 
-    async def _renew_graph(self, connection: int, end: float, waited: bool) -> None:
+    async def _renew_graph(self, name: str, connection: int, end: float, waited: bool) -> None:
         session = self._store.session
         if session is None or connection != self._store.connection:
             raise LostAccess("the connection changed; try again")
@@ -1354,7 +1424,7 @@ class Signin:
             except SigninError:
                 pass  # the page says what came of it
             try:
-                await self._graph_token(run, connection, until, False)
+                await self._graph_token(run, connection, until, {name: ""}, False)
             except NoToken:
                 if waited and short:
                     raise LostAccess(BUSY) from None
@@ -1374,8 +1444,12 @@ class Signin:
 
     async def stop_teams(self) -> None:
         """End a renewal for Teams. A sign-in at its step sees that Teams is off, and goes
-        on to SharePoint."""
+        on."""
         await self._stop_renewal(TEAMS)
+
+    async def stop_planner(self) -> None:
+        """The same for Planner."""
+        await self._stop_renewal(PLANNER)
 
     async def _stop_renewal(self, service: str) -> None:
         _, _, task = self._renewals.pop(service, (0, "", None))

@@ -65,9 +65,6 @@ SEARCH_PAGES = 8
 SEARCH_SECONDS = 30.0
 # What is left of a tool's time to answer, once a search is stopped in the middle of a page.
 ANSWER_SECONDS = 5.0
-# Tool calls at once, the others wait: each may hold an answer of 4 MB, read into several
-# times that, and the container has 256 MB for mail and SharePoint too.
-CALLS_AT_ONCE = 2
 
 
 def _problem(error: Exception) -> dict[str, Any]:
@@ -143,7 +140,6 @@ async def _read(row: dict[str, Any], members: dict[str, str]) -> Message | None:
 def add_teams_tools(server: MCPServer, service: Service) -> None:
     client, rules, pages = service.teams_client, service.teams_rules, service.teams_pages
     reads = {"read_only_hint": True, "open_world_hint": True}
-    turn = asyncio.Semaphore(CALLS_AT_ONCE)
 
     def check() -> str:
         """The connected account's id, when the person lets agents read its chats."""
@@ -164,7 +160,7 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
         clears = pages.clears
         try:
             me = check()
-            async with asyncio.timeout(TEAMS_TOOL_SECONDS), turn:
+            async with asyncio.timeout(TEAMS_TOOL_SECONDS), service.graph_turn:
                 out = await work(me)
             check()
             if clears != pages.clears:

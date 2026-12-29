@@ -41,7 +41,15 @@ MAX_SHAREPOINT_FILE_BYTES = 8 * 1024 * 1024
 # Teams (openspec teams-read-only): one request, and a whole tool call, as SharePoint's.
 TEAMS_HTTP_SECONDS = 30
 TEAMS_TOOL_SECONDS = 55
-# After a renewal that brought no token Teams takes, how long calls don't try another.
+# Planner (openspec planner-access), the same.
+PLANNER_HTTP_SECONDS = 30
+PLANNER_TOOL_SECONDS = 55
+# Calls of Teams' and Planner's tools at once, both counted together, the others wait: each
+# may hold an answer of 4 MB, read into several times that, and the container has 256 MB for
+# mail and SharePoint too.
+GRAPH_CALLS_AT_ONCE = 2
+# After a renewal that brought no token Teams or Planner takes, how long calls don't try
+# another.
 TEAMS_REST_SECONDS = 600.0
 # The most items a list tool returns in one call, and the most recipients or attendees
 # it shows of each. Lettuce's MCP bridge passes on the first 30,000 characters of an
@@ -51,7 +59,7 @@ MAX_MESSAGES = 30
 MAX_EVENTS = 30
 MAX_TASKS = 50
 MAX_LISTED_PEOPLE = 3
-# Teams' and SharePoint's lists are filled up to this size instead (paging.answer_size):
+# Teams', Planner's and SharePoint's lists are filled up to this size instead (paging.answer_size):
 # their rows differ too much for a number of them. The rest is for what goes around them.
 MAX_ANSWER_CHARS = 27_000
 

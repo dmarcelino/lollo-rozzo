@@ -6863,13 +6863,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </div>
         <ul>
           <li>The Outlook page, its stream and the sign-in hosts need an Access JWT for the lollo&#39;s own application (CF_LOLLO_AUD); Lettuce&#39;s JWT is refused</li>
-          <li>Every tool checks the stored level, allowed recipients, self-events, shared mailboxes, SharePoint sites and Teams chats when it runs, so calling /mcp directly gains nothing</li>
+          <li>Every tool checks the stored level, allowed recipients, self-events, shared mailboxes, SharePoint sites, Teams chats and Planner&#39;s level when it runs, so calling /mcp directly gains nothing</li>
           <li>The token and cookies are sealed with OUTLOOK_SECRET, which lives only in this service&#39;s environment, on a volume nothing else mounts</li>
-          <li>The sign-in browser&#39;s only network is outlook-signin, and its only way out lollo-outlook&#39;s proxy: port 443 of Microsoft&#39;s hosts, the person&#39;s two SharePoint hosts and Microsoft Graph while SharePoint and Teams are on, or one the person allowed, public addresses only</li>
+          <li>The sign-in browser&#39;s only network is outlook-signin, and its only way out lollo-outlook&#39;s proxy: port 443 of Microsoft&#39;s hosts, the person&#39;s two SharePoint hosts while SharePoint is on, Microsoft Graph while Teams or Planner is on, or one the person allowed, public addresses only</li>
           <li>/mcp answers only Host lollo-outlook with no Origin; the tunnel routes only /outlook/ to it</li>
           <li>Outlook, SharePoint and Microsoft Graph are called directly (trust_env off), and lollo-outlook is in NO_PROXY, so pipelock never sees the token, the cookies or the mail</li>
           <li>SharePoint is off until the person turns it on: GET only, only the sites they listed, its cookies in a sealed file of their own and sent only to the host that set them</li>
           <li>Teams is off until the person connects it and has reviewed their chats: GET only, never a private chat or one with anyone from outside the organization, its token in a sealed file of its own</li>
+          <li>Planner is off until the person connects it and sets a level: reads every plan the account can open, writes tasks only in listed plans, only full deletes; same sealed token as Teams</li>
         </ul>
       </div>
 
@@ -6883,7 +6884,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <li>BFF and app-server share one network namespace; agents run as root in the app-server and can call /mcp</li>
           <li>The allowed recipients guard the account&#39;s identity, not what an agent reads within its level</li>
           <li>Outlook REST v2.0 is retired and unsupported by Microsoft; a tenant can refuse a sign-in from a server. Sealing is not encryption against someone with the volume and stack.env</li>
-          <li>SharePoint&#39;s read-only, and Teams&#39;, is this service&#39;s limit, not Microsoft&#39;s; Teams chats, names and the text in files are not screened, only pages are</li>
+          <li>What limits SharePoint, Teams and Planner is this service, not Microsoft; Teams chats, Planner plans, names and the text in files are not screened, only pages are</li>
         </ul>
       </div>
 
@@ -6982,7 +6983,7 @@ html .archify-update-notice[data-header] .archify-update-notice__pill{border-col
 html[data-present="true"] .archify-update-notice,html[data-embed="true"] .archify-update-notice{display:none}
 @media (min-width:1080px){html:not([data-present="true"], [data-embed="true"]):has(.archify-update-notice[data-viewer]) .header-row{width:fit-content;max-width:100%}}
 @media print{.archify-update-notice{display:none!important}}</style>
-<div class="archify-update-notice no-print" data-archify-update-notice="" data-installed-version="3.3.4" data-available-version="3.4.0" role="note" aria-label="Archify update"><div class="archify-update-notice__pill"><span class="archify-update-notice__text">↑ Archify 3.4.0 available</span><button class="archify-update-notice__copy" type="button" hidden data-prompt="Update my installed Archify skill to 3.4.0 (confirm my current install method and scope first, then follow https://archify.si/llms.txt)." data-copied-label="Copied for Agent"><span aria-live="polite">Copy update prompt</span></button><a class="archify-update-notice__link" href="https://github.com/tt-a1i/archify/releases/tag/v3.4.0" target="_blank" rel="noopener noreferrer">Notes</a><label class="archify-update-notice__close" title="Dismiss update notice"><input class="archify-update-notice__dismiss" type="checkbox" aria-label="Dismiss update notice"><span aria-hidden="true">×</span></label></div><script>(() => {
+<div class="archify-update-notice no-print" data-archify-update-notice="" data-installed-version="3.3.4" data-available-version="3.5.0" role="note" aria-label="Archify update"><div class="archify-update-notice__pill"><span class="archify-update-notice__text">↑ Archify 3.5.0 available</span><button class="archify-update-notice__copy" type="button" hidden data-prompt="Update my installed Archify skill to 3.5.0 (confirm my current install method and scope first, then follow https://archify.si/llms.txt)." data-copied-label="Copied for Agent"><span aria-live="polite">Copy update prompt</span></button><a class="archify-update-notice__link" href="https://github.com/tt-a1i/archify/releases/tag/v3.5.0" target="_blank" rel="noopener noreferrer">Notes</a><label class="archify-update-notice__close" title="Dismiss update notice"><input class="archify-update-notice__dismiss" type="checkbox" aria-label="Dismiss update notice"><span aria-hidden="true">×</span></label></div><script>(() => {
   const notice = document.currentScript.parentElement;
   const copy = notice.querySelector('.archify-update-notice__copy');
   const label = copy.firstElementChild;

@@ -1,5 +1,5 @@
 """Logging with a last line of defence: the tokens and cookies of each kept session
-(Outlook's, SharePoint's, Teams') are registered here and scrubbed from any log record that
+(Outlook's, SharePoint's, Microsoft Graph's) are registered here and scrubbed from any log record that
 happens to contain one. Nothing is supposed to log one; this catches mistakes, not
 design."""
 

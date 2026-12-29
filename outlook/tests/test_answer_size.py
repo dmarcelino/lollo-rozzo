@@ -12,6 +12,7 @@ from lollo_outlook.app import create_app
 
 from . import mail
 from .conftest import EMAIL, ORIGIN, PEER, call_raw, connect
+from .planner import turn_on as planner_on
 from .sharepoint import turn_on as sharepoint_on
 from .teams import HAL, LUCIUS, TID, person, quote, turn_on
 
@@ -179,6 +180,42 @@ def test_every_page_of_chats_is_passed_on_whole(teams_text, fake_teams):
         fake_teams.chat("x" * 60 + str(number), *people, topic=None, at=number)
     rows = all_pages(teams_text, "teams_list_chats", {"limit": 50}, "chats")
     assert len(rows) == len(set(rows)) == 80
+
+
+# ── Planner (openspec planner-access) ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize("long", [False, True])
+def test_every_page_of_planners_lists_is_passed_on_whole(service, text, fake_planner, long):
+    planner_on(service, fake_planner)
+    people = [person(number) for number in range(100, 120 if long else 101)]
+    fake_planner.people.update({who: f"{number} " + "Long Name " * (11 if long else 1) for number, who in enumerate(people)})
+    title = 'A "quoted" title ' * (15 if long else 1)
+    plan = fake_planner.plan("launch", title, *(f"{number} {title}"[:250] for number in range(1, 80)))
+    for number in range(120):
+        fake_planner.task(plan, f"t{number}", *people, title=title, dueDateTime="2026-12-01T09:00:00Z")
+        fake_planner.plan(f"p{number}", title)
+    for tool, args, key, count in (
+        ("planner_list_tasks", {"plan": plan}, "tasks", 120), ("planner_list_buckets", {"plan": plan}, "buckets", 79),
+        ("planner_list_plans", {}, "plans", 121),
+    ):  # fmt: skip
+        rows = all_pages(text, tool, args, key)
+        assert len(rows) == len(set(rows)) == count
+
+
+def test_a_task_of_the_longest_kind_is_passed_on_whole(service, text, fake_planner):
+    planner_on(service, fake_planner)
+    people = [person(number) for number in range(100, 120)]
+    fake_planner.people.update({who: f"{number} " + "Long Name " * 11 for number, who in enumerate(people)})
+    details = {
+        "description": 'Some "quoted" words.\n' * 2_000,
+        "checklist": {str(number): {"title": f"{number} " + "Do this " * 12, "isChecked": False} for number in range(100)},
+        "references": {f"https%3A//example%2Ecom/{number}/" + "x" * 1_900: {"alias": "The brief " * 20} for number in range(20)},
+    }
+    task = fake_planner.task(fake_planner.plan("launch"), "poster", *people, details=details, title="Long " * 50)
+    answer = text("planner_read_task", task=task)
+    out = json.loads(answer)
+    assert len(answer) < PASSED_ON and out["task"]["shortened"] is True and out["note"]
 
 
 # ── SharePoint (openspec sharepoint-read-only) ───────────────────────────────

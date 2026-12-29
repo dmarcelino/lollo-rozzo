@@ -15,6 +15,9 @@ from Outlook before the check (the draft may have been composed at a looser mome
 Empty list means no recipient restriction (the level still gates whether sending
 exists at all). The guard fails closed: a caller that cannot produce a clean list
 of addresses must refuse rather than send.
+
+Planner's list of who agents may assign tasks to has the same form and goes through the same
+code, but there an empty list allows only the person (openspec planner-access, D5).
 """
 
 from __future__ import annotations
@@ -70,12 +73,14 @@ class AllowedRecipients:
 
     Build it from a stored list and the account address; `outside()` names the
     recipients a send or invite would reach that the list does not cover.
+    `empty_allows_all` is mail's meaning of an empty list; without it, an empty list
+    leaves only the account itself.
     """
 
-    def __init__(self, entries: Iterable[str], own: str | None = None):
+    def __init__(self, entries: Iterable[str], own: str | None = None, empty_allows_all: bool = True):
         normalized = normalize_entries(entries)
-        # Empty: the person set no restriction, so everything is in-list.
-        self.unrestricted = not normalized
+        # Empty: for mail the person set no restriction, so everything is in-list.
+        self.unrestricted = empty_allows_all and not normalized
         self.addresses: set[str] = set()
         self.domains: set[str] = set()
         for entry in normalized:

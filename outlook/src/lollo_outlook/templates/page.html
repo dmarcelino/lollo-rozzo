@@ -25,7 +25,9 @@
     </div>
     <div role="status">
       <p class="muted" data-step="sharepoint"{{ " hidden" if not at_sharepoint }}>Outlook is connected. Now SharePoint opens; Cancel ends only that.</p>
-      <p class="muted" data-step="teams"{{ " hidden" if not at_teams }}>Outlook is connected. Now Teams connects by itself, in up to half a minute; Cancel leaves Outlook connected.</p>
+      {# One step for the token Teams and Planner share. #}
+      {% set both = status_info.teams.on and status_info.planner.on %}
+      <p class="muted" data-step="teams"{{ " hidden" if not at_teams }}>Outlook is connected. Now {{ "Teams and Planner connect by themselves" if both else "Planner connects by itself" if status_info.planner.on else "Teams connects by itself" }}, in up to half a minute; Cancel leaves Outlook connected.</p>
     </div>
     <form method="post" action="{{ base }}/signin/cancel">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -239,6 +241,87 @@
     <form method="post" action="{{ base }}/teams/off">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="button ghost">Turn Teams off</button>
+    </form>
+  {% endif %}
+</section>
+
+{% set planner = status_info.planner %}
+<section class="card" id="planner">
+  <h2>Planner</h2>
+  {% if planner_error %}<div class="banner bad" role="alert"><p>{{ planner_error }}</p></div>{% endif %}
+  <p>Agents can work with your Microsoft Planner plans, as far as the level you set here. Premium plans can't be used.</p>
+  <p class="muted">Every limit here is this service's own, not Microsoft's: what it keeps could do far more than Planner.
+    It uses your own sign-in and not an app your company approved, so for a company account ask your IT department first.</p>
+  {% if not planner.on %}
+    {% if status_info.connected %}
+    <form method="post" action="{{ base }}/planner/connect">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button">Connect Planner</button>
+    </form>
+    <p class="muted">Connecting lets no agent do anything yet: you set the level next.</p>
+    {% else %}
+    <p class="muted">Sign in to Outlook above first.</p>
+    {% endif %}
+  {% else %}
+    <div class="banner{{ " good" if planner.state == "connected" }}" role="status">
+      <p>Planner is <strong>{{ planner.state }}</strong>{% if planner.why %}. {{ planner.why }}{% endif %}</p>
+    </div>
+    {% if planner.state == "connecting" %}
+    <p class="muted">Connecting takes up to a minute. Reload the page to see how it ended.</p>
+    {% elif planner.state == "not connected" and not status_info.connected %}
+    <p class="muted">Sign in to Outlook above: Planner connects right after it.</p>
+    {% elif planner.state == "not connected" and signin.available and not signin.signing_in %}
+    <form method="post" action="{{ base }}/planner/connect" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button">Try again</button>
+    </form>
+    <form method="post" action="{{ base }}/signin/start" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button ghost">Sign in to Outlook and Planner</button>
+    </form>
+    {% endif %}
+
+    <h3>Before you set a level</h3>
+    <ul class="points">
+      <li>From <code>readonly</code> up, agents read <strong>every plan your account can open</strong>, not only the ones you list for writing.</li>
+      <li>Nothing checks the text of plans for instructions meant for agents, also when screening is on. Anyone who can write in one
+        of those plans can put text in front of an agent.</li>
+      <li>What agents write shows to everyone in the plan, <strong>under your name</strong>.</li>
+      <li>A task is your own when you are its only assignee, also when a colleague created it. A task assigned to nobody is not
+        your own.</li>
+      <li>Only <code>full</code> lets agents delete. <strong>A deleted task can't be recovered</strong>, and text an agent overwrites can't be brought back either.</li>
+      <li>A company account needs your IT department's agreement.</li>
+    </ul>
+    <form method="post" action="{{ base }}/planner/settings">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="account" value="{{ planner_account }}">
+      <fieldset class="choices">
+        <legend>What agents may do</legend>
+        <label class="check"><input type="radio" name="planner_level" value=""{{ " checked" if not planner_form.level }}>
+          <span><strong>off</strong>: nothing</span></label>
+        {% for level in levels.planner %}
+        <label class="check"><input type="radio" name="planner_level" value="{{ level }}"{{ " checked" if planner_form.level == level }}>
+          <span><strong>{{ level }}</strong>: {{ planner_levels[level] }}{% if level == "full" %} <span class="danger">Can't be undone</span>{% endif %}</span></label>
+        {% endfor %}
+      </fieldset>
+      <p class="muted">Each level includes the ones above it. From <code>create</code> on, agents write only in the plans you list.</p>
+      <div class="field">
+        <label for="planner_assignees">People agents may assign tasks to</label>
+        <p class="muted" id="planner-assignees-hint">One address or <code>@domain</code> per line, used from <code>manage</code> on. <strong>Leave empty for nobody but you.</strong>
+          This is not the allowed recipients list for mail, where empty means no restriction, and neither changes the other.</p>
+        <textarea id="planner_assignees" name="planner_assignees" rows="3" aria-describedby="planner-assignees-hint" autocomplete="off" autocapitalize="off" spellcheck="false">{{ planner_form.assignees }}</textarea>
+      </div>
+      <button class="button">Save Planner</button>
+    </form>
+
+    <h3>Plans agents may write in</h3>
+    <p>{% if planner.plans %}You list {{ planner.plans }} plan{{ "s" if planner.plans != 1 }}.{% else %}You list no plan, so agents can't write in any, whatever the level.{% endif %}</p>
+    {% if planner.state == "connected" %}
+    <p class="actions"><a class="button ghost" href="{{ base }}/planner">Choose plans</a></p>
+    {% endif %}
+    <form method="post" action="{{ base }}/planner/off">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button ghost">Turn Planner off</button>
     </form>
   {% endif %}
 </section>

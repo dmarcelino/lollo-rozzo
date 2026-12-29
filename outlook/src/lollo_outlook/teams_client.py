@@ -32,10 +32,10 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 import httpx
 
 from .config import TEAMS_HTTP_SECONDS, TEAMS_REST_SECONDS
+from .graph_session import EXPIRY_WINDOW_SECONDS, GraphAccess
 from .levels import is_chat_id
 from .outlook_client import counted_renewal
 from .signinhosts import GRAPH_HOST
-from .teams_session import TeamsSession
 from .tokens import LostAccess, SessionStore
 
 log = logging.getLogger("lollo_outlook.teams")
@@ -50,7 +50,6 @@ PAGE = 50
 MAX_MEMBER_PAGES = 40
 # Ids in one question about sign-in names, as a real tenant answered them.
 NAMES_AT_ONCE = 15
-EXPIRY_WINDOW_SECONDS = 60
 REFUSED_AGAIN = "Microsoft refused the access to Teams that Outlook's page gave."
 NEWEST_FIRST = "lastMessagePreview/createdDateTime desc"
 
@@ -107,7 +106,7 @@ def _chat_path(chat: str, end: str = "") -> str:
 
 
 class TeamsClient:
-    def __init__(self, store: SessionStore, session: TeamsSession, http: httpx.AsyncClient | None = None):
+    def __init__(self, store: SessionStore, session: GraphAccess, http: httpx.AsyncClient | None = None):
         self._store = store
         self._session = session
         self._renewer: Renewer | None = None
@@ -186,7 +185,8 @@ class TeamsClient:
             await self._renewer(connection, token)
         token = self._session.token
         if not token or connection != self._store.connection:
-            raise LostAccess("the connection changed; try again")
+            why = self._session.why if connection == self._store.connection else ""
+            raise LostAccess(why or "the connection changed; try again")
         try:
             return await self._answer(connection, path, query, token)
         except _Expired:
@@ -301,9 +301,17 @@ def _values(data: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def _following(data: dict[str, Any], paths: tuple[str, ...]) -> str:
-    """The query of Graph's link to the next page. The link itself is never asked for:
-    the query goes back to the address this came from. One that names another host, or
-    another thing than `paths` (which Graph may write in its own way), is refused."""
+    query = next_query(data, paths)
+    if query is None:
+        raise TeamsError("Teams answered with a link to somewhere else; it was not followed")
+    return query
+
+
+def next_query(data: dict[str, Any], paths: tuple[str, ...]) -> str | None:
+    """The query of Graph's link to the next page, or "" without one. The link itself is
+    never asked for: the query goes back to the address this came from. None for one that
+    names another host, or another thing than `paths` (which Graph may write in its own
+    way): the caller refuses it (Planner's client too)."""
     link = data.get("@odata.nextLink")
     if not isinstance(link, str) or not link:
         return ""
@@ -313,5 +321,5 @@ def _following(data: dict[str, Any], paths: tuple[str, ...]) -> str:
         parts = urlsplit("")
     allowed = {unquote(f"{ROOT}{path}").lower() for path in paths if path}
     if parts.scheme != "https" or parts.netloc.lower() != GRAPH_HOST or unquote(parts.path).lower() not in allowed or not parts.query:
-        raise TeamsError("Teams answered with a link to somewhere else; it was not followed")
+        return None
     return parts.query

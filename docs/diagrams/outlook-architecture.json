@@ -513,13 +513,14 @@
       "title": "Boundaries that hold",
       "items": [
         "The Outlook page, its stream and the sign-in hosts need an Access JWT for the lollo's own application (CF_LOLLO_AUD); Lettuce's JWT is refused",
-        "Every tool checks the stored level, allowed recipients, self-events, shared mailboxes, SharePoint sites and Teams chats when it runs, so calling /mcp directly gains nothing",
+        "Every tool checks the stored level, allowed recipients, self-events, shared mailboxes, SharePoint sites, Teams chats and Planner's level when it runs, so calling /mcp directly gains nothing",
         "The token and cookies are sealed with OUTLOOK_SECRET, which lives only in this service's environment, on a volume nothing else mounts",
-        "The sign-in browser's only network is outlook-signin, and its only way out lollo-outlook's proxy: port 443 of Microsoft's hosts, the person's two SharePoint hosts and Microsoft Graph while SharePoint and Teams are on, or one the person allowed, public addresses only",
+        "The sign-in browser's only network is outlook-signin, and its only way out lollo-outlook's proxy: port 443 of Microsoft's hosts, the person's two SharePoint hosts while SharePoint is on, Microsoft Graph while Teams or Planner is on, or one the person allowed, public addresses only",
         "/mcp answers only Host lollo-outlook with no Origin; the tunnel routes only /outlook/ to it",
         "Outlook, SharePoint and Microsoft Graph are called directly (trust_env off), and lollo-outlook is in NO_PROXY, so pipelock never sees the token, the cookies or the mail",
         "SharePoint is off until the person turns it on: GET only, only the sites they listed, its cookies in a sealed file of their own and sent only to the host that set them",
-        "Teams is off until the person connects it and has reviewed their chats: GET only, never a private chat or one with anyone from outside the organization, its token in a sealed file of its own"
+        "Teams is off until the person connects it and has reviewed their chats: GET only, never a private chat or one with anyone from outside the organization, its token in a sealed file of its own",
+        "Planner is off until the person connects it and sets a level: reads every plan the account can open, writes tasks only in listed plans, only full deletes; same sealed token as Teams"
       ]
     },
     {
@@ -530,7 +531,7 @@
         "BFF and app-server share one network namespace; agents run as root in the app-server and can call /mcp",
         "The allowed recipients guard the account's identity, not what an agent reads within its level",
         "Outlook REST v2.0 is retired and unsupported by Microsoft; a tenant can refuse a sign-in from a server. Sealing is not encryption against someone with the volume and stack.env",
-        "SharePoint's read-only, and Teams', is this service's limit, not Microsoft's; Teams chats, names and the text in files are not screened, only pages are"
+        "What limits SharePoint, Teams and Planner is this service, not Microsoft; Teams chats, Planner plans, names and the text in files are not screened, only pages are"
       ]
     },
     {

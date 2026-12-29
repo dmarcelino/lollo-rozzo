@@ -119,9 +119,9 @@ The body of a write is built from named fields, never passed through from the ag
                  +--------- the ETag of that same read ------------> write
 ```
 
-Using the ETag of the read that was checked closes the gap between the two: if someone joined the task or it changed, Microsoft answers 412 and nothing is written. The tool then says that the task changed, and doesn't try again by itself.
+The task is read again right before the write, and left alone if it changed since the first read. The ETag of that read goes with the write: Microsoft refuses (409 or 412) a delete, or a change of a field that changed since. It accepts a change of another field, so someone who joins in the moment after the last read doesn't stop it. That is accepted. The tool says when the task changed, and doesn't try again by itself.
 
-A description or checklist has its own ETag, which doesn't change with the assignees. So for those a colleague could be added in the moment between the check and the write. That is accepted: a delete or a change of the task itself has no such gap.
+A description or checklist has its own ETag, which doesn't change with the assignees. The task is read right before those writes too, and the same moment is left.
 
 A bucket must be one of the plan's own.
 
@@ -169,3 +169,54 @@ The tools' descriptions say what is needed.
 - `manage` can take people off a task (D3).
 - A delete gives the task's title as well as its id (D9).
 - A history of what agents changed waits for a later version (D3).
+
+## Decisions during implementation
+
+Made while building, without the person unless it says so.
+
+**Groups 5 and 6 were built before task 4.1 was run.** They were to wait for R5 and R6. On 2026-12-29 the person decided that writing be built, `manage` and `full` without a test first, to be tried by hand with a development build (task 7.4). Until 4.1 is run, changing and assigning are tested against a fake Graph only.
+
+**What task 4.1 found.** One run of a throwaway script on the same tenant, 2026-12-29, with one test task that was assigned to the account itself alone and deleted at the end.
+
+| # | Question | Answer |
+|---|---|---|
+| R5 | Does changing a task work? | **Yes.** Title, priority, progress and dates answered 204 and were read back |
+| R5 | Its details? | **Yes.** Description and two checklist entries answered 204, and the entries kept their order |
+| R5 | Its assignees? | **Yes.** Adding and taking off the person answered 204 and were read back |
+| R5 | Does an old ETag answer 412? | **Not as expected.** A change of the same field, of the details, and a delete answered 409. A change of **another** field was accepted with 204 and written |
+| R6 | An address into one id, and an id into a name? | **Yes,** for the person's own address and id. Not tried for anyone else |
+| R3 | Does the page send the token when Teams is off? | **Not tested.** It needs a build with this change |
+
+**D7 did not hold as written, and was changed.** When a colleague joins the person's own task between the check and the write, the newer change is to the assignees, so Microsoft sees no conflict with a new title and accepts the old ETag. The person decided on 2026-12-29 to accept the gap and make it smaller, and the spec was corrected to say so. The task is now read once more right before each write, after a renewal too, and nothing is sent when it changed since the first read. What is left is the time between that read and Microsoft's handling of the write. In it, an agent at `edit` can change the title, bucket, dates, priority or progress of a task that was the person's own a moment before.
+
+- **`teams_session.py` is now `graph_session.py`** (D1), since it is no longer Teams' alone. The file on the volume keeps its name, `teams.enc`, its seal's label and its fields, so a connected Teams stays connected and a rollback still reads it.
+- **A working token is never replaced by one that opens less.** Of several tokens, the one that opens most of what is on is taken, then the one that lasts longest. Otherwise a renewal for Planner could take Teams' chats away.
+- **A token no connected service can use is deleted,** also while one of the two is on, so that no credential is kept for nothing.
+- **Each service has its own renewal, refusal mark and ten minutes of rest,** so a token without Planner's permission doesn't stop Teams. In a sign-in the two share one step.
+- **A call that is still running when its service is turned off starts no renewal.** This holds for Teams too, where it was missing.
+- **Connecting sets no level.** The person sets it after reading the points the spec wants next to it. Turning Planner off drops the level and keeps both lists, as Teams keeps its private chats.
+- **An id is exactly 28 letters, digits, `-` or `_`,** the form Microsoft documents for plans and tasks. A stricter form than "no slash" also catches a title given in place of an id.
+- **A link is accepted from `planner.cloud.microsoft` and `tasks.office.com` only** and is never opened. The forms of a link come from Microsoft's own addresses, not from a test on an account: if one isn't recognized, the page says to copy the address again and nothing is added.
+- **A plan added by its link must be one the account can read,** checked with one request, so the list holds no plan by mistake.
+- **The choice of plans is a page of its own,** as Teams' review is, because it asks Microsoft. The settings page never waits for Graph. Listed plans that Microsoft's list leaves out are shown first, so that they can be taken off.
+- **The levels are radio buttons with a sentence each,** not a menu like the other services', since the spec wants what each level risks to be seen while choosing.
+- **A description is read as plain text unless it holds an HTML element or a comment;** then it is read as a page would show it, with its line breaks. "a < b", `<hal@example.com>` and a word to fill in such as `<title>` stay as they are: an agent that writes a description back must not lose them.
+- **The form of the level and the assignees names the account it was shown for,** as the forms of the plans do, so that a page left open from one mailbox can't set another's.
+- **A task read alone is cut to fit** in what Lettuce passes on: first the description, then the checklist and links, each with how many were left out.
+- **Planner supports neither `$top` nor filters, so a cursor remembers Microsoft's page and the tasks of it that were given.** A plan that changes meanwhile can still show a task twice or miss one, as Microsoft's own pages can.
+- **Teams' and Planner's tools share one limit of two calls at once.** With two each, the memory check's peak rose by about 28 MB, to 221 of the container's 256 MB (task 7.2).
+- **No code was ported from `owa-planner`,** so there is no licence notice to add.
+
+Writing (groups 5 and 6):
+
+- **The writer uses the reading client's token and renewal** (`with_token`), so the two can't differ in when they renew or rest. It sends through a method of its own.
+- **The gate runs again right before each request,** on the task as read once more, also before the one repeat after a 401: a renewal can take most of a minute, in which the person may change the level or a list.
+- **Any answer not known to mean "refused" counts as not known:** no answer, a 5xx, a redirect, a 201 without an id. A call that runs out of time while a write is out says the same.
+- **An argument the writing tools don't know is refused.** The SDK leaves such arguments out silently, and then an agent that gave another plan would think it had moved the task.
+- **A day is written as 10:00 UTC,** so that it is the same day in most time zones. Only days are taken, no times.
+- **Priority and progress are Planner's own words,** written as the numbers Planner itself sets (1, 3, 5, 9; 0, 50, 100).
+- **The checklist is changed entry by entry,** by ids that reading a task now gives, so that one change doesn't overwrite the rest. New entries carry order hints built by Microsoft's formula, to keep their order.
+- **A description longer than 12,000 characters is refused:** reading gives no more than that, so an agent could not see what it wrote.
+- **Someone is taken off by address, or by the name the task shows** when only one assignee has it. Without the name, people who left the directory could not be taken off.
+- **An address matches a person's mail address or sign-in name.** If those belong to two people, it is refused.
+- **`change` with nothing to change is refused** and sends nothing.

@@ -2,6 +2,8 @@
 
 Note (2026-12-27): the sidecar can also read the person's SharePoint, off until they turn it on and read only: openspec change `sharepoint-read-only`. It has a session of its own beside Outlook's, made with the same kept sign-in. It was built against a fake SharePoint and has not been tried on a real tenant. [README.md](README.md#sharepoint-is-read-only-and-only-the-listed-sites) has its rules.
 
+Note (2026-12-29): it can also read the person's Microsoft Planner plans, and write in those they list as far as the level they set, off until they connect it, with the same Graph token as Teams: openspec change `planner-access`. This is the first use of that token that writes. The built sidecar was not tried on a real tenant. [README.md](README.md#planner-reads-every-plan-and-its-lists-are-about-writing) has its rules.
+
 Note (2026-12-28): it can also read the person's Teams chats, off until they turn it on and read only: openspec change `teams-read-only`. It uses the token Outlook's own page sends to Microsoft Graph, and leaves out every chat with someone from outside the organization. Parts of it were tried on one real tenant, the built sidecar was not. [README.md](README.md#teams-is-read-only-and-one-gate-decides-which-chats) has its rules.
 
 Note (2026-12-17): the sidecar no longer uses Microsoft Graph or the bookmarklet. It calls Outlook REST v2.0 with the token of a sign-in on the page, in the sign-in browser `lollo-outlook-signin`: openspec change `outlook-rest-streamed-signin`. The record below is kept as it was.

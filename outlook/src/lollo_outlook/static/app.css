@@ -94,18 +94,22 @@ details summary {
   font-weight: 600;
 }
 
-/* Teams: the chats to keep private. A topic is a colleague's, and can be one long word. */
-.chats {
+/* Teams' chats to keep private, Planner's plans and levels. A topic or a title is a
+   colleague's, and can be one long word. */
+.chats,
+.choices {
   margin: 14px 0 0;
   padding: 0;
   border: 0;
   min-width: 0;
 }
-.chats legend {
+.chats legend,
+.choices legend {
   padding: 0;
   font-weight: 600;
 }
-.item .check {
+.item .check,
+.choices .check {
   display: flex;
   gap: 10px;
   align-items: flex-start;
@@ -113,10 +117,12 @@ details summary {
   padding: 4px 0;
   cursor: pointer;
 }
-.item .check > span {
+.item .check > span,
+.choices .check > span {
   min-width: 0;
 }
-.item .check input {
+.item .check input,
+.choices .check input {
   flex: none;
   width: 20px;
   height: 20px;
@@ -134,6 +140,11 @@ details summary {
 .card.review form > p,
 .actions {
   margin: 12px 0;
+}
+/* Planner: what deletes for good. */
+.danger {
+  color: var(--bad);
+  font-weight: 600;
 }
 .points {
   padding-left: 20px;

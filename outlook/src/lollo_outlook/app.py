@@ -3,7 +3,7 @@ host only) and the Outlook page at /outlook/ (every route needs a verified Acces
 JWT of the lollo's application). The page signs the person in to Outlook through
 the sign-in browser's stream (signin.py, stream.py), sets the policy and
 screening, sets SharePoint's address and sites, connects Teams and reviews its
-chats, and releases withheld mail."""
+chats, connects Planner and sets its level and lists, and releases withheld mail."""
 
 from __future__ import annotations
 
@@ -15,11 +15,11 @@ from contextlib import asynccontextmanager
 from importlib import resources
 from typing import Any
 
+from jinja2 import Environment, PackageLoader, select_autoescape
 from lollo_common.auth import COOP, FETCH, FORM, PAGE, Authenticator, AuthError, admit
 from lollo_common.limits import BodyLimit
 from lollo_common.lollo import stylesheet
 from lollo_common.mailscreen import Finding, Part, Verdict, not_screened
-from jinja2 import Environment, PackageLoader, select_autoescape
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -29,19 +29,33 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import icons
-from .config import PREFIX, TEAMS_TOOL_SECONDS
+from .config import PLANNER_TOOL_SECONDS, PREFIX, TEAMS_TOOL_SECONDS
 from .guard import Guard
-from .levels import InvalidPolicy, LEVELS, MAX_SITES, SERVICES, SHAREPOINT, TEAMS, is_chat_id
+from .levels import (
+    LEVELS,
+    MAX_PLANS,
+    MAX_SITES,
+    PLANNER,
+    SERVICES,
+    SHAREPOINT,
+    TEAMS,
+    InvalidPolicy,
+    is_chat_id,
+    is_planner_id,
+    plan_of_link,
+)
 from .mcp_tools import build_server
-from .service import Service
+from .paging import Page
+from .planner_client import NotThere, PlannerError
+from .planner_reader import title_of
 from .screenstore import MAX_TRUSTED, TrustedError
+from .service import Service
 from .sharepoint_tools import AfterAnswer
 from .signin import SHAREPOINT as SHAREPOINT_ALONE
 from .signin import SigninError
 from .signinhosts import HostError
-from .paging import Page
 from .stream import Stream, Tickets
-from .teams_client import TeamsError
+from .teams_client import TeamsError, together
 from .teams_rules import OTHER_KIND, OUTSIDE, PRIVATE, UNKNOWN, Reviewed
 from .tokens import LostAccess
 
@@ -116,9 +130,18 @@ def reviewed(chat: Reviewed) -> dict[str, Any]:
 
 Handler = Callable[[HttpRequest, str], Awaitable[Response]]
 # The services of the page's one policy form, which sends every one of them: a missing
-# one means off. SharePoint and Teams have forms of their own, so saving the others leaves
-# them alone.
-PAGE_SERVICES = tuple(service for service in SERVICES if service not in (SHAREPOINT, TEAMS))
+# one means off. SharePoint, Teams and Planner have forms of their own, so saving the others
+# leaves them alone.
+PAGE_SERVICES = tuple(service for service in SERVICES if service not in (SHAREPOINT, TEAMS, PLANNER))
+# What each of Planner's levels adds, for the person who chooses one.
+PLANNER_LEVELS = {
+    "readonly": "read plans, buckets, tasks and their details",
+    "create": "also add tasks, for nobody or for you",
+    "edit": "also change your own tasks: agents can overwrite their title, description and checklist",
+    "manage": "also change anyone's tasks, so agents can overwrite your colleagues' too, assign them to the people "
+    "listed below, and take people off them",
+    "full": "also delete any task, for good",
+}
 # Why a chat is left out (teams_rules.py), for the person whose chats they are.
 LEFT_OUT_WORDS = {
     "": "",
@@ -129,6 +152,8 @@ LEFT_OUT_WORDS = {
 }
 CHAT_NAMES = 10
 REVIEW = "review"
+PLANS = "plans"
+UNKNOWN_PLAN = "(a plan that can't be read right now)"
 KIND_WORDS = {"event": "Invitation", "page": "SharePoint page"}
 # How agents address the sidecar on the stack network (compose/outlook.yml).
 INTERNAL_NAME = "lollo-outlook"
@@ -193,6 +218,8 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         sharepoint_error: str = "",
         sharepoint_form: dict[str, Any] | None = None,
         teams_error: str = "",
+        planner_error: str = "",
+        planner_form: dict[str, str] | None = None,
     ) -> Response:
         store = service.screening
         items = [
@@ -230,6 +257,11 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
                 "sites": "\n".join(service.policy.sharepoint_sites),
             },
             max_sites=MAX_SITES,
+            planner_error=planner_error,
+            planner_levels=PLANNER_LEVELS,
+            planner_account=service.planner_plans_id(),
+            planner_form=planner_form
+            or {"level": service.policy.level(PLANNER) or "", "assignees": "\n".join(service.policy.planner_assignees)},
             withheld=items,
             unscreened=store.unscreened_last_day(),
         )
@@ -364,6 +396,135 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         if allow:
             return signin_section("teams")
         return RedirectResponse(f"{PREFIX}/teams?saved=1", status_code=303, headers=SECURITY_HEADERS)
+
+    # ── Planner ──────────────────────────────────────────────────────────
+    async def planner_connect(request: HttpRequest, email: str) -> Response:
+        try:
+            await service.connect_planner()
+        except InvalidPolicy as e:
+            return await show(email, 409, planner_error=str(e))
+        log.info("Planner is being connected")
+        return signin_section("planner")
+
+    async def planner_off(request: HttpRequest, email: str) -> Response:
+        await service.turn_off_planner()
+        log.info("Planner was turned off")
+        return signin_section("planner")
+
+    async def update_planner(request: HttpRequest, email: str) -> Response:
+        """Planner's level and who agents may assign tasks to."""
+        form = await request.form()
+        if form.get("account") != service.planner_plans_id():
+            return await show(email, 409, planner_error="Another mailbox was connected meanwhile, so nothing was saved.")
+        level, assignees = (v if isinstance(v, str) else "" for v in (form.get("planner_level"), form.get("planner_assignees")))
+        try:
+            service.update_planner(level or None, _lines(assignees))
+        except InvalidPolicy as e:
+            typed = {"level": level[:20], "assignees": assignees[:20_000]}
+            return await show(email, 400, planner_error=f"Nothing was changed. {e}", planner_form=typed)
+        log.info("the Planner settings were saved level=%s", level or "off")
+        return signin_section("planner")
+
+    async def plan_titles(plans: list[str]) -> list[tuple[str, str]]:
+        """The title of each of these plans, as far as they can be read now."""
+
+        async def titled(plan: str) -> tuple[str, str]:
+            try:
+                return plan, title_of(await service.planner_client.plan(plan))
+            except PlannerError:
+                return plan, UNKNOWN_PLAN
+
+        return await together(*(titled(plan) for plan in plans))
+
+    async def choose(
+        email: str, further: str = "", status: int = 200, problem: str = "", saved: bool = False, link: str = ""
+    ) -> Response:
+        """The person's plans, with the ones agents may write in ticked. It asks Microsoft, so
+        it is a page of its own."""
+        planner = service.status()["planner"]
+        if not planner["on"] or not service.planner.token:
+            return signin_section("planner")
+        connection, clears = service.store.connection, service.planner_pages.clears
+        at = service.planner_pages.find(further, PLANS, connection, False) if further else None
+        listed = list(service.policy.planner_plans)
+        plans: list[tuple[str, str]] = []
+        following, loaded = "", False
+        if further and at is None:
+            problem = problem or "That list is no longer up to date; this is its start."
+        try:
+            async with asyncio.timeout(PLANNER_TOOL_SECONDS):
+                rows, following = await service.planner_client.plans(at.link if at else "")
+                plans = [(row["id"], title_of(row)) for row in rows if is_planner_id(row.get("id"))]
+                if at is None:  # the listed ones Microsoft's list doesn't have, or not yet
+                    here = {plan for plan, _ in plans}
+                    plans = [*await plan_titles([plan for plan in listed if plan not in here]), *plans]
+            loaded = True
+        except (PlannerError, LostAccess, TimeoutError) as e:
+            why = "Planner took too long" if isinstance(e, TimeoutError) else str(e).rstrip(".")
+            problem, status = f"Your plans can't be shown: {why}. Reload the page to try again.", max(status, 503)
+            plans = []
+        more = service.planner_pages.keep(Page(following, PLANS, connection, False, {}), clears) if following else ""
+        return render(
+            "planner.html",
+            email,
+            status=status,
+            planner_error=problem,
+            saved=saved,
+            loaded=loaded,
+            account=service.planner_plans_id(),
+            plans=[{"id": plan, "title": title, "listed": plan in listed} for plan, title in plans],
+            further=at is not None,
+            more=more,
+            max_plans=MAX_PLANS,
+            link=link,
+        )
+
+    async def planner_choose(request: HttpRequest, email: str) -> Response:
+        query = request.query_params
+        return await choose(email, query.get("further", "")[:100], saved=query.get("saved") == "1")
+
+    def plans_saved() -> RedirectResponse:
+        return RedirectResponse(f"{PREFIX}/planner?saved=1", status_code=303, headers=SECURITY_HEADERS)
+
+    async def planner_plans(request: HttpRequest, email: str) -> Response:
+        """Saves what was ticked, of the plans that were shown."""
+        form = await request.form()
+        if form.get("account") != service.planner_plans_id():
+            return await choose(email, status=409, problem="Another mailbox was connected meanwhile, so nothing was saved.")
+        shown, listed = ([str(v) for v in form.getlist(name)] for name in ("shown", "listed"))
+        try:
+            service.set_plans(shown, listed)
+        except InvalidPolicy as e:
+            return await choose(email, status=400, problem=f"Nothing was saved. {e}")
+        log.info("the plans agents may write in were saved")
+        return plans_saved()
+
+    async def planner_add(request: HttpRequest, email: str) -> Response:
+        """One plan by its link, which is read here and never opened. Only a plan the account
+        can open is added."""
+        form = await request.form()
+        typed = form.get("link")
+        typed = typed[:2000] if isinstance(typed, str) else ""
+
+        async def refused(status: int, why: str) -> Response:
+            return await choose(email, status=status, problem=f"The plan was not added. {why}", link=typed)
+
+        if form.get("account") != service.planner_plans_id():
+            return await refused(409, "Another mailbox was connected meanwhile.")
+        if not (plan := plan_of_link(typed)):
+            return await refused(400, "That is not a link to a plan: copy it from the address bar with the plan open in Planner.")
+        try:
+            async with asyncio.timeout(PLANNER_TOOL_SECONDS):
+                await service.planner_client.plan(plan)
+            service.add_plan(plan)
+        except NotThere:
+            return await refused(400, "Microsoft doesn't let your account read it here. Premium plans can't be used.")
+        except (PlannerError, LostAccess, TimeoutError):
+            return await refused(503, "It could not be checked right now; try again in a minute.")
+        except InvalidPolicy as e:
+            return await refused(400, str(e))
+        log.info("a plan agents may write in was added by its link")
+        return plans_saved()
 
     # ── sign-in ──────────────────────────────────────────────────────────
     tickets = Tickets()
@@ -520,6 +681,12 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         Route("/teams/connect", page(teams_connect, post=True), methods=["POST"]),
         Route("/teams/off", page(teams_off, post=True), methods=["POST"]),
         Route("/teams/private", page(teams_private, post=True), methods=["POST"]),
+        Route("/planner", page(planner_choose)),
+        Route("/planner/connect", page(planner_connect, post=True), methods=["POST"]),
+        Route("/planner/off", page(planner_off, post=True), methods=["POST"]),
+        Route("/planner/settings", page(update_planner, post=True), methods=["POST"]),
+        Route("/planner/plans", page(planner_plans, post=True), methods=["POST"]),
+        Route("/planner/plans/add", page(planner_add, post=True), methods=["POST"]),
         Route("/signin/start", page(signin_start, post=True), methods=["POST"]),
         Route("/signin/cancel", page(signin_cancel, post=True), methods=["POST"]),
         Route("/signin/ticket", page(signin_ticket, post=True), methods=["POST"]),

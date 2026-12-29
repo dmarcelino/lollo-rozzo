@@ -253,6 +253,7 @@
         "Tasks: off, readonly or manage",
         "SharePoint: off, or readonly on the sites you list",
         "Teams chats: off, or readonly; never the ones you keep private or with people from outside",
+        "Planner: off, or a level; agents read every plan you can open, and write only in the plans you list",
         "Sends and invitations only to your allowed recipients; shared mailboxes read-only",
         "Screening, off until you turn it on: flagged mail from anyone you don't trust is withheld until you release it"
       ]
@@ -264,7 +265,7 @@
         "It limits who the account mails or invites, not what an agent reads within its level",
         "Mail, event and task text can still mislead an agent: screening is detection, and an email written to pass it passes",
         "Outlook REST v2.0 is retired and unsupported by Microsoft, and your tenant can refuse a sign-in from a server",
-        "Nothing checks Teams chats or the text inside a SharePoint file; read-only is this service's limit, not Microsoft's"
+        "Nothing checks Teams chats, Planner plans or the text inside a SharePoint file; these limits are this service's, not Microsoft's"
       ]
     },
     {

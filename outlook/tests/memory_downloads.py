@@ -1,6 +1,6 @@
-"""Ten downloads of 8 MB at once, and ten Teams answers just under their limit, while mail
-is read, in the container's own memory limit (openspec sharepoint-read-only, D10, and
-teams-read-only, task 6.2). Not collected by pytest, whose process would share
+"""Ten downloads of 8 MB at once, with ten Teams and ten Planner answers just under their
+limit, while mail is read, in the container's own memory limit (openspec
+sharepoint-read-only, D10, teams-read-only, task 6.2, and planner-access, task 7.2). Not collected by pytest, whose process would share
 the limit: the service runs in one process, as in production, and its clients in another.
 tests/run-sidecar.sh runs it in a container of 256 MB:
 
@@ -27,6 +27,9 @@ SIZE = 8 * 1024 * 1024
 CHATS = 10
 CHAT_MESSAGES = 50
 CHAT_BYTES = 39 * 1024 * 1024 // 10
+# One answer with a plan's tasks, near planner_client.MAX_BYTES (4 MB).
+PLANS = 10
+PLAN_BYTES = 39 * 1024 * 1024 // 10
 
 
 class Endless(httpx.AsyncByteStream):
@@ -44,8 +47,8 @@ def serve(port: int) -> None:
     from lollo_outlook.config import Settings
     from lollo_outlook.service import Service
 
+    from . import planner, teams
     from .conftest import EMAIL, ORIGIN, OUTLOOK_SECRET, FakeOutlook, session
-    from . import teams
     from .sharepoint import FakeSharepoint, turn_on
 
     logs.setup()
@@ -69,24 +72,40 @@ def serve(port: int) -> None:
     large = json.dumps({"value": chats.messages[chat]}).encode()
     chats.messages[chat].clear()
 
+    plans = planner.FakePlanner()
+    plan = plans.plan("large")
+    row = json.dumps(plans.tasks[plans.task(plan, "t", teams.HAL)])
+    # Many small tasks take the most memory once read.
+    count = PLAN_BYTES // (len(row) + 8)
+    tasks = json.dumps({"value": [{**json.loads(row), "id": planner.planner_id(f"t{n}")} for n in range(count)]}).encode()
+
     class Large(httpx.AsyncByteStream):
+        def __init__(self, body: bytes):
+            self._body = body
+
         async def __aiter__(self):
-            for at in range(0, len(large), 65536):
-                yield large[at : at + 65536]
+            for at in range(0, len(self._body), 65536):
+                yield self._body[at : at + 65536]
                 await asyncio.sleep(0)
 
+    def planned(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=Large(tasks)) if str(request.url).endswith("/tasks") else plans._handle(request)
+
     def graph(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, stream=Large()) if "/messages" in str(request.url) else chats._handle(request)
+        return httpx.Response(200, stream=Large(large)) if "/messages" in str(request.url) else chats._handle(request)
 
     service = Service(
         settings,
         teams_http=httpx.AsyncClient(transport=httpx.MockTransport(graph)),
+        planner_http=httpx.AsyncClient(transport=httpx.MockTransport(planned)),
         http=httpx.AsyncClient(transport=FakeOutlook().transport()),
         sharepoint_http=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
     )
     service.store.set(session(oid=teams.ALFRED, tid=teams.TID))
     turn_on(service, "/sites/finance")
+    chats.token = plans.token = teams.graph_token(scp=planner.BOTH)
     teams.turn_on(service, chats)
+    planner.turn_on(service, plans)
     app = create_app(service, Authenticator(settings, key_resolver=lambda token: None), ORIGIN)
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="error")
 
@@ -113,15 +132,17 @@ async def drive(port: int) -> dict:
                 await asyncio.sleep(0.05)
         downloads = [asyncio.ensure_future(call(http, "sharepoint_download_file", {"file": "/sites/finance/a.bin"})) for _ in range(FILES)]
         reads = [asyncio.ensure_future(call(http, "teams_read_chat", {"chat": "19:large@thread.v2"})) for _ in range(CHATS)]
+        tasks = [asyncio.ensure_future(call(http, "planner_list_tasks", {"plan": "large".ljust(28, "_")})) for _ in range(PLANS)]
         mail = []
-        while not all(d.done() for d in downloads + reads):
+        while not all(d.done() for d in downloads + reads + tasks):
             mail.append(await call(http, "read_message", {"message_id": "m1"}))
             await asyncio.sleep(0.1)
-        files, chats = [await d for d in downloads], [await r for r in reads]
+        files, chats, plans = [await d for d in downloads], [await r for r in reads], [await t for t in tasks]
         healthy = (await http.get("/healthz")).status_code == 200
     return {
         "files": sum(not error and size > SIZE * 4 // 3 for size, error, _ in files),
         "chats": sum(not error for _, error, _ in chats),
+        "plans": sum(not error for _, error, _ in plans),
         "mail": sum(not error for _, error, _ in mail),
         "mail_failed": sum(error for _, error, _ in mail),
         "slowest_mail": round(max(took for _, _, took in mail), 2),
@@ -143,7 +164,8 @@ def main() -> int:
         server.join()
     got |= {"alive": alive, "peak_mb": resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024}
     print(json.dumps(got))
-    good = got["files"] == FILES and got["chats"] == CHATS and got["mail"] > 0 and not got["mail_failed"] and got["healthy"] and alive
+    whole = (got["files"], got["chats"], got["plans"]) == (FILES, CHATS, PLANS)
+    good = whole and got["mail"] > 0 and not got["mail_failed"] and got["healthy"] and alive
     return 0 if good else 1
 
 

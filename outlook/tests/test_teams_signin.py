@@ -15,10 +15,10 @@ import pytest
 from lollo_outlook import crypto, logs
 from lollo_outlook import signin as signin_module
 from lollo_outlook.config import TEAMS_TOOL_SECONDS
+from lollo_outlook.graph_session import KIND, NO_CHATS, NO_TOKEN, OTHER_ACCOUNT, GraphSession
 from lollo_outlook.service import Service
 from lollo_outlook.signin import BUSY, RENEWAL_LATE, TEAMS, TEAMS_AGAIN, TEAMS_CANCELLED, Signin
 from lollo_outlook.teams_client import TeamsError
-from lollo_outlook.teams_session import KIND, NO_CHATS, NO_TOKEN, OTHER_ACCOUNT, TeamsSession
 from lollo_outlook.tokens import LostAccess
 
 from .conftest import EMAIL, outlook_token, session
@@ -221,7 +221,7 @@ async def test_leaving_teams_step_keeps_outlook(service, signin, plan, monkeypat
 async def expired(service, fake_teams):
     turn_on(service, fake_teams)
     fake_teams.chat("budget", HAL)
-    service.teams._expires_at = 0
+    service.graph._expires_at = 0
     fake_teams.token = graph_token(jti="new")
 
 
@@ -377,7 +377,7 @@ async def test_a_file_that_does_not_belong_is_deleted_on_load(service, settings,
     raw = {"token": "t" * 40, "expires_at": time.time() + 99, "oid": HAL if what == "account" else ALFRED, "tid": TID}
     data = b"garbage" if what == "garbage" else crypto.seal(service.store.key, json.dumps(raw).encode(), b"other" if what == "kind" else KIND)
     open(settings.teams_path, "wb").write(data)
-    assert TeamsSession(settings, service.store, what != "off").token == ""
+    assert GraphSession(settings, service.store, ["teams"] if what != "off" else []).token == ""
     assert not os.path.exists(settings.teams_path)
 
 

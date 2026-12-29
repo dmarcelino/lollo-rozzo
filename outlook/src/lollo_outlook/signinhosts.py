@@ -6,7 +6,8 @@ during the current sign-in, kept in memory for the page.
 SharePoint's hosts are apart (openspec sharepoint-read-only, D4): the person's two, by
 their exact names, and only while SharePoint is on. No other name under sharepoint.com
 is ever reached, not even one allowed by hand. Microsoft Graph's host is reached the same
-way, by its exact name and only while Teams is on (openspec teams-read-only, D1).
+way, by its exact name and only while Teams or Planner is on (openspec teams-read-only, D1,
+planner-access, D1).
 
 Only the page changes the person's list. No MCP tool shows or changes it.
 """
@@ -77,8 +78,8 @@ class SigninHosts:
         """The person's SharePoint hosts; none while SharePoint is off."""
         self._sharepoint = frozenset(hosts)
 
-    def use_teams(self, on: bool) -> None:
-        """Whether Outlook's page may call Microsoft Graph."""
+    def use_graph(self, on: bool) -> None:
+        """Whether Outlook's page may call Microsoft Graph: for Teams or Planner."""
         self._graph = on
 
     def _load(self) -> list[str]:
@@ -135,7 +136,7 @@ class SigninHosts:
         if under(host, SHAREPOINT_DOMAINS):
             raise HostError("SharePoint is turned on in its own section, with your SharePoint address.")
         if under(host, (GRAPH_HOST,)):
-            raise HostError("Microsoft Graph is used for Teams alone, which is connected in its own section.")
+            raise HostError("Microsoft Graph is used for Teams and Planner alone, each connected in its own section.")
         if under(host, FIXED) or host in self._allowed:
             return host
         if len(self._allowed) >= MAX_ALLOWED:
