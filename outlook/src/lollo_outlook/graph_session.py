@@ -43,7 +43,12 @@ NO_TOKEN = "Outlook's page gave no access to Teams in time."
 PLANNER_OTHER_ACCOUNT = "Planner came back as another account than the connected mailbox."
 NO_PLANS = "This account gives no access to Planner."
 PLANNER_NO_TOKEN = "Outlook's page gave no access to Planner in time."
+NO_SENDING = "This account gives no access to write in Teams."
 NOT_BOTH = "Outlook's page gave no access that opens both Teams and Planner."
+
+
+# What sending a chat message takes, one of them. Never asked for: without it, agents only read.
+SENDS = frozenset({"chatmessage.send", "chat.readwrite"})
 
 
 @dataclass(frozen=True)
@@ -144,6 +149,11 @@ class GraphSession:
     def opens(self, access: GraphAccess) -> bool:
         return access.on and bool(self._scopes & access.needs.scopes)
 
+    @property
+    def sends(self) -> bool:
+        """Whether the kept token may send a chat message."""
+        return bool(self._scopes & SENDS)
+
     def _opened(self) -> frozenset[str]:
         return frozenset(access.name for access in self.services if self.opens(access))
 
@@ -156,16 +166,18 @@ class GraphSession:
 
     def take(self, connection: int, tokens: Iterable[str], first: str = "") -> dict[str, str]:
         """Keep the token among these that opens most of the connected services, `first`
-        before another, and lasts longest. By service: "" when the token kept just now opens
-        it, else why not. A token that still works is never given up for one that opens less,
-        so that connecting one service can't disconnect the other."""
+        before another, then one that may send a chat message while Teams is on, then the one
+        that lasts longest. By service: "" when the token kept now opens it, else why not. A
+        token that still works is never given up for one that opens less, so that connecting
+        one service can't disconnect the other, nor for one that opens the same but can't send."""
         whys = {access.name: access.needs.no_token for access in self.services}
         on = [access for access in self.services if access.on]
         session = self._store.session
         if not on or session is None or connection != self._store.connection:
             return whys
         held = frozenset[str]() if self.expired(EXPIRY_WINDOW_SECONDS) else self._opened()
-        best: tuple[tuple[int, bool, float], str, frozenset[str]] | None = None
+        held_sends = bool(held) and self.teams.on and self.sends
+        best: tuple[tuple[int, bool, bool, float], str, frozenset[str]] | None = None
         for token in tokens:
             try:
                 claims = claims_of(token)
@@ -186,12 +198,16 @@ class GraphSession:
             if not held <= opens:
                 whys.update(dict.fromkeys(opens - held, NOT_BOTH))
                 continue
-            rank = (len(opens), first in opens, expires_at)
+            sends = self.teams.on and bool(scopes & SENDS)
+            if held_sends and not sends and opens == held:
+                whys.update(dict.fromkeys(held, ""))
+                continue
+            rank = (len(opens), first in opens, sends, expires_at)
             if best is None or rank > best[0]:
                 best = rank, token, scopes
         if best is None:
             return whys
-        (_, _, self._expires_at), self._token, self._scopes = best
+        (*_, self._expires_at), self._token, self._scopes = best
         # Before it is written: an error while writing must not log it.
         self._protect()
         self._save(session.oid, session.tid)
@@ -254,6 +270,11 @@ class GraphAccess:
     def token(self) -> str:
         """The kept token, or "" when it doesn't open this service."""
         return self._session.token if self._session.opens(self) else ""
+
+    @property
+    def only_reads(self) -> bool:
+        """Whether there is a token for this service that may not send a chat message."""
+        return bool(self.token) and not self._session.sends
 
     @property
     def why(self) -> str:

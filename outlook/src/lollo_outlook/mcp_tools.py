@@ -37,6 +37,7 @@ from .screening import attachment
 from .service import Service
 from .sharepoint_tools import add_sharepoint_tools
 from .teams_tools import add_teams_tools
+from .teams_write_tools import teams_write_tools
 from .tokens import LostAccess
 
 REMINDER_SHOWN = (
@@ -69,7 +70,8 @@ INSTRUCTIONS = (
     "the level it needs. Sending and calendar invitations are limited to an allowed-recipients list when the user "
     "set one. The sharepoint_ tools read pages and files on the SharePoint sites the user listed, once the user "
     "turned SharePoint on; the using-sharepoint skill says how. The teams_ tools list, read and search the user's Teams "
-    "chats inside the organization, once the user allowed it. The planner_ tools read the user's Microsoft Planner plans "
+    "chats inside the organization, once the user allowed it; teams_message_user writes to the user, in their own chat "
+    "with themselves, and to nobody else, when the user allows that too. The planner_ tools read the user's Microsoft Planner plans "
     "and tasks, once the user connected Planner, and write in the plans the user listed, as far as the level they set. " + UNTRUSTED
 )
 
@@ -346,7 +348,7 @@ def _datetime_tz(value: str, tz: str) -> dict[str, str]:
 
 
 def build_server(service: Service) -> MCPServer:
-    server = MCPServer(name="outlook", instructions=INSTRUCTIONS, tools=planner_write_tools(service))
+    server = MCPServer(name="outlook", instructions=INSTRUCTIONS, tools=[*planner_write_tools(service), *teams_write_tools(service)])
     client, gate = service.client, service.gate
 
     def require(service_name: str, level: str) -> None:

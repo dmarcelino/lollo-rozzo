@@ -3,7 +3,8 @@
 Each stack can connect **one Outlook mailbox** for its agents: mail, calendar and
 tasks, plus read-only access to shared mailboxes and, if the person turns them on, to the
 SharePoint sites they list, to their Teams chats (one with people from outside the
-organization only if they allow it) and to their Microsoft Planner plans. The person signs in to Outlook on
+organization only if they allow it) and to their Microsoft Planner plans. Agents can also write to the
+person in Teams, if the person allows that. The person signs in to Outlook on
 their Outlook page, in a browser that runs on the server and is shown on the page,
 and decides there exactly how far agents may go — read only, organise, draft,
 send — and who they may send to. It is opt-in, behind the `lollo-outlook` profile.
@@ -119,7 +120,7 @@ A file in a **site below another site** may be answered as not found, because it
 To stop, set SharePoint to **off** and save. This deletes the SharePoint sign-in from the server and keeps your address and list.
 
 ### Teams chats
-Agents can also list, read and search your Teams chats: one-to-one, group and meeting chats. It is **off until you turn it on**, and it is **read only**: agents can't write, react or delete. Once it is on, they can read every chat with people inside your organization, and a chat with anyone from outside only if you allow that chat.
+Agents can also list, read and search your Teams chats: one-to-one, group and meeting chats. It is **off until you turn it on**, and then it is **read only**: agents can't react or delete, and can write only [to you](#messages-to-you), if you choose that. Once it is on, they can read every chat with people inside your organization, and a chat with anyone from outside only if you allow that chat.
 
 > **Not yet tried as a whole on a real account.** How it connects, how it recognizes people from outside and the search were each tried on one. Whether reading a chat leaves its messages unread for you, and shows your colleagues nothing, still has to be checked.
 
@@ -127,6 +128,7 @@ Agents can also list, read and search your Teams chats: one-to-one, group and me
 
 1. Under **Teams chats** on the Outlook page, press **Connect Teams**. The page connects with the sign-in it already has, which takes up to a minute; reload to see how it ended. If it could not, the page says why, with **Try again** and **Sign in to Outlook and Teams**. A problem with Teams never disconnects your mail. **From then on agents can read every chat with colleagues, new ones included.** You approve nothing more.
 2. To keep a chat from agents, or to allow one with people from outside, press **Choose chats**. The page lists your recent chats, 50 at a time, and says for each closed one why. Tick **Keep private** or **Let agents read this chat**, and press **Save**. It works from the next thing an agent asks, and you can change it at any time. You can keep at most 500 chats private, and allow at most 500.
+3. To let agents write to you as well, choose **self-messages** under **What agents may do** and press **Save level** ([Messages to you](#messages-to-you)). Connecting always starts at **readonly**.
 
 > **If you connected Teams before this version** and had not let agents read yet, they still can't. Press **Turn Teams off** and connect it again to let them.
 
@@ -152,12 +154,37 @@ An agent can list chats by a topic or a name, read one chat back from any date, 
 
 The link of a file in a chat opens only if its site is one you listed under [SharePoint](#sharepoint).
 
+#### Messages to you
+At **self-messages**, an agent can send you a message in Teams, in your own chat with yourself (Teams shows it with your name and "(You)"). It can write to nobody else. Use it for:
+
+- **Alerts:** "Tell me in Teams when the report is ready."
+- **Drafts:** "Write a reply to Hal and send it to me in Teams." You read it, change it, and copy it into the other chat yourself.
+
+A message looks like this:
+
+> *from Lucius:*
+> Remember to buy the **milk**
+
+- **Teams shows and keeps these messages as your own.** They come from your account. If your organization keeps or reviews Teams messages, it keeps these too, as written by you.
+- **The first line says which agent wrote it,** by the name the agent gives itself. No agent can leave that line out, but nothing checks the name: one agent can use another's.
+- **Treat it like a message from a stranger if it asks you to sign in, pay or open something.** An agent can be misled by what it read. A link always shows its whole address, and opens that address and no other.
+- **Read a draft before you copy it.** It may rest on text from other people that nothing checked.
+- **Agents can't read that chat,** so your own notes there stay yours. An agent can't check whether its message arrived either. When Microsoft gives no answer, it tells you so, and you can look.
+- **Your chat shows as unread after a message, but don't count on a notification.** In one live test, the chat showed as unread and Teams gave no notification.
+- **Simple styles only:** bold, italic, strikethrough, lists, quotes and code. There are no mentions, pictures or attachments. A text can have at most 8,000 characters; a longer one is refused, not shortened.
+
+If the agent says that Teams didn't take the message and you have never written to yourself in Teams, send yourself one message there first and try again. Some accounts give no access to write; the page then says so, and agents can still read.
+
+> **Tried with one plain message only.** In one live test it arrived in the account's own chat and nowhere else. Styles, several messages in a row and very long ones have not been tried live yet. Microsoft doesn't document this way of writing to yourself, so it can stop working without notice.
+
+To stop, choose **readonly** and press **Save level**.
+
 #### Good to know
 - **Your colleagues aren't told** that agents can read what they write to you.
 - **Nothing checks chats** for text written to mislead an agent, whether screening is on or off. That matters most in a chat with people from outside, but a colleague can paste text from outside, and a colleague's account can be taken over.
 - **What an agent read stays in its conversation**, also after you mark the chat private.
 
-To stop, press **Turn Teams off**. This deletes the Teams access from the server and keeps your choices of chats. When you connect again, agents can read again at once, with the same choices. Signing in with another account turns Teams off and empties them.
+To stop, press **Turn Teams off**. This deletes the Teams access from the server and keeps your choices of chats. When you connect again, agents can read again at once, with the same choices; you choose **self-messages** again if you want it. Signing in with another account turns Teams off and empties them.
 
 ### Planner
 Agents can also work with your Microsoft Planner plans: read them, and, as far as you allow, add, change, assign and delete tasks in the plans you list. It is **off until you connect it**. Premium plans can't be used.
@@ -233,11 +260,13 @@ What the Outlook connection protects, and what it does not.
   do there, on every site you can open, writing and deleting included. The service only
   ever reads, and only the sites you listed; someone who took the cookies would not be
   held to that.
-- **Teams' read-only is ours too.** With Teams on, the service also keeps the token that
+- **Teams' limits are ours too.** With Teams on, the service also keeps the token that
   Outlook's own page uses for Microsoft Graph, sealed the same way. It could do more than
-  read chats: write messages as you, for one. The service only ever reads, and only the
-  chats that aren't left out; someone who took the token would not be held to that.
-  Microsoft can end this way in at any time, without notice, and then only Teams stops.
+  these levels allow: write to other people as you, for one. The service reads only the
+  chats that aren't left out, and writes only to you, in your own chat, if you chose
+  **self-messages**; someone who took the token would not be held to that. This way in uses
+  no approval of an app, so whoever manages your account has to agree to it.
+  Microsoft can end it at any time, without notice, and then only Teams stops.
 - **Planner's limits are ours too.** Planner uses the same Microsoft Graph token as Teams,
   kept while either is on. It could do far more than read plans: change and delete tasks,
   files and groups, for example. The service reads plans and writes only tasks, in the plans

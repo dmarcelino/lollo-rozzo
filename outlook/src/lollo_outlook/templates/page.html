@@ -211,9 +211,10 @@
   <h2>Teams chats</h2>
   {% if teams_error %}<div class="banner bad" role="alert"><p>{{ teams_error }}</p></div>{% endif %}
   <p>Once you connect Teams, agents can list, read and search your chats with people inside your organization. They can read
-    a chat with anyone from outside only if you allow that chat. They can never write, react or delete, and channels are
-    always left out.</p>
-  <p class="muted">Read-only is this service's own limit, not Microsoft's: what it keeps could do more than read chats.
+    a chat with anyone from outside only if you allow that chat. They can never react or delete, nor write
+    to anyone but you, and only if you allow that. Channels are always left out.</p>
+  <p class="muted">All of this is this service's own limit, not Microsoft's: what it keeps could do more, such as write to
+    other people.
     It uses your own sign-in and not an app your company approved, so for a company account ask your IT department first.
     Nothing checks the text of chats before an agent reads it.</p>
   {% if not teams.on %}
@@ -259,6 +260,35 @@
     <form method="post" action="{{ base }}/signin/start" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="button ghost">Sign in to Outlook and Teams</button>
+    </form>
+    {% endif %}
+    {% if teams.allowed %}
+    <form method="post" action="{{ base }}/teams/level">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="account" value="{{ teams_level_mark }}">
+      <fieldset class="choices">
+        <legend>What agents may do</legend>
+        {% for level in levels.teams %}
+        <label class="check"><input type="radio" name="teams_level" value="{{ level }}"{{ " checked" if teams.level == level }}{% if level == "self-messages" %} aria-describedby="self-messages-points"{% endif %}>
+          <span><strong>{{ level }}</strong>: {{ teams_levels[level] }}</span></label>
+        {% endfor %}
+      </fieldset>
+      <div id="self-messages-points">
+        <p>With <code>self-messages</code>:</p>
+        <ul class="points">
+          <li>Agents can write in your own Teams chat, the one with yourself, and to nobody else.</li>
+          <li>Teams shows and keeps those messages <strong>as your own</strong>, also where your organization keeps or reviews
+            messages.</li>
+          <li>Each starts with a line such as <em>from Lucius:</em> with the name the agent gives itself. Nothing checks that name.</li>
+          <li>Agents can't read that chat.</li>
+          <li>The chat shows as unread. Don't count on a notification from Teams.</li>
+        </ul>
+      </div>
+      {% if teams.only_reads %}
+      <div class="banner{{ " bad" if teams.level == "self-messages" }}" role="status"><p>This account gives no access to write in Teams, so agents can only read
+        chats, whatever the level.</p></div>
+      {% endif %}
+      <button class="button">Save level</button>
     </form>
     {% endif %}
     <form method="post" action="{{ base }}/teams/off">

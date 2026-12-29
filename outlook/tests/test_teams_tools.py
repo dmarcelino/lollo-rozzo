@@ -73,7 +73,9 @@ def test_every_tool_waits_for_the_person(client, service, fake_teams):
     assert not [name for name, args in TOOLS.items() if "error" in call_tool(client, name, args)]
 
 
-def test_the_tools_only_read(client, service, tools, fake_teams):
+@pytest.mark.parametrize("level", ["readonly", "self-messages"])
+def test_the_reading_tools_only_read(client, service, tools, fake_teams, level):
+    service.set_teams_level(level)
     chat = fake_teams.chat("budget", HAL)
     fake_teams.hit(chat, fake_teams.say(chat, HAL, "budget"))
     for name, args in TOOLS.items():
@@ -84,7 +86,7 @@ def test_the_tools_only_read(client, service, tools, fake_teams):
         "http://lollo-outlook:8000/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
         headers={"accept": "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18"},
     ).json()["result"]["tools"]  # fmt: skip
-    ours = {t["name"]: t for t in listed if t["name"].startswith("teams_")}
+    ours = {t["name"]: t for t in listed if t["name"].startswith("teams_") and t["name"] != "teams_message_user"}
     assert set(ours) == set(TOOLS)
     for tool in ours.values():
         assert tool["annotations"]["readOnlyHint"] is True and "are left out" in tool["description"] and "not allowed on the Outlook page" in tool["description"] and "untrusted" in tool["description"]

@@ -519,7 +519,7 @@
         "/mcp answers only Host lollo-outlook with no Origin; the tunnel routes only /outlook/ to it",
         "Outlook, SharePoint and Microsoft Graph are called directly (trust_env off), and lollo-outlook is in NO_PROXY, so pipelock never sees the token, the cookies or the mail",
         "SharePoint is off until the person turns it on: GET only, only the sites they listed, its cookies in a sealed file of their own and sent only to the host that set them",
-        "Teams is off until the person connects it: GET only, never a private chat, one with anyone from outside the organization only if the person allowed it, its token in a sealed file of its own",
+        "Teams is off until the person connects it: reads with GET only, never a private chat, one with anyone from outside the organization only if the person allowed it; writes only to the person's own chat, at self-messages; its token in a sealed file of its own",
         "Planner is off until the person connects it and sets a level: reads every plan the account can open, writes tasks only in listed plans, only full deletes; same sealed token as Teams"
       ]
     },

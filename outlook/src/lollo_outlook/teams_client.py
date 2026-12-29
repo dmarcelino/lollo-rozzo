@@ -14,7 +14,8 @@ counted while it arrives and stopped above MAX_BYTES. What an answer means:
 | a redirect   | an error, not followed                                     |
 
 Which chats an agent may have is NOT decided here (teams_rules.py), nor what of a message
-(teams_messages.py). Nothing here logs an address, an id, a name or text.
+(teams_messages.py). What writes to the person is teams_writer.py, which uses this class only
+for the token (`with_token`). Nothing here logs an address, an id, a name or text.
 """
 
 from __future__ import annotations
@@ -75,8 +76,8 @@ class TooLarge(TeamsError):
     pass
 
 
-class _Expired(Exception):
-    pass
+class Expired(Exception):
+    """401: Graph no longer takes the token, and did nothing."""
 
 
 async def together[T](*work: Awaitable[T]) -> list[T]:
@@ -168,14 +169,20 @@ class TeamsClient:
         return data
 
     async def _get(self, path: str, query: str = "") -> dict[str, Any]:
-        """A request with the kept token, renewed once when it has expired."""
+        return await self.with_token(lambda connection, token: self._answer(connection, path, query, token))
+
+    async def with_token[T](self, ask: Callable[[int, str], Awaitable[T]], reading: bool = True) -> T:
+        """What `ask` gives with the kept token. It is renewed first when it is about to
+        expire, and once when `ask` raises Expired, after which `ask` runs a second and last
+        time. teams_writer.py sends through this too, not `reading`: when its message is refused
+        even then, it gets the Expired itself, since Graph may still take the token for reading."""
         connection, token = self._store.connection, self._session.token
         if self._store.session is None:
             raise LostAccess("sign in to Outlook first")
         if token and not self._session.expired(EXPIRY_WINDOW_SECONDS):
             try:
-                return await self._answer(connection, path, query, token)
-            except _Expired:
+                return await ask(connection, token)
+            except Expired:
                 self._session.refused(token)
         if token and token == self._useless and time.monotonic() < self._rests_until:
             raise LostAccess(REFUSED_AGAIN)
@@ -188,8 +195,10 @@ class TeamsClient:
             why = self._session.why if connection == self._store.connection else ""
             raise LostAccess(why or "the connection changed; try again")
         try:
-            return await self._answer(connection, path, query, token)
-        except _Expired:
+            return await ask(connection, token)
+        except Expired:
+            if not reading:
+                raise
             self._useless, self._rests_until = token, time.monotonic() + TEAMS_REST_SECONDS
             self._session.refused(token, REFUSED_AGAIN)
             raise TeamsError("Teams refused the request again after a new sign-in; try again later") from None
@@ -275,7 +284,7 @@ def _check(response: httpx.Response) -> None:
     if status == 200:
         return
     if status == 401:
-        raise _Expired
+        raise Expired
     if status in (400, 403, 404):
         raise NotThere("not there")
     if status in (429, 503):

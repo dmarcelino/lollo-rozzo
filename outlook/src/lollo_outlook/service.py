@@ -26,6 +26,7 @@ from .levels import (
     InvalidPolicy,
     Policy,
     apply_update,
+    is_level,
     parse_policy,
     policy_to_json,
     serving,
@@ -46,6 +47,7 @@ from .signinproxy import SigninProxy
 from .teams_client import TeamsClient
 from .teams_rules import ChatRules
 from .teams_search import TeamsSearch
+from .teams_writer import TeamsWriter
 from .tokens import Session, SessionStore
 
 log = logging.getLogger("lollo_outlook.service")
@@ -123,10 +125,11 @@ class Service:
         self.graph = GraphSession(settings, self.store, [name for name, on in connected.items() if on])
         self.teams, self.planner = self.graph.teams, self.graph.planner
         self.hosts.use_graph(any(connected.values()))
-        # Teams, apart in the same way: its client for Graph, the one search, the rules for
-        # which chats, and cursors.
+        # Teams, apart in the same way: its client for Graph, the one search, what writes to the
+        # person, the rules for which chats, and cursors.
         self.teams_client = TeamsClient(self.store, self.teams, teams_http)
         self.teams_search = TeamsSearch(self.store, teams_http)
+        self.teams_writer = TeamsWriter(self.teams_client, self.store, self.teams, teams_http)
         self.teams_rules = ChatRules(self.teams_client, self.store, lambda: self._policy)
         self.teams_pages = PageStore()
         # Planner, apart too: its client and what writes, what plans and people are called, and cursors.
@@ -249,6 +252,19 @@ class Service:
         policy = self._policy
         return self._account_mark("\0".join(["teams-chats", *policy.teams_private, "", *policy.teams_outside]))
 
+    def teams_level_id(self) -> str:
+        """Names the level too: a page left open from before a change would undo it."""
+        return self._account_mark(f"teams-level\0{self._policy.level(TEAMS) or ''}")
+
+    def set_teams_level(self, level: str) -> None:
+        """How far agents may go in Teams, once connecting it let them read."""
+        session = self.store.session
+        if session is None or not self._policy.teams_allowed(session.oid, session.tid):
+            raise InvalidPolicy("Connect Teams first.")
+        if not is_level(TEAMS, level):
+            raise InvalidPolicy("Choose one of the levels.")
+        self.update_policy({"levels": {TEAMS: level}})
+
     def _account_mark(self, form: str) -> str:
         """Names the connected account to a form of the page, without giving its id."""
         session = self.store.session
@@ -296,6 +312,8 @@ class Service:
             "state": state,
             "why": why,
             "allowed": session is not None and self._policy.teams_allowed(session.oid, session.tid),
+            "level": self._policy.level(TEAMS) or "",
+            "only_reads": self.teams.only_reads,
             "private": len(self._policy.teams_private),
             "outside": len(self._policy.teams_outside),
         }
@@ -468,4 +486,5 @@ class Service:
         await self.planner_client.aclose()
         await self.planner_writer.aclose()
         await self.teams_search.aclose()
+        await self.teams_writer.aclose()
         self.screening.close()

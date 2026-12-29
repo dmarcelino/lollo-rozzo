@@ -21,8 +21,9 @@ has the one level `readonly`, and is off without an address. A site is
 `/sites/<name>` or `/teams/<name>`, a person's OneDrive `/personal/<name>`, compared
 whole and without regard to case.
 
-Teams (openspec teams-read-only, D4) has the one level `readonly` too, set by connecting
-it, and it counts only for the account it was connected for. Two lists of chat ids go with
+Teams has two levels: `readonly`, set by connecting it (openspec teams-read-only, D4), and
+`self-messages`, which adds writing to the person in their own chat with themselves (openspec
+teams-self-messages, D2). They count only for the account it was connected for. Two lists of chat ids go with
 it, compared without regard to case: the chats the person keeps private, and those with
 people from outside the organization that they let agents read. A chat is never on both.
 
@@ -52,7 +53,7 @@ LEVELS: dict[str, tuple[str, ...]] = {
     "calendar": ("readonly", "self-events", "full"),
     "tasks": ("readonly", "manage"),
     "sharepoint": ("readonly",),
-    "teams": ("readonly",),
+    "teams": ("readonly", "self-messages"),
     "planner": ("readonly", "create", "edit", "manage", "full"),
 }
 SERVICES: tuple[str, ...] = tuple(LEVELS)
@@ -157,6 +158,10 @@ class Policy:
     def teams_allowed(self, oid: str, tid: str) -> bool:
         """Whether agents may read chats of this account: the one Teams was connected for."""
         return self.teams_on and self.permits(TEAMS, "readonly") and self.teams_account == (oid, tid)
+
+    def teams_writes(self, oid: str, tid: str) -> bool:
+        """Whether agents may write to the person, in the person's own chat."""
+        return self.teams_allowed(oid, tid) and self.permits(TEAMS, "self-messages")
 
     def keeps_private(self, chat: str) -> bool:
         return chat.lower() in {kept.lower() for kept in self.teams_private}

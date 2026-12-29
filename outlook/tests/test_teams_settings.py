@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 from lollo_outlook.app import create_app
 from lollo_outlook.graph_session import NO_CHATS
 from lollo_outlook.levels import (
+    LEVELS,
     MAX_OUTSIDE_CHATS,
     MAX_PRIVATE_CHATS,
     InvalidPolicy,
@@ -66,6 +67,7 @@ def test_private_wins_over_allowed():
         {**ON, "teamsAccount": "ab"},
         {**ON, "levels": {"teams": "full"}},
         {**ON, "levels": {"teams": None}},
+        {**ON, "levels": {"teams": "self_messages"}},
         {k: v for k, v in ON.items() if k != "teamsOn"},
     ],
 )
@@ -101,6 +103,20 @@ def test_the_form_of_a_chats_id():
     good = ["19:a_b-c=1@unq.gbl.spaces", "19:meeting_x@thread.v2", "19:x@thread.skype"]
     bad = ["19:x@thread.tacv2", "48:notes", "19:x@thread.v2;messageid=1", "19:x@thread.v2/", "19:x/y@thread.v2", "19:@thread.v2", "19:x@thread.v2\n", "19:\u00e9@thread.v2", None, 3]
     assert all(map(is_chat_id, good)) and not any(map(is_chat_id, bad))
+
+
+def test_self_messages_adds_writing_to_reading():
+    assert LEVELS["teams"] == ("readonly", "self-messages")
+    reads, writes = (apply_update(parse_policy(ON), {"levels": {"teams": level}}) for level in LEVELS["teams"])
+    assert reads.teams_allowed(ALFRED, TID) and not reads.teams_writes(ALFRED, TID)
+    assert writes.teams_allowed(ALFRED, TID) and writes.teams_writes(ALFRED, TID)
+    assert not writes.teams_writes(HAL, TID) and not writes.teams_writes(ALFRED, "other")
+    assert parse_policy(policy_to_json(writes)) == writes
+    # A file of before this level keeps what it had, and one an earlier build left closed stays so.
+    assert parse_policy(ON).level("teams") == "readonly"
+    closed = parse_policy({**ON, "levels": {"teams": None}})
+    assert not closed.teams_allowed(ALFRED, TID) and not closed.teams_writes(ALFRED, TID)
+    assert not parse_policy({**ON, "teamsOn": False, "levels": {"teams": "self-messages"}}).teams_writes(ALFRED, TID)
 
 
 # ── the page ─────────────────────────────────────────────────────────────────
@@ -162,7 +178,7 @@ def test_connecting_lets_agents_read_and_turning_off_ends_it(page, service, fake
     r = post(page, "teams/connect")
     assert (r.status_code, r.headers["location"]) == (303, "/outlook/#teams") and service.tries == [True]
     html = section(page)
-    assert "Agents can read your chats with colleagues" in html and "Choose chats" in html and "can't read" not in html
+    assert "Agents can read your chats with colleagues" in html and "Choose chats" in html and "<strong>can't read" not in html
     assert [c["name"] for c in call_tool(page, "teams_list_chats", {})["chats"]] == ["budget"], "and no chat with a customer"
     assert "error" in call_tool(page, "teams_read_chat", {"chat": customer})
     assert post(page, "teams/off").status_code == 303
@@ -342,7 +358,7 @@ def test_saving_the_other_levels_leaves_teams_as_it_was(page, service, fake_team
     assert service.policy.level("mail") == "send"
 
 
-@pytest.mark.parametrize("path", ["teams/connect", "teams/off", "teams/chats"])
+@pytest.mark.parametrize("path", ["teams/connect", "teams/off", "teams/chats", "teams/level"])
 def test_each_form_needs_its_token_and_this_site(page, service, fake_teams, path):
     turn_on(service, fake_teams)
     before = service.policy
@@ -368,10 +384,107 @@ def test_without_a_mailbox_it_asks_to_sign_in_first(page, service):
     assert post(page, "teams/connect").status_code == 409 and not service.policy.teams_on
 
 
+# ── the level ────────────────────────────────────────────────────────────────
+
+
+def level_form(page):
+    html = section(page)
+    return html[html.index('action="/outlook/teams/level"') :] if "/outlook/teams/level" in html else ""
+
+
+def set_level(page, level, **over):
+    return post(page, "teams/level", **{"account": fields(level_form(page), "account")[0], "teams_level": level, **over})
+
+
+def checked(page):
+    return re.findall(r'name="teams_level" value="([^"]+)" checked', level_form(page))
+
+
+def test_the_page_says_what_self_messages_adds(page, service, fake_teams):
+    assert level_form(page) == "", "nothing to set before Teams is connected"
+    post(page, "teams/connect")
+    assert checked(page) == ["readonly"]
+    said = " ".join(level_form(page).split())
+    for point in (
+        "in your own Teams chat, the one with yourself, and to nobody else", "<strong>as your own</strong>",
+        "the name the agent gives itself", "Nothing checks that name", "Agents can't read that chat",
+    ):  # fmt: skip
+        assert point in said, point
+    assert "gives no access to write" not in said
+    whole = " ".join(section(page).split())
+    assert "nor write to anyone but you" in whole and "never write" not in whole and "Read-only is" not in whole
+
+
+def test_the_person_sets_the_level_and_takes_it_back(page, service, fake_teams):
+    turn_on(service, fake_teams)
+    r = set_level(page, "self-messages")
+    assert (r.status_code, r.headers["location"]) == (303, "/outlook/#teams")
+    assert service.policy.teams_writes(ALFRED, TID) and checked(page) == ["self-messages"]
+    # Choosing chats, and the other levels, leave it.
+    chat = fake_teams.chat("budget", HAL)
+    save(page, chat)
+    post(page, "policy", level_mail="send")
+    assert service.policy.level("teams") == "self-messages" and service.policy.keeps_private(chat)
+    set_level(page, "readonly")
+    assert service.policy.level("teams") == "readonly" and service.policy.keeps_private(chat)
+
+
+def test_connecting_again_gives_readonly(page, service, fake_teams):
+    turn_on(service, fake_teams, level="self-messages")
+    post(page, "teams/off")
+    assert service.policy.level("teams") is None and level_form(page) == ""
+    post(page, "teams/connect")
+    assert service.policy.level("teams") == "readonly" and "self-messages" in level_form(page)
+    # Trying again while it is on changes nothing.
+    set_level(page, "self-messages")
+    post(page, "teams/connect", account=service.teams_connect_id())
+    assert service.policy.level("teams") == "self-messages"
+
+
+def test_an_old_page_sets_no_level(page, service, fake_teams):
+    turn_on(service, fake_teams)
+    [stale] = fields(level_form(page), "account")
+    assert set_level(page, "self-messages").status_code == 303 and set_level(page, "readonly").status_code == 303
+    set_level(page, "self-messages")
+    r = set_level(page, "readonly", account=stale)
+    assert r.status_code == 409 and "nothing was saved" in r.text and 'value="self-messages" checked' in r.text
+    assert service.policy.level("teams") == "self-messages"
+    # Nor one of another mailbox, at the same level.
+    set_level(page, "readonly")
+    service.connect(session(oid=HAL, tid=TID))
+    fake_teams.token = graph_token(oid=HAL)
+    post(page, "teams/connect")
+    r = post(page, "teams/level", account=stale, teams_level="self-messages")
+    assert r.status_code == 409 and "Another mailbox was connected" in r.text
+    assert service.policy.level("teams") == "readonly"
+
+
+@pytest.mark.parametrize("level", ["", "full", "off", None])
+def test_a_level_there_is_not_changes_nothing(page, service, fake_teams, level):
+    turn_on(service, fake_teams, level="self-messages")
+    r = set_level(page, level) if level is not None else post(page, "teams/level", account=service.teams_level_id())
+    assert r.status_code == 400 and "Nothing was changed" in r.text and service.policy.level("teams") == "self-messages"
+
+
+def test_the_level_opens_no_stack_an_earlier_build_left_closed(page, service, fake_teams):
+    turn_on(service, fake_teams, allow=False)
+    assert level_form(page) == ""
+    for level in LEVELS["teams"]:
+        assert post(page, "teams/level", account=service.teams_level_id(), teams_level=level).status_code == 400
+    assert service.policy.level("teams") is None
+
+
+@pytest.mark.parametrize(("scopes", "sends"), [("Chat.Read", False), ("Chat.Read ChatMessage.Send", True), ("Chat.ReadWrite", True)])
+def test_the_page_says_when_the_account_can_not_send(page, service, fake_teams, scopes, sends):
+    fake_teams.token = graph_token(scp=scopes)
+    turn_on(service, fake_teams, level="self-messages")
+    assert ("This account gives no access to write in Teams" in " ".join(level_form(page).split())) is not sends
+
+
 def test_no_tool_changes_what_is_allowed(page):
     r = page.post(
         "http://lollo-outlook:8000/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
         headers={"accept": "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18"},
     )  # fmt: skip
     names = {t["name"] for t in r.json()["result"]["tools"] if "teams" in t["name"]}
-    assert names == {"teams_list_chats", "teams_read_chat", "teams_search_chats"}
+    assert names == {"teams_list_chats", "teams_read_chat", "teams_search_chats", "teams_message_user"}

@@ -1,7 +1,7 @@
 """A fake Microsoft Graph and Microsoft search for the Teams tests (openspec
 teams-read-only), and helpers. Graph answers as its documentation says and as the probe of
 design.md saw. It fails the test that sends what the sidecar must never send: another
-method, host, scheme or path. Every name, id and message here is made up."""
+method, host, scheme or path, or a write but a message to the person's own chat and its mark. Every name, id and message here is made up."""
 
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ from .conftest import EMAIL, TOKEN, session
 
 GRAPH = "graph.microsoft.com"
 SEARCH = "https://substrate.office.com/searchservice/api/v2/query"
+OWN_MESSAGES = "https://graph.microsoft.com/v1.0/chats/48:notes/messages"
+OWN_UNREAD = "https://graph.microsoft.com/v1.0/chats/48:notes/markChatUnreadForUser"
 TID = "11111111-1111-4111-8111-111111111111"
 OTHER_TID = "22222222-2222-4222-8222-222222222222"
 
@@ -78,6 +80,12 @@ class FakeTeams:
         self.status: list[tuple[str, httpx.Response]] = []  # answers by a piece of the address
         self.next_link: str | None = None  # in place of the right one
         self.most = 50
+        # The person's own chat: what was sent there, and up to when Teams counts it as read.
+        self.own: list[dict[str, Any]] = []
+        self.own_read = NOW
+        self.wrote: list[tuple[str, dict[str, Any]]] = []  # address and body of every write asked for
+        self.before_write: Any = None  # called before a write is looked at
+        self.write_status: list[Any] = []  # answers, or errors to raise, for the next writes; None for the usual
 
     # -- what a test puts in ---------------------------------------------------
 
@@ -116,7 +124,7 @@ class FakeTeams:
             if piece in unquote(str(request.url)):
                 return response
         if request.method == "POST":
-            return self._search(request)
+            return self._write(request) if request.url.host == GRAPH else self._search(request)
         assert request.method == "GET" and request.url.host == GRAPH, request.url
         if request.headers["authorization"] != f"Bearer {self.token}":
             return httpx.Response(401, json={})
@@ -141,6 +149,34 @@ class FakeTeams:
             found = [m for m in self.messages[parts[1]] if m["id"] == parts[3]]
             return httpx.Response(200, json=found[0]) if found else httpx.Response(404, json={})
         return self._read(parts[1], query)
+
+    def _write(self, request: httpx.Request) -> httpx.Response:
+        body, url = json.loads(request.content), str(request.url)
+        assert url in (OWN_MESSAGES, OWN_UNREAD) and request.headers["content-type"] == "application/json", url
+        if self.before_write:
+            self.before_write(url)
+        self.wrote.append((url, body))
+        given = self.write_status.pop(0) if self.write_status else None
+        if isinstance(given, Exception):
+            raise given
+        if given is not None:
+            return given
+        if request.headers["authorization"] != f"Bearer {self.token}":
+            return httpx.Response(401, json={})
+        if url == OWN_UNREAD:
+            assert set(body) == {"user", "lastMessageReadDateTime"} and body["user"] == {"id": ALFRED, "tenantId": TID}
+            self.own_read = datetime.fromisoformat(body["lastMessageReadDateTime"])
+            return httpx.Response(204)
+        assert set(body) == {"body"} and set(body["body"]) == {"contentType", "content"} and body["body"]["contentType"] == "html"
+        when = NOW + timedelta(minutes=len(self.own) + 1)
+        sent = {"id": f"19990000{len(self.own)}", "chatId": "48:notes", "createdDateTime": stamp(when), "body": body["body"]}
+        self.own.append(sent)
+        return httpx.Response(201, json=sent)
+
+    @property
+    def unread(self) -> list[str]:
+        """The messages of the person's own chat that Teams shows as unread."""
+        return [m["body"]["content"] for m in self.own if datetime.fromisoformat(m["createdDateTime"]) > self.own_read]
 
     def _members(self, chat: dict[str, Any]) -> list[dict[str, Any]]:
         rows = []
@@ -244,14 +280,18 @@ def sign_in(service: Any, **over: Any) -> None:
     service.store.set(session(**{"oid": ALFRED, "tid": TID, **over}))
 
 
-def turn_on(service: Any, fake: FakeTeams, *private: str, allow: bool = True) -> None:
+def turn_on(service: Any, fake: FakeTeams, *private: str, allow: bool = True, level: str = "readonly") -> None:
     """Outlook and Teams connected. `allow=False`: as an earlier build left it, whose page
     said that connecting let no agent read."""
     if service.store.session is None or service.store.session.oid != ALFRED:
         sign_in(service)
-    level = "readonly" if allow else None
     service.update_policy(
-        {"teamsOn": True, "teamsAccount": [ALFRED, TID], "teamsPrivate": list(private), "levels": {"teams": level}}
+        {
+            "teamsOn": True,
+            "teamsAccount": [ALFRED, TID],
+            "teamsPrivate": list(private),
+            "levels": {"teams": level if allow else None},
+        }
     )
     service._use_teams()
     assert service.teams.take(service.store.connection, [fake.token]) == ""

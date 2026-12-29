@@ -2,8 +2,8 @@
 host only) and the Outlook page at /outlook/ (every route needs a verified Access
 JWT of the lollo's application). The page signs the person in to Outlook through
 the sign-in browser's stream (signin.py, stream.py), sets the policy and
-screening, sets SharePoint's address and sites, connects Teams and says which of
-its chats agents may have, connects Planner and sets its level and lists, and releases withheld mail."""
+screening, sets SharePoint's address and sites, connects Teams, sets its level and says
+which of its chats agents may have, connects Planner and sets its level and lists, and releases withheld mail."""
 
 from __future__ import annotations
 
@@ -147,6 +147,11 @@ PLANNER_LEVELS = {
     "listed below, and take people off them",
     "full": "also delete any task, for good",
 }
+# The same for Teams.
+TEAMS_LEVELS = {
+    "readonly": "list, read and search your chats, as said above",
+    "self-messages": "also write to you, in your own chat with yourself",
+}
 # Why a chat is left out unless it is allowed (teams_rules.py), for the person whose chats they are.
 LEFT_OUT_WORDS = {
     "": "",
@@ -267,6 +272,8 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             max_sites=MAX_SITES,
             planner_error=planner_error,
             planner_levels=PLANNER_LEVELS,
+            teams_levels=TEAMS_LEVELS,
+            teams_level_mark=service.teams_level_id(),
             teams_account=service.teams_connect_id(),
             planner_account=service.planner_plans_id(),
             planner_form=planner_form
@@ -380,6 +387,21 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
     async def teams_off(request: HttpRequest, email: str) -> Response:
         await service.turn_off_teams()
         log.info("Teams was turned off")
+        return signin_section("teams")
+
+    async def teams_level(request: HttpRequest, email: str) -> Response:
+        """How far agents may go in Teams. It counts only for the account and the level that
+        were shown."""
+        form = await request.form()
+        if form.get("account") != service.teams_level_id():
+            why = "Another mailbox was connected, or the level was changed on another page"
+            return await show(email, 409, teams_error=f"{why}, so nothing was saved. This is how it is now.")
+        level = form.get("teams_level")
+        try:
+            service.set_teams_level(level if isinstance(level, str) else "")
+        except InvalidPolicy as e:
+            return await show(email, 400, teams_error=f"Nothing was changed. {e}")
+        log.info("the Teams level was saved level=%s", service.policy.level(TEAMS))
         return signin_section("teams")
 
     async def chats_page(email: str, older: str = "", status: int = 200, problem: str = "", saved: bool = False) -> Response:
@@ -722,6 +744,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         Route("/teams", page(teams_chats)),
         Route("/teams/connect", page(teams_connect, post=True), methods=["POST"]),
         Route("/teams/off", page(teams_off, post=True), methods=["POST"]),
+        Route("/teams/level", page(teams_level, post=True), methods=["POST"]),
         Route("/teams/chats", page(teams_save, post=True), methods=["POST"]),
         Route("/planner", page(planner_choose)),
         Route("/planner/connect", page(planner_connect, post=True), methods=["POST"]),

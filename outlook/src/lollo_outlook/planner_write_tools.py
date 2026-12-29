@@ -21,7 +21,7 @@ from typing import Any
 from lollo_common.text import encodable, one_line
 from mcp.server.mcpserver.tools import Tool
 from mcp.types import ToolAnnotations
-from pydantic import ConfigDict
+from pydantic import ConfigDict, model_validator
 
 from .config import PLANNER_TOOL_SECONDS
 from .planner_client import NotThere, PlannerError
@@ -149,11 +149,20 @@ def _assignments(add: Iterable[str], remove: Iterable[str] = ()) -> dict[str, An
     return {**dict.fromkeys(remove), **{person: dict(new) for person in add}}
 
 
-def _strict(tool: Tool) -> Tool:
-    """The same tool, refusing arguments it doesn't have."""
+def strict(tool: Tool, refusal: str = "") -> Tool:
+    """The same tool, refusing arguments it doesn't have: with `refusal`, in those words. What
+    was given is never repeated in the answer."""
+    known = set(tool.fn_metadata.arg_model.model_fields)
 
     class Arguments(tool.fn_metadata.arg_model):  # type: ignore[name-defined,misc]
-        model_config = ConfigDict(extra="forbid")
+        model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+        @model_validator(mode="before")
+        @classmethod
+        def _only_known(cls, given: Any) -> Any:
+            if refusal and isinstance(given, dict) and not given.keys() <= known:
+                raise ValueError(refusal)
+            return given
 
     Arguments.__name__ = tool.fn_metadata.arg_model.__name__
     tool.fn_metadata.arg_model = Arguments
@@ -380,7 +389,7 @@ def planner_write_tools(service: Service) -> list[Tool]:
 
     def tool(fn: Callable[..., Any], title: str, description: str, destructive: bool) -> Tool:
         hints = ToolAnnotations(title=title, read_only_hint=False, destructive_hint=destructive, open_world_hint=True)
-        return _strict(Tool.from_function(fn, description=description, annotations=hints))
+        return strict(Tool.from_function(fn, description=description, annotations=hints))
 
     return [
         tool(

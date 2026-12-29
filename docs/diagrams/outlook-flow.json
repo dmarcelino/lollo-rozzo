@@ -252,7 +252,7 @@
         "Calendar: off, readonly, self-events (your own time, no invitations) or full",
         "Tasks: off, readonly or manage",
         "SharePoint: off, or readonly on the sites you list",
-        "Teams chats: off, or readonly; never the ones you keep private, and with people from outside only those you allow",
+        "Teams chats: off, readonly, or self-messages, where agents also write to you and to nobody else; never the ones you keep private, and with people from outside only those you allow",
         "Planner: off, or a level; agents read every plan you can open, and write only in the plans you list",
         "Sends and invitations only to your allowed recipients; shared mailboxes read-only",
         "Screening, off until you turn it on: flagged mail from anyone you don't trust is withheld until you release it"
