@@ -21,4 +21,4 @@ Since v0.57.3 a person can delete a conversation in Lettuce. A News Radar monito
 
 - **Code:** `landing/executor/run.mjs` and its tests.
 - **Docs:** the executor's, News Radar's and Gmail triggers' READMEs and guides, and the upstream seams (letta-code's conversation store, Lettuce's purge queue).
-- **Out of scope:** a new conversation of the same agent that got a deleted one's id. The report shows there, so it is not lost. While Lettuce v0.68.2 still has that id in its purge queue the report is refused instead, rightly: Lettuce erases that conversation at its next start ([docs/operations.md](../../../docs/operations.md)).
+- **Out of scope:** a new conversation of the same agent that got a deleted one's id. The report shows there, so it is not lost. While Lettuce v0.68.2 still has that id in its purge queue the report is refused instead, rightly: Lettuce erases that conversation at its next start ([docs/operations.md](../../../../docs/operations.md)).
