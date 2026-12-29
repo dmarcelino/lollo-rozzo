@@ -111,7 +111,7 @@ A store like `sharepoint_session.py`: the token, its expiry, `oid` and `tid`, se
 
 **A chat that fails only 4 or 5 is given when the person allowed that chat (D4).** Then every member is read, also past the 25 a list gives: otherwise the messages of those not read would be left out. If its members can't be read at all, it stays out. The permission is for the chat, not for the people in it: asking again for each person who joins would make long meeting chats useless. A chat of colleagues that someone from outside joins closes by itself, as nobody allowed it.
 
-Step 5 is there because the probe found two outside accounts that pass step 4. In the chats it saw, another member kept those chats out anyway; a chat with only such a person and colleagues would have passed. Only people who pass step 4 are looked up, for chats that aren't private. A sign-in name is kept in memory for a day at most, as accounts seldom change their kind; a failed lookup isn't kept. Another connection, or turning Teams off, empties it. If the directory refuses every lookup, all chats but the allowed ones are left out, and the list on the page says that members could not be checked.
+Step 5 is there because the probe found outside accounts that pass step 4. In the chats it saw, another member kept those chats out anyway; a chat with only such a person and colleagues would have passed. Only people who pass step 4 are looked up, for chats that aren't private. A sign-in name is kept in memory for a day at most, as accounts seldom change their kind; a failed lookup isn't kept. Another connection, or turning Teams off, empties it. If the directory refuses every lookup, all chats but the allowed ones are left out, and the list on the page says that members could not be checked.
 
 When a chat may have more members than the list gave, all pages of `/chats/{id}/members` are read first. Members are kept in memory for 5 minutes. That is safe because of the second check: **a message is given only if its sender is among those members.** Someone who joined a minute ago isn't, so their text is left out until the members are read again, and then the chat itself is.
 
@@ -216,18 +216,18 @@ Still open in group 1: P6's exact fields and P7's later renewals. The build take
 
 **Task 1.1:** the second account, the outsider and the guest are still open.
 
-**Answers so far** (one real tenant):
+**Answers so far** from the live test:
 
 | # | Answer |
 |---|---|
 | P1 | **Pass.** 5 runs of 5, over one session, each within the 35 s. Graph's token, with `Chat.Read` and `Chat.ReadWrite`, came after 14.4 s and 13.5 s (the other three were not timed); Outlook's, in the first, after 1.7 s. `graph.microsoft.com` was still refused by the proxy: the browser shows the request before it leaves |
 | P2 | **Pass.** From `httpx`, listing a chat and asking for its messages both answered 200 |
-| P3 | **Pass with the directory check (D5, step 5); not without it.** 34 chats (there are more), 39 people. 2 outside accounts had this tenant's id and no guest role; the directory's sign-in names showed them (`#EXT#`). Neither had an address of the mailbox's domain. The directory gave a sign-in name for all 31 people looked up, 15 ids a request (`$filter=id in (…)`), 3 requests. **In these chats the check changed nothing:** 28 were allowed with and without it, as the 2 were only in chats left out for another member. It matters for a chat where such a person is the only one from outside. 138 members came in one answer, so the limit of 25 is not per answer; no chat had 25, so a cut-off list was not seen |
+| P3 | **Pass with the directory check (D5, step 5); not without it.** Some outside accounts had this tenant's id and no guest role; the directory's sign-in names showed them (`#EXT#`). None of them had an address of the mailbox's domain. The directory gave a sign-in name for everyone looked up, 15 ids a request (`$filter=id in (…)`). **In the chats seen the check changed nothing,** as those accounts were only in chats left out for another member. It matters for a chat where such a person is the only one from outside. One answer held far more than 25 members in all, so the limit of 25 is not per answer; no chat had 25, so a cut-off list was not seen |
 | P4 | **Pass, on 2026-12-28.** One search for an ordinary word, with Outlook's own token, at `https://substrate.office.com/searchservice/api/v2/query`, answered 200. `sent<date` in the query worked: all 25 hits were over 6 months old. All 25 held a chat id and a message id and named their thread type `chat`; Graph gave the 3 messages asked for by those ids (200). `outlook.office.com` was not tried. **D8's first form is built, and P8 is not needed** |
 | P5 | **Not measured.** The person moved it to a check by hand on a test build (task 6.3) |
 | P7 | Only the token's life: 1,440 minutes (24 hours) left when it was captured |
 
-**P3 stopped the change on 2026-12-27, and the person decided to go on with a check in the directory** (D5, step 5). The specs, D5, D7 and tasks 4.1 and 4.2 were changed for it. It was then probed for everyone in the first 34 chats, and held.
+**P3 stopped the change on 2026-12-27, and the person decided to go on with a check in the directory** (D5, step 5). The specs, D5, D7 and tasks 4.1 and 4.2 were changed for it. It was then probed for everyone in the chats seen, and held.
 
 **P5 no longer holds up the build.** On 2026-12-28 the person decided to check read marks and status by hand on a test build. The requirement stays ("Reading leaves no trace in Teams"), and so does the stop: if reading marks messages as read or changes the status, the change isn't released. The cost is that groups 2 to 6 may then have been built for nothing. Until that check, no doc may say that reading leaves no trace as something that was tested.
 
@@ -253,7 +253,7 @@ Still open in group 1: P6's exact fields and P7's later renewals. The build take
 - **A message that the organization's rules block for readers is left out.** D6 didn't name that case.
 - **`teams.cloud.microsoft` was already reachable for the sign-in browser,** through `cloud.microsoft` in the fixed list that Outlook needs. This change adds only `graph.microsoft.com`.
 
-- **The probe runs on a stack the person already uses, not on `lollito`,** at their request and with their OK for each step. It changes no file or setting there, so the full message tests wait until there are test chats.
+- **The probe runs on an existing stack, not on `lollito`,** with an OK for each step. It changes no file or setting there, so the full message tests wait until there are test chats.
 
 - **The probe can print only numbers, yes, no and words of a fixed list.** Everything else Microsoft sends is counted as "unlisted", field names and types included, since a tenant's data could be in any of them. An unlisted word that matters for D6 has to be looked up by the person. An error gives only its line in the probe.
 - **It reads the kept session and never writes it.** `SessionStore` deletes a file it can't read, so the probe opens `session.enc` itself. The sidecar's own later renewals (P7) are checked through the running service, not by the probe.
