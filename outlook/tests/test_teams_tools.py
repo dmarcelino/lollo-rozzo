@@ -521,6 +521,81 @@ def test_the_search_goes_on_without_a_gap_or_a_repeat(tools, fake_teams):
         cursor = answer["cursor"]
     assert got == wanted
     assert not {"total", "count"} & set(answer)
+    # Only whole pages, though the cursors stopped in the middle of one.
+    assert {body["entityRequests"][0]["from"] for body in fake_teams.bodies} == {0, 25, 50}
+
+
+@pytest.fixture
+def cut(service, fake_teams):
+    """Makes Microsoft's answers to a search hold only some of their rows, or fail: one
+    entry for each request, in turn; None is the whole answer, and so is every later one."""
+    chat = fake_teams.chat("budget", HAL)
+    for number in range(30):
+        fake_teams.hit(chat, fake_teams.say(chat, HAL, "plan", number))
+    answers = []
+
+    def handle(request):
+        answer, now = fake_teams._handle(request), answers.pop(0) if answers else None
+        if now is None or isinstance(now, httpx.Response):
+            return now or answer
+        rows, more = now
+        data = answer.json()
+        [results] = data["EntitySets"][0]["ResultSets"]
+        results.update(Results=results["Results"][:rows], MoreResultsAvailable=more)
+        return httpx.Response(200, json=data)
+
+    service.teams_search._http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    return answers
+
+
+def asked(fake_teams):
+    return [body["entityRequests"][0]["from"] for body in fake_teams.bodies]
+
+
+def test_a_short_page_is_asked_for_once_more(tools, fake_teams, cut):
+    cut[:] = [(3, True)]
+    got = tools("search_chats", query="plan", limit=25)
+    assert len(got["results"]) == 25 and "incomplete" not in got
+    assert asked(fake_teams)[:2] == [0, 0]
+
+
+def test_a_page_that_stays_short_is_said(tools, fake_teams, cut):
+    cut[:] = [(3, True), (3, True)]
+    got = tools("search_chats", query="plan")
+    assert len(got["results"]) == 3 + 5 and got["more"] is False
+    assert "left out" in got["incomplete"] and "cursor" not in got["incomplete"]
+    assert asked(fake_teams) == [0, 0, 25], "it goes on at the next whole page"
+
+
+def test_a_page_that_stays_empty_is_not_taken_as_the_end(tools, fake_teams, cut):
+    cut[:] = [(0, True), (0, True)]
+    got = tools("search_chats", query="plan")
+    assert got["results"] == [] and got["more"] is True and "stopped before" in got["incomplete"]
+    got = tools("search_chats", cursor=got["cursor"])
+    assert len(got["results"]) == 10 and "incomplete" not in got
+    cut[:] = [None, (0, False), (0, False)]
+    got = tools("search_chats", cursor=got["cursor"])
+    assert len(got["results"]) == 10
+    got = tools("search_chats", cursor=got["cursor"])
+    assert "stopped before" in got["incomplete"] and got["more"] is True
+    got = tools("search_chats", cursor=got["cursor"])
+    assert len(got["results"]) == 10 and got["more"] is False and "incomplete" not in got
+
+
+@pytest.mark.parametrize("refusal", [httpx.Response(429, headers={"retry-after": "40"}), httpx.Response(400)])
+@pytest.mark.parametrize("first", [[(0, False)], []])
+def test_a_page_that_fails_keeps_what_was_found(tools, fake_teams, cut, refusal, first):
+    del fake_teams.hits[8:25]
+    fake_teams.hits[8:8] = [{}] * 17  # they name no message
+    cut[:] = [None, *first, refusal]
+    got = tools("search_chats", query="plan")
+    assert len(got["results"]) == 8 and got["more"] is True
+    assert "stopped before" in got["incomplete"] and ("40" if refusal.status_code == 429 else "HTTP 400") in got["incomplete"]
+    got = tools("search_chats", cursor=got["cursor"])
+    assert len(got["results"]) == 5 and "incomplete" not in got
+    # With nothing found, it is an error as before.
+    cut[:] = [refusal]
+    assert set(tools("search_chats", query="plan")) == {"error"}
 
 
 def test_an_incomplete_search_says_so_and_how_far_it_got(tools, fake_teams, monkeypatch):

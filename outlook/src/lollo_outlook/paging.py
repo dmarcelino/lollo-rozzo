@@ -43,7 +43,7 @@ class Page:
     call: dict[str, Any] = field(repr=False)
     # The links followed to get here.
     followed: frozenset[str] = field(default=frozenset(), repr=False)
-    # SharePoint: the first row of the page, instead of a link.
+    # SharePoint, and a search in Teams: the row to go on from, instead of a link.
     start: int = 0
 
 

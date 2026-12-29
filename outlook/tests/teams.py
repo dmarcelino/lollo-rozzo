@@ -241,6 +241,8 @@ class FakeTeams:
         self.bodies.append(body)
         [asked] = body["entityRequests"]
         start, size = asked["from"], asked["size"]
+        if start % size:  # as a real one probably does; the form of its answer is a guess
+            return httpx.Response(400, json={"error": {"code": "BadRequest", "message": asked["query"]["queryString"]}})
         rows = [{"Source": hit} for hit in self.hits[start : start + size]]
         more = start + size < len(self.hits)
         return httpx.Response(200, json={"EntitySets": [{"ResultSets": [{"Results": rows, "MoreResultsAvailable": more}]}]})

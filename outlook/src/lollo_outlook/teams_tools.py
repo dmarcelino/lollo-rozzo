@@ -34,7 +34,7 @@ from .sharepoint_tools import check_query
 from .teams_client import NotThere, TeamsError, together
 from .teams_messages import Message
 from .teams_rules import Chat, Refused
-from .teams_search import Hit
+from .teams_search import Hit, next_page
 from .tokens import LostAccess
 
 UNTRUSTED = (
@@ -325,14 +325,24 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
             found: list[dict[str, Any]] = []
             size = 0
             seen: set[tuple[str, str]] = set(call.get("seen", ()))
-            at, stopped = None, False
+            at, stopped, gap, trouble = None, False, False, ""
             for turn in range(SEARCH_PAGES):
                 if turn and time.monotonic() - started > SEARCH_SECONDS:
                     at, stopped = start, True
                     break
                 try:
                     async with asyncio.timeout(max(0.0, started + TEAMS_TOOL_SECONDS - ANSWER_SECONDS - time.monotonic())) as left:
-                        hits, more = await service.teams_search.find(call["sent"], call["query"], start)
+                        try:
+                            hits, more, whole = await service.teams_search.find(call["sent"], call["query"], start)
+                        except TeamsError as error:
+                            if not found:
+                                raise
+                            at, stopped, trouble = start, True, f" {str(error).rstrip('.')}."
+                            break
+                        if not whole and not hits:
+                            at, stopped = start, True
+                            break
+                        gap = gap or not whole
                         results = await together(*(_result(hit, call, chats, me) for hit in hits))
                 except TimeoutError:
                     if not left.expired():
@@ -350,16 +360,21 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
                     found.append(result)
                 if at is not None or not more:
                     break
-                start += len(hits)
+                start = next_page(start)
             else:
                 at, stopped = start, True
             out: dict[str, Any] = {"results": found, "period": _period(call), "more": at is not None}
             if at is not None:
                 out["cursor"] = keep("teams_search_chats", {**call, "seen": tuple(seen)}, start=at)
+            notes = []
+            if gap:
+                notes.append("Microsoft's search left out some of the rows it said it has; other words or dates may find them.")
             if stopped:
                 oldest = min((result["time"] for result in found), default="")
                 reached = f" The oldest match so far is from {oldest}." if oldest else ""
-                out["incomplete"] = f"The search stopped before it had looked through the whole period.{reached} Go on with the cursor."
+                notes.append(f"The search stopped before it had looked through the whole period.{trouble}{reached} Go on with the cursor.")
+            if notes:
+                out["incomplete"] = " ".join(notes)
             return {**out, "reach": OLD}
 
         return await answer(work, True)

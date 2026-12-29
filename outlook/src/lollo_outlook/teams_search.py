@@ -9,8 +9,8 @@ GET only.
 Of an answer only each hit's chat id and message id are read. Its excerpt may come from a
 chat an agent can't have, or from a part of a message that is left out.
 
-Nothing here logs the words, an id or an answer. The request's form is ported from
-msteams-mcp (MIT; NOTICE-msteams-mcp.txt).
+Nothing here logs the words, an id or an answer; of a refusal, only its status and code.
+The request's form is ported from msteams-mcp (MIT; NOTICE-msteams-mcp.txt).
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 
@@ -35,7 +35,10 @@ from .tokens import LostAccess, SessionStore, SignInAgain
 log = logging.getLogger("lollo_outlook.teams")
 
 SEARCH_URL = "https://substrate.office.com/searchservice/api/v2/query"
+# Only whole pages are asked for: rows 0, 25, 50 and so on. A page from row 10 was
+# probably what a real tenant answered with 400 (2026-12-29; its reason was not kept).
 ROWS = 25
+MAX_REFUSAL_BYTES = 65536
 _FIELD = "Extension_SkypeSpaces_ConversationPost_Extension_"
 
 
@@ -43,6 +46,17 @@ _FIELD = "Extension_SkypeSpaces_ConversationPost_Extension_"
 class Hit:
     chat: str
     message: str
+
+
+class Rows(NamedTuple):
+    """The rows of a page from the one asked for on. A row that names no message is None,
+    so that rows can be counted."""
+
+    hits: list[Hit | None]
+    # Whether there may be more, from next_page() on.
+    more: bool
+    # False when Microsoft gave fewer rows than it said there are, asked twice.
+    whole: bool = True
 
 
 class _Expired(Exception):
@@ -62,11 +76,18 @@ class TeamsSearch:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def find(self, words: str, shown: str, start: int) -> tuple[list[Hit | None], bool]:
-        """One page of hits from row `start`, and whether there may be more. A hit that
-        names no message is None, so that rows can be counted. `shown` is the search as
-        Microsoft may list it in the person's own search history."""
-        body = _body(words, shown, start)
+    async def find(self, words: str, shown: str, start: int) -> Rows:
+        """The rows from `start` to the end of its page. `start` is 0, or a row that an
+        earlier answer said there is. `shown` is the search as Microsoft may list it in the
+        person's own search history."""
+        skip = start % ROWS
+
+        async def page() -> tuple[list[Hit | None], bool]:
+            return _hits(await self._once(session.token, _body(words, shown, start - skip)))
+
+        def lacks(hits: list[Hit | None], more: bool) -> bool:
+            return (more and len(hits) < ROWS) or (start > 0 and len(hits) <= skip)
+
         connection, session = self._store.connection, self._store.session
         if session is None:
             raise LostAccess("sign in to Outlook first")
@@ -87,7 +108,14 @@ class TeamsSearch:
             if session is None or connection != self._store.connection:
                 raise LostAccess("the connection changed; try again")
         try:
-            return _hits(await self._once(session.token, body))
+            hits, more = await page()
+            if lacks(hits, more):
+                # Now and then a later page comes back empty, as if the matches ended there,
+                # and holds them a moment later (msteams-mcp, issue 125). Asked for once more.
+                again = await page()
+                if len(again[0]) >= len(hits):
+                    hits, more = again
+            return Rows(hits[skip:], more, not lacks(hits, more))
         except _Expired:
             raise TeamsError("Microsoft's search refused the sign-in; try again later") from None
 
@@ -108,6 +136,7 @@ class TeamsSearch:
                 if status in (429, 503):
                     raise SlowDown(f"Microsoft's search asks to slow down; {wait(response.headers.get('retry-after', ''))}")
                 if status != 200:
+                    log.info("the search was refused: HTTP %s, code %s", status, await _code(response))
                     raise TeamsError(f"Microsoft's search did not take the request (HTTP {status})")
                 data = bytearray()
                 async for piece in response.aiter_bytes():
@@ -123,6 +152,31 @@ class TeamsSearch:
             return json.loads(data)
         except ValueError:
             raise TeamsError("Microsoft's search answered with something that is not JSON") from None
+
+
+def next_page(start: int) -> int:
+    """The first row of the page after the one that holds row `start`."""
+    return start - start % ROWS + ROWS
+
+
+async def _code(response: httpx.Response) -> str:
+    """The code of a refusal, for the log. Never its message, which may repeat the words."""
+    data = bytearray()
+    try:
+        async for piece in response.aiter_bytes():
+            data += piece
+            if len(data) > MAX_REFUSAL_BYTES:
+                return "unknown"
+        answer = json.loads(data)
+    except (httpx.HTTPError, ValueError, RecursionError):
+        return "unknown"
+    # Its form is not documented: these are the usual ones.
+    answer = answer if isinstance(answer, dict) else {}
+    inner = next((answer[key] for key in ("error", "Error") if isinstance(answer.get(key), dict)), answer)
+    for key in ("code", "Code", "errorCode", "ErrorCode"):
+        if re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", code := str(inner.get(key, ""))):
+            return code
+    return "unknown"
 
 
 def _body(words: str, shown: str, start: int) -> dict[str, Any]:
@@ -169,7 +223,7 @@ def _hits(answer: Any) -> tuple[list[Hit | None], bool]:
             hits += [_hit(row.get("Source")) for row in _list(results.get("Results"))]
             if isinstance(results.get("MoreResultsAvailable"), bool):
                 more = more or results["MoreResultsAvailable"]
-    return hits, bool(hits) and (len(hits) >= ROWS if more is None else more)
+    return hits, len(hits) >= ROWS if more is None else more
 
 
 def _hit(source: Any) -> Hit | None:

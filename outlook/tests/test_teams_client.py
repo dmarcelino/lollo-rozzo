@@ -3,6 +3,7 @@ what an answer means (openspec teams-read-only, D3, D7, D8)."""
 
 import asyncio
 import inspect
+import logging
 import time
 
 import httpx
@@ -260,7 +261,7 @@ async def test_the_search_renews_outlooks_token_only_when_it_has_expired(service
     assert renewals == [] and len(fake_teams.requests) == 3
     fake_teams.search_token = RENEWED
     service.store.set(session(oid=ALFRED, tid=TID, expires_at=time.time() + 10))
-    assert await service.teams_search.find("x", "x", 0) == ([], False)
+    assert await service.teams_search.find("x", "x", 0) == ([], False, True)
     assert len(renewals) == 1 and len(fake_teams.requests) == 4
 
 
@@ -272,7 +273,7 @@ async def test_a_search_uses_outlooks_token_while_it_lasts(service, client, fake
 
     service.teams_search.use_renewer(fails)
     service.store.set(session(oid=ALFRED, tid=TID, expires_in=200))
-    assert await service.teams_search.find("x", "x", 0) == ([], False)
+    assert await service.teams_search.find("x", "x", 0) == ([], False, True)
     with pytest.raises(SignInAgain):
         await service.teams_search.find("x", "x", 0)
     service.store.set(session(oid=ALFRED, tid=TID, expires_in=10))
@@ -284,10 +285,54 @@ async def test_a_search_uses_outlooks_token_while_it_lasts(service, client, fake
 async def test_a_search_answer_of_another_form_gives_no_message(service, client, fake_teams, answer):
     fake_teams.status = [("substrate", httpx.Response(200, content=answer))]
     try:
-        hits, _ = await service.teams_search.find("x", "x", 0)
+        hits = (await service.teams_search.find("x", "x", 0)).hits
     except TeamsError:
         hits = []
     assert not any(hits)
+
+
+@pytest.mark.parametrize(
+    ("start", "empty", "found", "asked"),
+    [(25, 1, 5, [25, 25]), (27, 1, 3, [25, 25]), (10, 1, 15, [0, 0]), (25, 9, 0, [25, 25]), (25, 0, 5, [25]), (0, 9, 0, [0])],
+)
+async def test_an_empty_later_page_is_asked_for_once_more(service, client, fake_teams, start, empty, found, asked):
+    chat = fake_teams.chat("budget", HAL)
+    for number in range(30):
+        fake_teams.hit(chat, fake_teams.say(chat, HAL, "plan", number))
+
+    def handle(request):
+        answer = fake_teams._handle(request)
+        if len(fake_teams.bodies) > empty:
+            return answer
+        return httpx.Response(200, json={"EntitySets": [{"ResultSets": [{"Results": [], "MoreResultsAvailable": False}]}]})
+
+    service.teams_search._http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    hits, more, whole = await service.teams_search.find("plan", "plan", start)
+    assert len(hits) == found and more is (start == 10) and whole is (found > 0 or start == 0)
+    assert [body["entityRequests"][0]["from"] for body in fake_teams.bodies] == asked
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        (b'{"error": {"code": "BadRequest", "message": "KNOWNTEXT"}}', "BadRequest"),
+        (b'{"ErrorCode": "InvalidFrom", "Message": "KNOWNTEXT"}', "InvalidFrom"),
+        (b'{"error": {"code": "KNOWNTEXT is not\\nallowed"}}', "unknown"),
+        (b'{"error": "KNOWNTEXT"}', "unknown"),
+        (b'["KNOWNTEXT"]', "unknown"),
+        (b"<p>KNOWNTEXT</p>", "unknown"),
+        (b"", "unknown"),
+        (b" " * 70000, "unknown"),
+    ],
+)
+async def test_a_refused_search_logs_its_code_and_nothing_else(service, client, fake_teams, caplog, answer, code):
+    caplog.set_level(logging.INFO)
+    fake_teams.status = [("substrate", httpx.Response(400, content=answer))]
+    with pytest.raises(TeamsError, match="HTTP 400") as refused:
+        await service.teams_search.find("KNOWNTEXT", "KNOWNTEXT", 0)
+    lines = [r.getMessage() for r in caplog.records if r.name == "lollo_outlook.teams"]
+    assert lines == [f"the search was refused: HTTP 400, code {code}"]
+    assert "KNOWN" not in str(refused.value)
 
 
 def test_the_service_gives_teams_its_own_renewal(service):
