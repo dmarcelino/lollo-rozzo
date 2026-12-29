@@ -12,6 +12,7 @@ import pytest
 from lollo_outlook import teams_client, teams_search
 from lollo_outlook.signin import Signin
 from lollo_outlook.teams_client import MAX_BYTES, NotThere, SlowDown, TeamsError, TooLarge
+from lollo_outlook.teams_search import Search
 from lollo_outlook.tokens import LostAccess, SignInAgain
 
 from .conftest import RENEWED, session
@@ -55,7 +56,7 @@ async def test_only_get_goes_to_graph_with_teams_token_alone(client, fake_teams)
 
 
 async def test_the_search_is_the_one_post_to_one_address(service, client, fake_teams):
-    await service.teams_search.find("(x)", "x", 0)
+    await service.teams_search.find("(x)", "x", 0, Search("s"))
     [request] = fake_teams.requests
     assert request.method == "POST" and str(request.url) == SEARCH
     assert request.headers["authorization"] == f"Bearer {service.store.session.token}" and "cookie" not in request.headers
@@ -209,7 +210,7 @@ class Endless(httpx.AsyncByteStream):
 
 
 async def test_a_huge_answer_is_stopped_while_it_arrives(service, client, fake_teams):
-    for piece, ask in (("me/chats", client.chats), ("substrate", lambda: service.teams_search.find("x", "x", 0))):
+    for piece, ask in (("me/chats", client.chats), ("substrate", lambda: service.teams_search.find("x", "x", 0, Search("s")))):
         stream = Endless()
         fake_teams.status = [(piece, httpx.Response(200, stream=stream))]
         with pytest.raises(TooLarge):
@@ -257,11 +258,11 @@ async def test_the_search_renews_outlooks_token_only_when_it_has_expired(service
     fake_teams.search_token = "another"
     for _ in range(3):
         with pytest.raises(TeamsError, match="sign-in"):
-            await service.teams_search.find("x", "x", 0)
+            await service.teams_search.find("x", "x", 0, Search("s"))
     assert renewals == [] and len(fake_teams.requests) == 3
     fake_teams.search_token = RENEWED
     service.store.set(session(oid=ALFRED, tid=TID, expires_at=time.time() + 10))
-    assert await service.teams_search.find("x", "x", 0) == ([], False, True)
+    assert await service.teams_search.find("x", "x", 0, Search("s")) == ([], False, True)
     assert len(renewals) == 1 and len(fake_teams.requests) == 4
 
 
@@ -273,19 +274,19 @@ async def test_a_search_uses_outlooks_token_while_it_lasts(service, client, fake
 
     service.teams_search.use_renewer(fails)
     service.store.set(session(oid=ALFRED, tid=TID, expires_in=200))
-    assert await service.teams_search.find("x", "x", 0) == ([], False, True)
+    assert await service.teams_search.find("x", "x", 0, Search("s")) == ([], False, True)
     with pytest.raises(SignInAgain):
-        await service.teams_search.find("x", "x", 0)
+        await service.teams_search.find("x", "x", 0, Search("s"))
     service.store.set(session(oid=ALFRED, tid=TID, expires_in=10))
     with pytest.raises(LostAccess, match="late"):
-        await service.teams_search.find("x", "x", 0)
+        await service.teams_search.find("x", "x", 0, Search("s"))
 
 
 @pytest.mark.parametrize("answer", [b"", b"[]", b'{"EntitySets": 1}', b'{"EntitySets": [{"ResultSets": [{"Results": [{}, 3, {"Source": []}]}]}]}'])
 async def test_a_search_answer_of_another_form_gives_no_message(service, client, fake_teams, answer):
     fake_teams.status = [("substrate", httpx.Response(200, content=answer))]
     try:
-        hits = (await service.teams_search.find("x", "x", 0)).hits
+        hits = (await service.teams_search.find("x", "x", 0, Search("s"))).hits
     except TeamsError:
         hits = []
     assert not any(hits)
@@ -307,8 +308,10 @@ async def test_an_empty_later_page_is_asked_for_once_more(service, client, fake_
         return httpx.Response(200, json={"EntitySets": [{"ResultSets": [{"Results": [], "MoreResultsAvailable": False}]}]})
 
     service.teams_search._http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
-    hits, more, whole = await service.teams_search.find("plan", "plan", start)
-    assert len(hits) == found and more is (start == 10) and whole is (found > 0 or start == 0)
+    fake_teams.kept.add("s")
+    search = Search("s")
+    hits, more, whole = await service.teams_search.find("plan", "plan", start, search)
+    assert len(hits) == found and more is (start == 10) and whole is (found > 0 or start == 0) and not search.remade
     assert [body["entityRequests"][0]["from"] for body in fake_teams.bodies] == asked
 
 
@@ -329,10 +332,72 @@ async def test_a_refused_search_logs_its_code_and_nothing_else(service, client, 
     caplog.set_level(logging.INFO)
     fake_teams.status = [("substrate", httpx.Response(400, content=answer))]
     with pytest.raises(TeamsError, match="HTTP 400") as refused:
-        await service.teams_search.find("KNOWNTEXT", "KNOWNTEXT", 0)
+        await service.teams_search.find("KNOWNTEXT", "KNOWNTEXT", 0, Search("s"))
     lines = [r.getMessage() for r in caplog.records if r.name == "lollo_outlook.teams"]
-    assert lines == [f"the search was refused: HTTP 400, code {code}"]
+    assert lines == [f"the search was refused at row 0: HTTP 400, code {code}"]
     assert "KNOWN" not in str(refused.value)
+
+
+def rows_asked(fake_teams):
+    return [body["entityRequests"][0]["from"] for body in fake_teams.bodies]
+
+
+@pytest.fixture
+def many(service, client, fake_teams):
+    """Sixty matches, and the answers to give in place of the right ones, in turn."""
+    chat = fake_teams.chat("budget", HAL)
+    for number in range(60):
+        fake_teams.hit(chat, fake_teams.say(chat, HAL, "plan", number))
+    answers = []
+
+    def handle(request):
+        right, given = fake_teams._handle(request), answers.pop(0) if answers else None
+        return given or right
+
+    service.teams_search._http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    return answers
+
+
+async def test_a_search_whose_results_are_gone_is_made_again(service, fake_teams, many, caplog):
+    caplog.set_level(logging.INFO)
+    search = Search("KNOWNID")
+    hits, more, whole = await service.teams_search.find("plan", "plan", 30, search)
+    assert [hit.message for hit in hits] == [hit["ClientConversationId"].partition("messageid=")[2] for hit in fake_teams.hits[30:50]]
+    assert (more, whole, search.remade) == (True, True, True) and "KNOWNID" not in repr(search) and rows_asked(fake_teams) == [25, 0, 25]
+    assert {body["cvid"] for body in fake_teams.bodies} == {"KNOWNID"} and len({body["logicalId"] for body in fake_teams.bodies}) == 3
+    lines = [r.getMessage() for r in caplog.records if r.name == "lollo_outlook.teams"]
+    assert lines == ["the search was refused at row 25: HTTP 400, code BadRequest"]
+    # Its results are there now.
+    await service.teams_search.find("plan", "plan", 50, search)
+    assert rows_asked(fake_teams) == [25, 0, 25, 50]
+
+
+@pytest.mark.parametrize(
+    ("answers", "start", "asked", "error", "said"),
+    [
+        ([400, None, 400], 25, [25, 0, 25], TeamsError, "HTTP 400"),
+        ([400, 400], 25, [25, 0], TeamsError, "HTTP 400"),
+        ([400], 0, [0], TeamsError, "HTTP 400"),
+        ([400, 429], 25, [25, 0], SlowDown, "30 seconds"),
+        ([400, None, 503], 25, [25, 0, 25], SlowDown, "30 seconds"),
+        ([500], 25, [25], TeamsError, "HTTP 500"),
+    ],
+)
+async def test_a_search_is_made_again_once_and_only_for_a_later_page(service, fake_teams, many, answers, start, asked, error, said):
+    many[:] = [status and httpx.Response(status, headers={"retry-after": "30"}) for status in answers]
+    fake_teams.kept.add("s")
+    with pytest.raises(error, match=said):
+        await service.teams_search.find("plan", "plan", start, Search("s"))
+    assert rows_asked(fake_teams) == asked
+
+
+async def test_a_page_that_is_empty_and_then_gone_is_made_again_once(service, fake_teams, many):
+    fake_teams.kept.add("s")
+    empty = httpx.Response(200, json={"EntitySets": [{"ResultSets": [{"Results": [], "MoreResultsAvailable": False}]}]})
+    many[:] = [empty, httpx.Response(400)]
+    search = Search("s")
+    hits, _, whole = await service.teams_search.find("plan", "plan", 25, search)
+    assert len(hits) == 25 and whole and search.remade and rows_asked(fake_teams) == [25, 25, 0, 25]
 
 
 def test_the_service_gives_teams_its_own_renewal(service):

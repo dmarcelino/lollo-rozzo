@@ -1,15 +1,18 @@
 """Microsoft's own search, for Teams messages (openspec teams-read-only, D8).
 
 The one POST of the Teams tools: a search, to one constant address, with a body that is
-fixed but for the words, the dates, the sender and the row to start from. It carries the
+fixed but for the words, the dates, the sender, the search's id and the row to start from. It carries the
 token Outlook's page itself searches with, which is Outlook's own, and nothing else: no
 cookie, no proxy, no redirect. It is a class of its own, so that teams_client.py stays
 GET only.
 
+Microsoft keeps a search's results under the id the request gives (`cvid`), and reads later
+pages from there: with another id it answers them with 400 (openspec teams-search-paging).
+
 Of an answer only each hit's chat id and message id are read. Its excerpt may come from a
 chat an agent can't have, or from a part of a message that is left out.
 
-Nothing here logs the words, an id or an answer; of a refusal, only its status and code.
+Nothing here logs the words, an id or an answer; of a refusal, only its row, status and code.
 The request's form is ported from msteams-mcp (MIT; NOTICE-msteams-mcp.txt).
 """
 
@@ -21,7 +24,7 @@ import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, NamedTuple
 
@@ -35,8 +38,8 @@ from .tokens import LostAccess, SessionStore, SignInAgain
 log = logging.getLogger("lollo_outlook.teams")
 
 SEARCH_URL = "https://substrate.office.com/searchservice/api/v2/query"
-# Only whole pages are asked for: rows 0, 25, 50 and so on. A page from row 10 was
-# probably what a real tenant answered with 400 (2026-12-29; its reason was not kept).
+# The most a page holds: a real tenant gave 25 rows of the 50 it was asked for (2026-12-29).
+# Only whole pages are asked for: rows 0, 25, 50 and so on.
 ROWS = 25
 MAX_REFUSAL_BYTES = 65536
 _FIELD = "Extension_SkypeSpaces_ConversationPost_Extension_"
@@ -46,6 +49,17 @@ _FIELD = "Extension_SkypeSpaces_ConversationPost_Extension_"
 class Hit:
     chat: str
     message: str
+
+
+@dataclass
+class Search:
+    """One search, for all its pages and cursors. Its id is random and is what Microsoft keeps
+    the results under; no agent gets it."""
+
+    id: str = field(default_factory=lambda: str(uuid.uuid4()), repr=False)
+    # Whether Microsoft no longer had the results and was asked to make them again, maybe in
+    # another order. It stays so: whatever is given from then on may lack a match.
+    remade: bool = False
 
 
 class Rows(NamedTuple):
@@ -63,6 +77,10 @@ class _Expired(Exception):
     pass
 
 
+class _BadRequest(TeamsError):
+    """400: for a later page, most likely that the search's results are gone."""
+
+
 class TeamsSearch:
     def __init__(self, store: SessionStore, http: httpx.AsyncClient | None = None):
         self._store = store
@@ -76,14 +94,28 @@ class TeamsSearch:
     async def aclose(self) -> None:
         await self._http.aclose()
 
-    async def find(self, words: str, shown: str, start: int) -> Rows:
+    async def find(self, words: str, shown: str, start: int, search: Search) -> Rows:
         """The rows from `start` to the end of its page. `start` is 0, or a row that an
         earlier answer said there is. `shown` is the search as Microsoft may list it in the
-        person's own search history."""
+        person's own search history. `search` is the same for every page of a search and for no
+        other search; it is marked when its results had to be made again."""
         skip = start % ROWS
+        first, again = start - skip, False
+
+        async def ask(row: int) -> tuple[list[Hit | None], bool]:
+            return _hits(await self._once(session.token, row, _body(words, shown, row, search.id)))
 
         async def page() -> tuple[list[Hit | None], bool]:
-            return _hits(await self._once(session.token, _body(words, shown, start - skip)))
+            nonlocal again
+            try:
+                return await ask(first)
+            except _BadRequest:
+                if not first or again:
+                    raise
+            # What Microsoft's refusal says to do: the first page makes the results again.
+            again = search.remade = True
+            await ask(0)
+            return await ask(first)
 
         def lacks(hits: list[Hit | None], more: bool) -> bool:
             return (more and len(hits) < ROWS) or (start > 0 and len(hits) <= skip)
@@ -112,14 +144,14 @@ class TeamsSearch:
             if lacks(hits, more):
                 # Now and then a later page comes back empty, as if the matches ended there,
                 # and holds them a moment later (msteams-mcp, issue 125). Asked for once more.
-                again = await page()
-                if len(again[0]) >= len(hits):
-                    hits, more = again
+                second = await page()
+                if len(second[0]) >= len(hits):
+                    hits, more = second
             return Rows(hits[skip:], more, not lacks(hits, more))
         except _Expired:
             raise TeamsError("Microsoft's search refused the sign-in; try again later") from None
 
-    async def _once(self, token: str, body: dict[str, Any]) -> Any:
+    async def _once(self, token: str, row: int, body: dict[str, Any]) -> Any:
         request = httpx.Request(
             "POST",
             SEARCH_URL,
@@ -136,8 +168,9 @@ class TeamsSearch:
                 if status in (429, 503):
                     raise SlowDown(f"Microsoft's search asks to slow down; {wait(response.headers.get('retry-after', ''))}")
                 if status != 200:
-                    log.info("the search was refused: HTTP %s, code %s", status, await _code(response))
-                    raise TeamsError(f"Microsoft's search did not take the request (HTTP {status})")
+                    log.info("the search was refused at row %d: HTTP %s, code %s", row, status, await _code(response))
+                    refused = _BadRequest if status == 400 else TeamsError
+                    raise refused(f"Microsoft's search did not take the request (HTTP {status})")
                 data = bytearray()
                 async for piece in response.aiter_bytes():
                     data += piece
@@ -179,7 +212,7 @@ async def _code(response: httpx.Response) -> str:
     return "unknown"
 
 
-def _body(words: str, shown: str, start: int) -> dict[str, Any]:
+def _body(words: str, shown: str, start: int, search: str) -> dict[str, Any]:
     return {
         "entityRequests": [
             {
@@ -198,7 +231,7 @@ def _body(words: str, shown: str, start: int) -> dict[str, Any]:
             "EnableSuggestion": True,
             "SupportedRecourseDisplayTypes": ["Suggestion"],
         },
-        "cvid": str(uuid.uuid4()),
+        "cvid": search,
         "logicalId": str(uuid.uuid4()),
         "scenario": {
             "Dimensions": [

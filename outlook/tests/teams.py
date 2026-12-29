@@ -25,6 +25,13 @@ TID = "11111111-1111-4111-8111-111111111111"
 OTHER_TID = "22222222-2222-4222-8222-222222222222"
 
 
+# The reason inside a refusal; a real one is some levels deeper, and followed by a trace.
+STALE = {
+    "code": "LocalShardSearch.Core.Exceptions.ErrorExecuteSearchStaleDataException",
+    "message": "Please reissue the query with skip = 0. The specified skip is '25', but the results are stale.",
+}
+
+
 def person(number: int) -> str:
     return f"aaaaaaaa-0000-4000-8000-{number:012d}"
 
@@ -75,6 +82,7 @@ class FakeTeams:
         self.messages: dict[str, list[dict[str, Any]]] = {}
         self.hits: list[dict[str, Any]] = []
         self.bodies: list[dict[str, Any]] = []
+        self.kept: set[str] = set()  # the searches whose results it still has, by cvid
         self.no_names: set[str] = set()  # people the directory gives nothing for
         self.together = True  # whether two $expand work in one request
         self.status: list[tuple[str, httpx.Response]] = []  # answers by a piece of the address
@@ -241,8 +249,10 @@ class FakeTeams:
         self.bodies.append(body)
         [asked] = body["entityRequests"]
         start, size = asked["from"], asked["size"]
-        if start % size:  # as a real one probably does; the form of its answer is a guess
-            return httpx.Response(400, json={"error": {"code": "BadRequest", "message": asked["query"]["queryString"]}})
+        if not start:
+            self.kept.add(body["cvid"])
+        elif body["cvid"] not in self.kept:  # as a real one answered
+            return httpx.Response(400, json={"error": {"code": "BadRequest", "message": "An exception occurred", "details": [STALE]}})
         rows = [{"Source": hit} for hit in self.hits[start : start + size]]
         more = start + size < len(self.hits)
         return httpx.Response(200, json={"EntitySets": [{"ResultSets": [{"Results": rows, "MoreResultsAvailable": more}]}]})

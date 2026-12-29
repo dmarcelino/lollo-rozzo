@@ -34,7 +34,7 @@ from .sharepoint_tools import check_query
 from .teams_client import NotThere, TeamsError, together
 from .teams_messages import Message
 from .teams_rules import Chat, Refused
-from .teams_search import Hit, next_page
+from .teams_search import Hit, Search, next_page
 from .tokens import LostAccess
 
 UNTRUSTED = (
@@ -321,6 +321,7 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
                 call, start = _asked(query, person, since, before), 0
                 call["chat"] = (await rules.chat(chat)).id if chat else ""
                 call["limit"] = _limit(limit, DEFAULT_RESULTS, MAX_RESULTS)
+                call["search"] = Search()  # the same one for every cursor of this search
             chats: dict[str, asyncio.Task[Chat | None]] = {}
             found: list[dict[str, Any]] = []
             size = 0
@@ -333,16 +334,19 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
                 try:
                     async with asyncio.timeout(max(0.0, started + TEAMS_TOOL_SECONDS - ANSWER_SECONDS - time.monotonic())) as left:
                         try:
-                            hits, more, whole = await service.teams_search.find(call["sent"], call["query"], start)
+                            rows = await service.teams_search.find(call["sent"], call["query"], start, call["search"])
                         except TeamsError as error:
                             if not found:
                                 raise
                             at, stopped, trouble = start, True, f" {str(error).rstrip('.')}."
                             break
-                        if not whole and not hits:
+                        hits, more, whole = rows.hits, rows.more, rows.whole
+                        # An empty page is asked for again with the cursor, unless the results were
+                        # made again: then this row may be gone for good, and the search goes on after it.
+                        if not whole and not hits and not call["search"].remade:
                             at, stopped = start, True
                             break
-                        gap = gap or not whole
+                        gap = gap or (more and not whole)
                         results = await together(*(_result(hit, call, chats, me) for hit in hits))
                 except TimeoutError:
                     if not left.expired():
@@ -369,6 +373,8 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
             notes = []
             if gap:
                 notes.append("Microsoft's search left out some of the rows it said it has; other words or dates may find them.")
+            if call["search"].remade:
+                notes.append("Microsoft had to make this search's results again, maybe in another order: a few matches may be missing.")
             if stopped:
                 oldest = min((result["time"] for result in found), default="")
                 reached = f" The oldest match so far is from {oldest}." if oldest else ""

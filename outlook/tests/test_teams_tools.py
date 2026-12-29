@@ -521,8 +521,38 @@ def test_the_search_goes_on_without_a_gap_or_a_repeat(tools, fake_teams):
         cursor = answer["cursor"]
     assert got == wanted
     assert not {"total", "count"} & set(answer)
-    # Only whole pages, though the cursors stopped in the middle of one.
-    assert {body["entityRequests"][0]["from"] for body in fake_teams.bodies} == {0, 25, 50}
+    # Only whole pages, though the cursors stopped in the middle of one, all of one search.
+    assert set(asked(fake_teams)) == {0, 25, 50}
+    [search] = {body["cvid"] for body in fake_teams.bodies}
+    assert search not in json.dumps(answer) and search not in cursor
+    tools("search_chats", query="plan")
+    assert fake_teams.bodies[-1]["cvid"] != search
+
+
+def test_a_search_goes_on_after_microsoft_dropped_its_results(tools, fake_teams, cut, caplog):
+    caplog.set_level(logging.DEBUG)
+    first = tools("search_chats", query="plan", limit=25)
+    fake_teams.kept.clear()
+    # Meanwhile a new match moved the others on by one.
+    chat = chat_id("budget")
+    fake_teams.hits.insert(0, {"ClientThreadId": chat, "ClientConversationId": f"{chat};messageid={fake_teams.say(chat, HAL, 'plan', -1)}"})
+    before = len(fake_teams.bodies)
+    second = tools("search_chats", cursor=first["cursor"])
+    assert asked(fake_teams)[before:] == [25, 0, 25]
+    assert not {row["id"] for row in first["results"]} & {row["id"] for row in second["results"]}
+    assert len(second["results"]) == 5 and "may be missing" in second["incomplete"] and second["more"] is False
+    [search] = {body["cvid"] for body in fake_teams.bodies}
+    assert search not in caplog.text and search not in json.dumps([first, second])
+
+
+def test_a_page_that_is_refused_again_keeps_what_was_found(tools, fake_teams, cut):
+    del fake_teams.hits[8:25]
+    fake_teams.hits[8:8] = [{}] * 17  # they name no message
+    cut[:] = [None, httpx.Response(400), None, httpx.Response(400)]
+    got = tools("search_chats", query="plan")
+    assert len(got["results"]) == 8 and "HTTP 400" in got["incomplete"] and asked(fake_teams) == [0, 25, 0, 25]
+    got = tools("search_chats", cursor=got["cursor"])
+    assert len(got["results"]) == 5 and got["more"] is False
 
 
 @pytest.fixture
@@ -582,7 +612,7 @@ def test_a_page_that_stays_empty_is_not_taken_as_the_end(tools, fake_teams, cut)
     assert len(got["results"]) == 10 and got["more"] is False and "incomplete" not in got
 
 
-@pytest.mark.parametrize("refusal", [httpx.Response(429, headers={"retry-after": "40"}), httpx.Response(400)])
+@pytest.mark.parametrize("refusal", [httpx.Response(429, headers={"retry-after": "40"}), httpx.Response(500)])
 @pytest.mark.parametrize("first", [[(0, False)], []])
 def test_a_page_that_fails_keeps_what_was_found(tools, fake_teams, cut, refusal, first):
     del fake_teams.hits[8:25]
@@ -590,7 +620,7 @@ def test_a_page_that_fails_keeps_what_was_found(tools, fake_teams, cut, refusal,
     cut[:] = [None, *first, refusal]
     got = tools("search_chats", query="plan")
     assert len(got["results"]) == 8 and got["more"] is True
-    assert "stopped before" in got["incomplete"] and ("40" if refusal.status_code == 429 else "HTTP 400") in got["incomplete"]
+    assert "stopped before" in got["incomplete"] and ("40" if refusal.status_code == 429 else "HTTP 500") in got["incomplete"]
     got = tools("search_chats", cursor=got["cursor"])
     assert len(got["results"]) == 5 and "incomplete" not in got
     # With nothing found, it is an error as before.
@@ -672,3 +702,65 @@ def test_the_answer_says_which_period_and_how_to_look_at_an_older_one(tools, fak
     got = tools("search_chats", query="plan", since="2020-01-01", before="2020-02-01")
     assert got["results"] == [] and got["period"] == {"from": "2020-01-01T00:00:00.000Z", "to": "2020-02-01T00:00:00.000Z"}
     assert "teams_read_chat" in got["reach"] and "may not hold every old message" in got["reach"]
+
+
+# ── when Microsoft made a search's results again ─────────────────────────────
+
+
+def ids(answer):
+    return [row["id"] for row in answer["results"]]
+
+
+@pytest.mark.parametrize("failed_first", [False, True])
+def test_a_search_that_became_shorter_than_its_cursor_ends(tools, fake_teams, cut, failed_first):
+    del fake_teams.hits[26:]
+    first = tools("search_chats", query="plan", limit=25)
+    assert first["more"] is True
+    fake_teams.kept.clear()
+    del fake_teams.hits[3]
+    if failed_first:  # the results are made again, and then the page is refused
+        cut[:] = [None, None, httpx.Response(429, headers={"retry-after": "30"})]
+        assert set(tools("search_chats", cursor=first["cursor"])) == {"error"}
+    last = tools("search_chats", cursor=first["cursor"])
+    assert last["results"] == [] and last["more"] is False and "cursor" not in last
+    assert "may be missing" in last["incomplete"] and "stopped before" not in last["incomplete"]
+
+
+def test_a_page_that_became_shorter_than_its_cursor_is_passed_over(tools, fake_teams, cut):
+    chat = chat_id("budget")
+    for number in range(30, 60):
+        fake_teams.hit(chat, fake_teams.say(chat, HAL, "plan", number))
+    answer = tools("search_chats", query="plan")
+    for _ in range(2):
+        answer = tools("search_chats", cursor=answer["cursor"])
+    fake_teams.kept.clear()
+    before = len(fake_teams.bodies)
+    cut[:] = [None, None, (3, True), (3, True)]
+    last = tools("search_chats", cursor=answer["cursor"])  # at row 30
+    assert asked(fake_teams)[before:] == [25, 0, 25, 25, 50]
+    assert len(last["results"]) == 10 and last["more"] is False
+    assert "left out" in last["incomplete"] and "may be missing" in last["incomplete"]
+
+
+@pytest.mark.parametrize("where", ["search", "messages"])
+def test_that_matches_may_be_missing_is_said_also_after_an_error(tools, fake_teams, cut, where):
+    chat = chat_id("budget")
+    for number in range(30, 60):
+        fake_teams.hit(chat, fake_teams.say(chat, HAL, "plan", number))
+    first = tools("search_chats", query="plan", limit=25)
+    assert "incomplete" not in first
+    fake_teams.kept.clear()
+    slow = httpx.Response(429, headers={"retry-after": "30"})
+    if where == "search":
+        cut[:] = [None, None, slow]
+    else:
+        fake_teams.status = [("/messages/", slow)]
+    assert set(tools("search_chats", cursor=first["cursor"])) == {"error"}
+    fake_teams.status = []
+    before = len(fake_teams.bodies)
+    second = tools("search_chats", cursor=first["cursor"])
+    assert asked(fake_teams)[before:] == [25, 50], "the results were there again"
+    assert len(second["results"]) == 25 and "may be missing" in second["incomplete"]
+    # Nor is it forgotten by the pages that follow, or told of another search.
+    assert "may be missing" in tools("search_chats", cursor=second["cursor"])["incomplete"]
+    assert "incomplete" not in tools("search_chats", query="plan")
