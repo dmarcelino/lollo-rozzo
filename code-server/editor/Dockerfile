@@ -9,7 +9,7 @@
 # tests/run-sidecar.sh code-server builds the `test` stage and runs it.
 # Global so the `test` stage can check the binary is the pinned release.
 ARG CODE_SERVER_VERSION=4.146.0
-FROM debian:12-slim AS fetch
+FROM debian:13-slim AS fetch
 ARG CODE_SERVER_VERSION
 ARG SHA256_AMD64=cf7e82ca5fe1df664d43a43d900c3c9710f8f3403a5e8d0e18f6a12d10d7401b
 ARG SHA256_ARM64=3df88f7f1feecce3583ab0109c5f6bf14f90ae3a44939b4257ccd9850ef37a6e
@@ -69,7 +69,7 @@ RUN set -eu; \
   done; \
   ! grep -qE 'requestResourceTrust|isResourceTrusted' "$js"
 
-FROM debian:12-slim AS base
+FROM debian:13-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends openssh-client jq \
   && rm -rf /var/lib/apt/lists/* \
   && : >/etc/shells
