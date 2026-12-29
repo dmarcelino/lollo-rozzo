@@ -11,7 +11,7 @@ ARG NOVNC_SHA256=32689f18d6abe96bc6530828a6bd0b9ae33bda07c083a6575ed255b5a8f2e90
 # ES modules from the npm tarball, pinned by version and SHA-256, so no page
 # loads anything from a third-party origin. Upgrading: change both ARGs (the
 # hash is the tarball's sha256, e.g. `curl -fsSL <url> | sha256sum`).
-FROM python:3.14-slim-bookworm AS novnc
+FROM python:3.15-slim-bookworm AS novnc
 ARG NOVNC_VERSION
 ARG NOVNC_SHA256
 ADD --checksum=sha256:${NOVNC_SHA256} https://registry.npmjs.org/@novnc/novnc/-/novnc-${NOVNC_VERSION}.tgz /tmp/novnc.tgz
@@ -20,7 +20,7 @@ RUN mkdir /opt/novnc \
       package/core package/vendor package/LICENSE.txt \
  && test -f /opt/novnc/core/rfb.js
 
-FROM python:3.14-slim-bookworm AS base
+FROM python:3.15-slim-bookworm AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 # Playwright's bundled Node driver needs libatomic1. No browser is installed
 # here: Chromium runs in the engine.
