@@ -65,6 +65,8 @@ Rotate what the agents could read: anything in the app-server or the folders it 
 - **The browser's kept sign-ins**, if an agent may have used them to change something on a site: forget them on the browser's **Sites** page and sign out of that site's other sessions there.
 - **Apps with access to the person's Google account**, if the browser kept a Google sign-in: an agent could have used it to give an app access to the account ("Sign in with Google", an access request), which outlives every rotation here. The person reviews the third-party apps and services connected to their Google Account, in its **Security** settings *(may differ)*, and removes what they do not recognise.
 - **The Telegram bot**, with the `telegram` profile, if its token was in the agents' reach: make a new one with BotFather.
+- **The Slack app's tokens**, with the `slack` profile, for the same reason: rotate them in Slack.
+- **A linked WhatsApp device**, with the `whatsapp` profile: the person removes it under **Linked devices** on their phone, then links it again. The agents' container does not mount its keys (`state/whatsapp-auth`), but an agent in that account's chats could still have sent messages.
 
 What the agents could not read, and needs no rotation for this: `stack.env` and the Cloudflare tunnel token (on the host), the Cloudflare API token, the vault's data and passphrase, the browser's stored sign-ins, Lettuce's Google tokens (only the BFF, `google-mcp` and Gmail triggers mount them; agents use them only through those tools), and each notification sender's token. If you suspect the host itself, rotate those too, as in [Moving to another host](operations.md#moving-to-another-host).
 

@@ -12,6 +12,7 @@ lolloctl compose alfred ps    # any docker compose command for one stack
 ```
 
 - Use `restart`, never `compose <name> restart app-server`. The BFF shares the app-server's network namespace and dies when the app-server is recreated on its own. `up` and `restart` always act on the whole stack. (`mcp` restarts the BFF alone, which is safe: the app-server keeps its namespace.)
+- **A conversation deleted in Lettuce leaves the disk at the next `lolloctl restart`.** It disappears from every device at once, but its transcript stays under `state/` until the app-server starts again (a reboot counts too). Its id can then go to a new conversation.
 - After a host reboot, Docker brings the stacks back by itself (`restart: unless-stopped`).
 - `up` is offline: no Cloudflare call, no DNS lookup.
 - `status`, `up`, `skills` and `backup` print one line from the runtime audit per stack; it only reports. `lolloctl audit <name>` shows the findings ([Security notes](#security-notes)).
@@ -121,7 +122,7 @@ Optional features are compose profiles. Each stack runs the default list, `confi
 | `search` | SearXNG + DuckDuckGo page reader for the agents' web tools | | upstream |
 | `claude`, `codex` | Claude Code CLI workers; `codex` does the same for Codex | | upstream |
 | `google` | Gmail/Calendar/Tasks/Contacts sidecar | It needs a Google OAuth client, and each person connects their own account. | **[google-setup.md](google-setup.md)** |
-| `telegram` | Telegram channel gateway | | upstream |
+| `telegram`, `slack`, `whatsapp` | The messaging channels, one container for all three; each is set up in Settings | Not beside `lollo-pipelock` yet ([egress proxy](egress-firewall.md)). WhatsApp links the person's own account: its pairing code prints in the container's log. | upstream |
 | `lollo-vault` | A personal vault per stack, at `https://<name>-lollo.<domain>/vault/` | Run `lolloctl skills all` for the `using-vault-secrets` skill (`vault-run`, `vault-fill`, `vault-wait`, and how to wait for an approval). Agents reach it as the `vault` server in Settings -> MCP: `add` registers it for new stacks; for existing ones run `lolloctl mcp all` (once per stack, restarting the BFF of each stack it changed). | **[vault.md](vault.md)** |
 | `lollo-gmail-triggers` | Gmail rules each person sets up at `https://<name>-lollo.<domain>/gmail-triggers/` | Needs `google` (`profiles` and `check` refuse it otherwise) and each person's Google account connected in Lettuce. `up` installs a small executor in the app-server; dropping the profile removes it and keeps the rules. The profile also runs the mail screen (`lollo-mail-screen`, no page of its own), which each person can turn on to check every email arriving in their inbox for text aimed at an assistant: first set `MAIL_SCREEN_URL` and `MAIL_SCREEN_MODEL` in `config.env` (any OpenAI-compatible endpoint, or a model server on the host) and, if it needs a key, `.secrets/mail-screen-api-key`. Every email screened goes to that model, directly, not through pipelock. | **[gmail-triggers.md](gmail-triggers.md)** |
 | `lollo-news-radar` | News Radar: monitors agents set up and report on a schedule; each person sees and deletes them at `https://<name>-lollo.<domain>/news-radar/` | Run `lolloctl skills all` for the `news-radar-sources` skill, then `lolloctl mcp all`, which adds the `news-radar` server to each stack's Settings -> MCP (once per stack; `add` does it for new stacks). `up` installs the executor in the app-server. Its settings (default report times, the daily cap, the shortest fetch interval) are `NEWS_RADAR_*` keys in `config.env`, which `up` copies to every stack. | **[news-radar.md](news-radar.md)** |
@@ -159,7 +160,7 @@ Any directory you own works, since the wrapper takes the data directory from whe
 | `AGENTS.md`, `CLAUDE.md` | the guide for your own coding agent, written by lolloctl, and a symlink to it ([Running it with your agent](#running-it-with-your-agent)) |
 | `AGENTS.local.md` | your own notes for that agent, if you write them; lolloctl never touches it |
 | `stacks/<name>/stack.env` | that stack's secrets and Cloudflare ids (mode 600) |
-| `stacks/<name>/state/` | that stack's data: `letta-home/`, `letta-data/`, `workspaces/`, `tools/` (the tools agents installed), `task-logs/` (agents' background commands' output and temporary files, which Lettuce keeps 14 days), and `lollo/` for Gmail trigger rules |
+| `stacks/<name>/state/` | that stack's data: `letta-home/`, `letta-data/`, `workspaces/`, `tools/` (the tools agents installed), `task-logs/` (agents' background commands' output and temporary files, which Lettuce keeps 14 days), `whatsapp-auth/` (the keys of a linked WhatsApp device), `purge-queue/` (conversations waiting to be deleted), and `lollo/` for Gmail trigger rules |
 
 Named Docker volumes hold the rest (the vault, pipelock's receipts, News Radar, the browser's kept sign-ins and settings, Lettuce's Google tokens): [architecture.md](architecture.md) lists them.
 

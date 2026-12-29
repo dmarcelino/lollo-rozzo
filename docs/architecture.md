@@ -25,7 +25,7 @@ Within one stack there is no such separation: agents run as root in the same con
 Both Access applications share the stack's one Access policy, so `lolloctl users` changes who may sign in to both. The lollo pages accept only the lollo's sign-in, never Lettuce's, which agents could catch inside their own container. Anything else on the lollo address gets a 404. When that name is already taken in the zone, `add` picks a numbered one (`-lollo-2` to `-lollo-9`); `lolloctl list` shows each stack's addresses.
 
 ## What runs in each stack
-One stack with every lollo profile on, its networks and volumes, and how they reach each other (`channel-gateway`, the Telegram channel, is left out):
+One stack with every lollo profile on, its networks and volumes, and how they reach each other (`channel-gateway`, the messaging channels, is left out):
 
 ![One stack with every lollo profile on: its containers, networks, volumes and routes](diagrams/lollo-rozzo-overview.svg)
 
@@ -36,7 +36,7 @@ An interactive version, [lollo-rozzo-overview.html](diagrams/lollo-rozzo-overvie
 | `cloudflared` | connects the stack to Cloudflare, outbound only | `cloudflared` (required) |
 | `app-server` | letta-code: the agents, their shell and tools, memory and workspaces | always |
 | `bff` | Lettuce's web app and its server, the only connection to the agents | always |
-| `channel-gateway` | the Telegram channel | `telegram` |
+| `channel-gateway` | the messaging channels: Telegram, Slack, WhatsApp | `telegram`, `slack`, `whatsapp` |
 | `searxng`, `ddg-mcp` | web search and the page reader for the agents | `search` |
 | `google-mcp` | Gmail, Calendar, Tasks and Contacts for the agents | `google` |
 | `landing` | the lollo's landing page | any of `lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-code-server`, `lollo-browser` |

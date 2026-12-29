@@ -284,7 +284,7 @@ test_default_profiles_can_run() {
   eq "$list" cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock
   eq "$(common normalise_profiles "$list")" "$list"
   eq "$(common profile_unmet "$list")" ""
-  ! common has_profile "$list" telegram || fail "the default holds telegram"
+  eq "$(common channel_profiles "$list")" ""
   ! common has_profile "$list" pi || fail "the default holds pi"
   eq "$(common profile_unmet "${list%,lollo-pipelock},telegram")" ""
   # The default holds the minimum the example ships.
@@ -2217,7 +2217,7 @@ test_profiles_refuses_the_browser_without_pipelock() {
   log_lacks "up -d"
 }
 
-# The Telegram channel's client ignores the proxy, and with lollo-pipelock the
+# No messaging channel's client follows the proxy, and with lollo-pipelock the
 # app-server's namespace has no other way out: refused together, before
 # anything is written or started (agents-leave-only-through-pipelock).
 test_profiles_refuses_telegram_with_pipelock() {
@@ -2240,6 +2240,42 @@ test_up_refuses_a_stack_with_telegram_and_pipelock() {
   bad_rc
   out_has "alfred: the telegram profile cannot run with lollo-pipelock yet"
   log_lacks "up -d"
+}
+
+test_profiles_refuses_slack_and_whatsapp_with_pipelock() {
+  added
+  local p
+  for p in slack whatsapp; do
+    ctl profiles "cloudflared,$p,lollo-pipelock"
+    bad_rc
+    out_has "the $p profile cannot run with lollo-pipelock yet"
+  done
+  ctl profiles cloudflared,telegram,whatsapp,lollo-pipelock
+  bad_rc
+  out_has "the telegram and whatsapp profiles cannot run with lollo-pipelock yet"
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  log_lacks "up -d"
+}
+
+test_up_refuses_a_stack_with_slack_or_whatsapp_and_pipelock() {
+  added
+  pipelock_config
+  local p
+  for p in slack whatsapp; do
+    with_profiles "cloudflared,$p,lollo-pipelock"
+    ctl up alfred
+    bad_rc
+    out_has "alfred: the $p profile cannot run with lollo-pipelock yet"
+  done
+  log_lacks "up -d"
+}
+
+test_profiles_takes_slack_and_whatsapp_without_pipelock() {
+  added
+  ctl profiles cloudflared,slack,whatsapp
+  ok_rc
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,slack,whatsapp
 }
 
 test_profiles_takes_telegram_without_pipelock() {
@@ -6516,8 +6552,19 @@ test_status_warning_names_telegram() {
   ok_rc
   eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
   out_has "the telegram profile cannot run beside lollo-pipelock yet"
-  out_has "dropping telegram with lolloctl profiles"
+  out_has "dropping the telegram profile with lolloctl profiles"
   out_lacks "lolloctl profiles cloudflared,telegram,google,lollo-pipelock"
+}
+
+test_status_warning_names_slack_and_whatsapp() {
+  added
+  containers alfred app-server
+  with_profiles cloudflared,slack,whatsapp,google
+  ctl status
+  ok_rc
+  eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
+  out_has "the slack and whatsapp profiles cannot run beside lollo-pipelock yet"
+  out_lacks "google,lollo-pipelock"
 }
 
 test_status_no_pipelock_warning_with_the_profile() {

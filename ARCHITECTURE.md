@@ -20,7 +20,7 @@ Both applications share the stack's Access policy, so `lolloctl users` changes w
 | `cloudflared` | upstream | `cloudflared` (required) | `default`, `lettuce-ingress` | none |
 | `app-server` | upstream | always | `agents`, `lettuce-ingress`, and `default` unless `lollo-pipelock` (then pipelock is its only way out); `lollo-doc-tools-<name>` with `lollo-doc-tools` | `state/letta-home`, `letta-data`, `workspaces`, `tools`, `task-logs` (its `TMPDIR` since Lettuce v0.50.2: background commands' output and subagent runs' logs); the doc-tools volume read-only with `lollo-doc-tools` |
 | `bff` | upstream | always | the app-server's namespace | `google-policy`, `google-creds`, `bff-data`, `bff-auth`, `workspaces` (read-write since Lettuce v0.42, for the Files tab's delete), `task-logs` (read-write since Lettuce v0.50.2, for Runs -> subagent runs and its 14-day cleanup); `letta-home` and the memory files read-only |
-| `channel-gateway` | upstream | `telegram` | the app-server's namespace | `letta-home`, `letta-data`, `workspaces` |
+| `channel-gateway` | upstream | `telegram`, `slack`, `whatsapp` | the app-server's namespace | `letta-home`, `letta-data`, `workspaces`, `whatsapp-auth` |
 | `searxng`, `ddg-mcp` | upstream | `search` | `default`, `agents` | none |
 | `google-mcp` | upstream | `google` | `default`, `agents` | `google-policy` read-only, `google-creds` |
 | `landing` | [landing/](landing/README.md) | any lollo page profile | `default`, `agents` | none |

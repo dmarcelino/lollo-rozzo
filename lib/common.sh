@@ -593,8 +593,25 @@ normalise_profiles() {
 }
 
 # The issue that tracks what lollo-pipelock's enforced way out cannot carry yet
-# (Telegram, the remote pi worker), named where they are refused or documented.
+# (the messaging channels, the remote pi worker), named where they are refused or documented.
 EGRESS_GAPS_ISSUE=https://github.com/dmarcelino/lollo-rozzo/issues/111
+
+# channel_profiles "a,b,c" -> the list's messaging channels, as a message names
+# them ("telegram profile", "slack and whatsapp profiles"); nothing without one.
+# One container, channel-gateway, runs them all, and none of their clients
+# (grammy, Slack's, Baileys) follows the proxy variables.
+channel_profiles() {
+  local p names=''
+  for p in telegram slack whatsapp; do
+    has_profile "$1" "$p" || continue
+    names+="${names:+ and }$p"
+  done
+  case $names in
+    '') ;;
+    *' and '*) printf '%s profiles' "$names" ;;
+    *) printf '%s profile' "$names" ;;
+  esac
+}
 
 # profile_unmet "a,b,c" -> why a profile in the list cannot run without another
 # that is missing, or beside another; nothing when the list can run
@@ -603,10 +620,10 @@ profile_unmet() {
     printf 'the lollo-gmail-triggers profile needs google (it uses the connection made in Settings -> Google)'
   elif has_profile "$1" lollo-browser && ! has_profile "$1" lollo-pipelock; then
     printf "the lollo-browser profile needs lollo-pipelock (agents that drive a browser holding sign-ins leave the stack only through pipelock)"
-  elif has_profile "$1" telegram && has_profile "$1" lollo-pipelock; then
-    # The Telegram channel's client (grammy, in channel-gateway) ignores the
-    # proxy variables, and with lollo-pipelock the namespace has no other way out.
-    printf 'the telegram profile cannot run with lollo-pipelock yet: the Telegram channel cannot reach Telegram through pipelock, the only way out of the app-server'"'"'s network namespace with that profile; drop one of the two (%s)' "$EGRESS_GAPS_ISSUE"
+  elif has_profile "$1" lollo-pipelock && [[ -n $(channel_profiles "$1") ]]; then
+    # With lollo-pipelock the namespace channel-gateway shares has no way out
+    # but the proxy, which the channels' clients ignore.
+    printf 'the %s cannot run with lollo-pipelock yet: a messaging channel cannot reach its service through pipelock, the only way out of the app-server'"'"'s network namespace with that profile; drop one or the other (%s)' "$(channel_profiles "$1")" "$EGRESS_GAPS_ISSUE"
   fi
 }
 

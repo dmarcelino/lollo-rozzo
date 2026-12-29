@@ -2,8 +2,8 @@
 
 The `lollo-pipelock` profile gives each stack its own [pipelock](https://github.com/pipelab-org/pipelock),
 an egress proxy for AI agents, and makes it **the agents' only way out**. The app-server, where
-letta-code, the agents' shells and subagents run (and Lettuce's BFF and Telegram gateway, which
-share its network), loses its direct route to the internet. Whatever leaves it goes through
+letta-code, the agents' shells and subagents run (and Lettuce's BFF and messaging gateway,
+which share its network), loses its direct route to the internet. Whatever leaves it goes through
 pipelock, which checks where each connection goes, blocks some destinations, and writes a
 **signed receipt** for every decision. That covers web requests, model calls, package installs
 and SSH alike. A tool that ignores the proxy simply gets no route and no DNS answer. New
@@ -135,10 +135,11 @@ pipelock lacks them. A stack you add reaches the other stacks' lists at their ne
   it was this key; they don't prove the operator honest.
 
 ## What stops working
-- **The Telegram channel.** Its client ignores the proxy, so it cannot reach Telegram through
-  pipelock: `lolloctl profiles` and `up` refuse the `telegram` profile together with
-  `lollo-pipelock` until it can ([tracking issue](https://github.com/dmarcelino/lollo-rozzo/issues/111)). Keep one of the two;
-  since each stack has its own list, only the stack that needs Telegram has to go without pipelock.
+- **The messaging channels: Telegram, Slack and WhatsApp.** Their clients ignore the proxy, so
+  they cannot reach their services through pipelock: `lolloctl profiles` and `up` refuse the
+  `telegram`, `slack` and `whatsapp` profiles beside `lollo-pipelock` until they can
+  ([tracking issue](https://github.com/dmarcelino/lollo-rozzo/issues/111)). Keep the channel or pipelock; since each
+  stack has its own list, only the stack that needs a channel has to go without pipelock.
 - **Lettuce's remote pi worker.** The BFF runs it over SSH, and Lettuce's BFF image has no tool
   to open the pipelock tunnel yet, so its runs fail while the profile is on. lolloctl cannot see
   whether you use it. The fix belongs in Lettuce's image; once it lands, the SSH setting above
@@ -166,7 +167,7 @@ without it. What that costs:
   model server on the Docker host until you set `PIPELOCK_HOST=yes` (see "A model server or a
   machine on your network").
 - **While pipelock is down, model calls and web requests stop** (see "What stops working").
-- **`telegram` and `pi` cannot run beside it yet**: to use either on one stack, remove
+- **`telegram`, `slack`, `whatsapp` and `pi` cannot run beside it yet**: to use one on a stack, remove
   `lollo-pipelock` from `REQUIRED_PROFILES` in `config.env`, then give that stack a list without
   it, `lolloctl profiles <name> <list>`; the other stacks keep pipelock.
 
@@ -191,8 +192,8 @@ its direct route back, removes the container and the proxy settings, and keeps t
 **Stacks without it are named.** `lolloctl status`, `up` and `check` warn, once per stack, when a
 stack runs `lollo-vault`, `google`, `lollo-gmail-triggers` or `lollo-news-radar` without
 `lollo-pipelock`: its agents' connections are not recorded and the host's network is reachable.
-The warning gives the `lolloctl profiles` command to run, or, on a stack with `telegram`, says
-that Telegram cannot run beside pipelock yet. It only reports: the stack still passes `check` and
+The warning gives the `lolloctl profiles` command to run, or, on a stack with `telegram`,
+`slack` or `whatsapp`, says that these cannot run beside pipelock yet. It only reports: the stack still passes `check` and
 starts, and it is not one of `check`'s rules. A stack with none of those four profiles gets no
 warning.
 
