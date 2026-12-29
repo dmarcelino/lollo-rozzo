@@ -114,7 +114,8 @@ container uses it; old images stay until you delete them); documents, memories, 
 and settings are not touched.
 
 The bundled runtimes (.NET inside OfficeAgent, CPython, MuPDF) get security fixes only when these
-pins are bumped, so keep lollo-rozzo current.
+pins are bumped, so keep lollo-rozzo current. ICU, which OfficeAgent uses to sort text, has no pin: it is
+Debian's at the time the tools were built, and is refreshed when they are next rebuilt.
 
 ### Removing a stack
 `remove` deletes the stack's network to Gotenberg after stopping the stack; Gotenberg keeps
