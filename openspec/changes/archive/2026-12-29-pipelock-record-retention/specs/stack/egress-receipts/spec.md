@@ -18,7 +18,7 @@ Both the agents' and the browser's pipelock SHALL write their signed "still runn
 - **THEN** the receipt is written with the connection, not at the next entry
 
 ### Requirement: receipts tells a crash from other damage
-`lolloctl receipts` SHALL report a session as cut off by a crash only when its last line is incomplete and the next session holds pipelock's valid signed seal for exactly that damage. When this is the only damage, the command SHALL list the sessions and succeed. For any other damage it SHALL fail and say that the records do not verify.
+`lolloctl receipts` SHALL report a session as cut off by a crash only when its last line is incomplete and the next session holds pipelock's valid signed seal for exactly that damage. When this is the only damage, the command SHALL list the sessions and succeed. For any other damage that pipelock reports it SHALL fail and say that the records do not verify.
 
 #### Scenario: The Docker VM stopped abruptly
 - **WHEN** a session's last line was cut off, pipelock has started again since, and the operator runs `lolloctl receipts alfred`
@@ -29,7 +29,7 @@ Both the agents' and the browser's pipelock SHALL write their signed "still runn
 - **THEN** the command fails and says that the records do not verify
 
 #### Scenario: A properly closed session was shortened
-- **WHEN** a session that pipelock closed normally has lost its end
+- **WHEN** a session that pipelock closed normally, and that a later session follows, has lost a receipt or part of a line at its end
 - **THEN** the command fails and says that the records do not verify, and does not call it a crash
 
 #### Scenario: A crash and other damage
@@ -39,6 +39,13 @@ Both the agents' and the browser's pipelock SHALL write their signed "still runn
 #### Scenario: Pipelock has not started since the crash
 - **WHEN** the newest session was cut off and no later session has sealed it
 - **THEN** the command fails and says that the last session was cut off and is not sealed until pipelock starts again
+
+### Requirement: receipts labels an end that nothing proves
+When a session has lost only its closing lines (pipelock's seal of its end and the checkpoint after it), or whole lines at the end of the newest session, `lolloctl receipts` SHALL NOT fail, and SHALL show pipelock's label `VALID PREFIX, END UNPROVEN` for that session. Pipelock cannot tell it from a session that was killed.
+
+#### Scenario: Only the closing lines are missing
+- **WHEN** a session that pipelock closed normally has lost exactly its closing lines, and no receipt
+- **THEN** the command succeeds, and the report labels that session `VALID PREFIX, END UNPROVEN`
 
 ### Requirement: The crash report says what it proves
 For each session cut off by a crash, `lolloctl receipts` SHALL give the session and the time of its last write, and SHALL say that whatever pipelock was writing at that moment is lost. It SHALL say that the seal shows the file has not changed since pipelock started again, not that the crash was an accident.

@@ -218,7 +218,9 @@ running, retry when the stack is quiet, or after `lolloctl down alfred`.
 
 Pipelock seals a session when it stops. The running session, and any session whose pipelock
 was killed rather than stopped, has no seal: `receipts` verifies it as far as it goes and labels
-it `VALID PREFIX, END UNPROVEN`, since receipts lost at its end could not be noticed.
+it `VALID PREFIX, END UNPROVEN`, since receipts lost at its end could not be noticed. A session that
+was closed properly gets the same label when only its closing lines were removed: pipelock cannot
+tell the two apart. While a later session follows, a lost receipt still shows, as damage.
 
 **After a crash.** When the host or Docker's VM stops abruptly, pipelock can leave a half-written
 last line. At its next start it signs a seal of the cut-off file as it found it. Pipelock's own
