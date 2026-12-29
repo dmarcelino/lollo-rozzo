@@ -1,7 +1,7 @@
 """Which chats an agent may have, and who is in them (openspec teams-read-only, D5).
 
-The one gate every Teams tool goes through, and the page's review. A chat is given only
-when all of this holds, checked anew each time:
+The one gate every Teams tool goes through, and the page's list of chats. A chat is given
+only when all of this holds, checked anew each time:
 
 1. its id has the form of a chat's (levels.is_chat_id), before anything is asked;
 2. the person does not keep it private;
@@ -10,6 +10,9 @@ when all of this holds, checked anew each time:
    missing or not known counts as someone from outside;
 5. Microsoft's directory gives every member a sign-in name without #EXT#: an outside
    account that was added to the tenant can pass 4. No answer counts as from outside.
+
+A chat that fails 4 or 5 is given when the person let agents read that one on the page, and
+then only with every member read: the messages of the others would be missing.
 
 Every refusal says the same, so that no agent learns whether a chat exists. Members are
 kept for a few minutes, what the directory said of a person for a day, both in memory
@@ -42,8 +45,8 @@ LISTED_MEMBERS = 25
 MAX_NAME = 120
 MAX_TOPIC = 250
 REFUSED = (
-    "That chat can't be read. It does not exist, or it is one that is always left out: a chat the user keeps "
-    "private, one with someone from outside the organization, or a channel."
+    "That chat can't be read. It does not exist, or it is one that is left out: a chat the user keeps private, one "
+    "with someone from outside the organization that the user has not allowed on the Outlook page, or a channel."
 )
 # Why a chat is left out, for the person's own page and never for an agent.
 OUTSIDE, UNKNOWN, OTHER_KIND, PRIVATE = "outside", "unknown", "kind", "private"
@@ -55,13 +58,15 @@ class Refused(Exception):
 
 @dataclass(frozen=True)
 class Chat:
-    """A chat an agent may have. `members` are names by lowercase user id."""
+    """A chat an agent may have. `members` are names by lowercase user id. `others` are the
+    names of members without one, whose messages can't be told to be theirs."""
 
     id: str
     kind: str
     topic: str
     members: dict[str, str]
     last: str = ""
+    others: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -73,11 +78,13 @@ class _Facts:
     topic: str
     members: tuple[tuple[str, str], ...]  # user id, name
     left_out: str  # OUTSIDE, UNKNOWN or OTHER_KIND, or ""
+    whole: bool = True  # whether every member is here
 
 
 @dataclass(frozen=True)
 class Reviewed:
-    """A chat as the person's page shows it: `chat` when agents may have it, else why not."""
+    """A chat as the person's page shows it: why agents can't have it, or "", or why they
+    could not if the person had not allowed it (`allowed`)."""
 
     id: str
     topic: str
@@ -85,6 +92,7 @@ class Reviewed:
     kind: str
     last: str
     why: str
+    allowed: bool = False
 
 
 def last_message(row: dict[str, Any]) -> str:
@@ -93,7 +101,7 @@ def last_message(row: dict[str, Any]) -> str:
     return one_line(when, 40)
 
 
-def _facts(row: dict[str, Any], members: list[dict[str, Any]], tid: str) -> _Facts:
+def _facts(row: dict[str, Any], members: list[dict[str, Any]], tid: str, whole: bool = True) -> _Facts:
     kind = KINDS.get(str(row.get("chatType") or "").lower(), "")
     people, outside = [], False
     for member in members:
@@ -108,7 +116,7 @@ def _facts(row: dict[str, Any], members: list[dict[str, Any]], tid: str) -> _Fac
         name = one_line(member.get("displayName"), MAX_NAME) or "(no name)"
         people.append((str(user or "").lower(), name))
     left_out = OTHER_KIND if not kind else OUTSIDE if outside else "" if members else UNKNOWN
-    return _Facts(str(row.get("id")), kind, one_line(row.get("topic"), MAX_TOPIC), tuple(people), left_out)
+    return _Facts(str(row.get("id")), kind, one_line(row.get("topic"), MAX_TOPIC), tuple(people), left_out, whole)
 
 
 class ChatRules:
@@ -150,7 +158,7 @@ class ChatRules:
             facts = await self._read(row)
         await self._look_up([facts])
         # Asked again: the person may have marked it meanwhile.
-        if self._why(facts) or self._policy().keeps_private(given):
+        if not self._open(facts) or self._policy().keeps_private(given):
             raise Refused(REFUSED)
         return _chat(facts, "")
 
@@ -158,14 +166,14 @@ class ChatRules:
         """For each row of a list of chats, the chat, or None when an agent can't have it."""
         found = await self._all(rows)
         return [
-            _chat(facts, last_message(row)) if facts is not None and not self._why(facts) else None
+            _chat(facts, last_message(row)) if facts is not None and self._open(facts) else None
             for facts, row in zip(found, rows, strict=True)
         ]
 
     # -- for the person's page ---------------------------------------------------
 
     async def review(self, rows: list[dict[str, Any]]) -> list[Reviewed]:
-        """Every chat of a list, with why agents can't have it, or ""."""
+        """Every chat of a list, for the person."""
         out = []
         for facts, row in zip(await self._all(rows), rows, strict=True):
             chat = str(row.get("id") or "")
@@ -177,7 +185,8 @@ class ChatRules:
                 why = self._why(facts)
             me = self._oid()
             names = tuple(name for person, name in facts.members if person != me)
-            out.append(Reviewed(chat, facts.topic, names, facts.kind, last_message(row), why))
+            allowed = self._policy().allows_outside(chat)
+            out.append(Reviewed(chat, facts.topic, names, facts.kind, last_message(row), why, allowed))
         return out
 
     # -- one place decides ---------------------------------------------------------
@@ -188,8 +197,15 @@ class ChatRules:
     def _oid(self) -> str:
         return self._store.session.oid.lower() if self._store.session else ""
 
+    def _open(self, facts: _Facts) -> bool:
+        """Whether an agent may have this chat, once its members were looked up."""
+        why = self._why(facts)
+        if why in (OUTSIDE, UNKNOWN):
+            return facts.whole and bool(facts.members) and self._policy().allows_outside(facts.id)
+        return not why
+
     def _why(self, facts: _Facts) -> str:
-        """Why an agent can't have this chat, or "", once its members were looked up."""
+        """Why an agent can't have this chat unless the person allowed it, or ""."""
         if facts.left_out:
             return facts.left_out
         said = [self._outside(person) for person, _ in facts.members]
@@ -203,7 +219,10 @@ class ChatRules:
 
     def _kept(self, chat: str) -> _Facts | None:
         expires, facts = self._chats.get(chat.lower(), (0.0, None))
-        return facts if expires > self._clock() else None
+        if facts is None or expires <= self._clock():
+            return None
+        # Allowed since some of its members were read: now all of them are needed.
+        return facts if facts.whole or not self._policy().allows_outside(chat) else None
 
     async def _all(self, rows: list[dict[str, Any]]) -> list[_Facts | None]:
         """What is known of each row's chat, its members looked up; None for one that is
@@ -223,9 +242,11 @@ class ChatRules:
     async def _read(self, row: dict[str, Any]) -> _Facts:
         """The chat's facts, all its members read when the row may not hold every one."""
         chat, members = str(row["id"]), _rows(row.get("members"))
-        facts = _facts(row, members, self._tid())
-        # One person from outside is enough: the others need not be known.
-        if facts.kind and facts.left_out != OUTSIDE and not 0 < len(members) < LISTED_MEMBERS:
+        whole = 0 < len(members) < LISTED_MEMBERS
+        facts = _facts(row, members, self._tid(), whole)
+        # One person from outside is enough to leave a chat out: the others need not be known.
+        # In one the person allowed, all are.
+        if facts.kind and not whole and (facts.left_out != OUTSIDE or self._policy().allows_outside(chat)):
             kept = self._kept(chat)
             if kept is not None:
                 return kept
@@ -265,7 +286,8 @@ class ChatRules:
 
 
 def _chat(facts: _Facts, last: str) -> Chat:
-    return Chat(facts.id, facts.kind, facts.topic, dict(facts.members), last)
+    others = tuple(name for person, name in facts.members if not person)
+    return Chat(facts.id, facts.kind, facts.topic, {person: name for person, name in facts.members if person}, last, others)
 
 
 def _rows(value: Any) -> list[dict[str, Any]]:

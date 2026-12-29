@@ -7,9 +7,9 @@ import httpx
 import pytest
 
 from lollo_outlook.teams_client import SlowDown
-from lollo_outlook.teams_rules import NAMES_SECONDS, OUTSIDE, PRIVATE, REFUSED, UNKNOWN, ChatRules, Refused
+from lollo_outlook.teams_rules import MEMBERS_SECONDS, NAMES_SECONDS, OUTSIDE, PRIVATE, REFUSED, UNKNOWN, ChatRules, Refused
 
-from .teams import ADDED, ALFRED, CUSTOMER, GUEST, HAL, LUCIUS, TID, chat_id, person, turn_on
+from .teams import ADDED, ALFRED, CUSTOMER, GUEST, HAL, LUCIUS, TID, chat_id, keep_private, let_in, person, turn_on
 
 pytestmark = pytest.mark.anyio
 
@@ -62,12 +62,28 @@ async def test_a_chat_with_someone_from_outside_is_left_out(service, rules, fake
         fake_teams.people[who["userId"]] = {"upn": "x@example.com"}
     chat = fake_teams.chat("budget", HAL, who)
     assert await refused(rules, chat) and await listed(service, rules) == [None]
+    # Until the person allows that chat, and not another one.
+    let_in(service, chat_id("other"))
+    assert await refused(rules, chat) and await listed(service, rules) == [None]
+    let_in(service, chat)
+    members = (await rules.chat(chat)).members
+    assert HAL in members and "" not in members and await listed(service, rules) == [chat]
+    service.set_chats([], [], [chat], [])
+    assert await refused(rules, chat) and await listed(service, rules) == [None]
 
 
 @pytest.mark.parametrize("mark", ["#EXT#", "#ext#", "#Ext#"])
 async def test_the_directory_shows_an_outside_account_in_any_case(rules, fake_teams, mark):
     fake_teams.people[HAL]["upn"] = f"hal_example.net{mark}@example.onmicrosoft.com"
     assert await refused(rules, fake_teams.chat("budget", HAL))
+
+
+async def test_a_chat_whose_members_could_not_be_checked_can_be_allowed(service, rules, fake_teams):
+    chat = fake_teams.chat("budget", HAL)
+    fake_teams.no_names = {HAL}
+    assert await refused(rules, chat)
+    let_in(service, chat)
+    assert (await rules.chat(chat)).members[HAL] == "Hal"
 
 
 @pytest.mark.parametrize("how", ["missing", "empty", "blank", "none", "refused"])
@@ -132,11 +148,51 @@ async def test_a_private_chat_is_refused_unasked_in_any_case_of_its_letters(serv
     chat = fake_teams.chat("Budget", HAL)
     await rules.chat(chat)
     asked = len(fake_teams.requests)
-    service.set_private([chat], [chat])
+    keep_private(service, chat)
     assert await refused(rules, chat) and await refused(rules, chat.replace("Budget", "bUDGET"))
     assert len(fake_teams.requests) == asked
     assert await listed(service, rules) == [None]
     assert not fake_teams.asked("/members"), "nor its members"
+
+
+async def test_a_private_chat_stays_refused_when_it_is_allowed(service, rules, fake_teams):
+    chat = fake_teams.chat("Customer", CUSTOMER)
+    let_in(service, chat)
+    await rules.chat(chat)
+    keep_private(service, chat.lower())
+    assert await refused(rules, chat) and await listed(service, rules) == [None] and service.policy.teams_outside == ()
+    service.set_chats([chat], [], [], [])
+    assert await refused(rules, chat), "private took the permission away"
+
+
+async def test_a_permission_does_not_open_what_is_no_chat(service, rules, fake_teams):
+    channel = fake_teams.chat("old", HAL, kind="unknownFutureValue", id="19:old@thread.skype")
+    let_in(service, channel, chat_id("nothere"))
+    assert await refused(rules, channel) and await refused(rules, chat_id("nothere"))
+    assert await listed(service, rules) == [None]
+
+
+async def test_a_permission_taken_back_while_the_chat_is_checked_counts(service, rules, fake_teams):
+    chat = fake_teams.chat("customer", HAL, CUSTOMER)
+    let_in(service, chat)
+    row = fake_teams._row
+
+    def meanwhile(*args):
+        service.set_chats([], [], [chat], [])
+        return row(*args)
+
+    fake_teams._row = meanwhile
+    assert await refused(rules, chat)
+
+
+async def test_someone_from_outside_who_joins_closes_a_chat_until_it_is_allowed(service, rules, fake_teams, clock):
+    chat = fake_teams.chat("budget", HAL)
+    await rules.chat(chat)
+    fake_teams.chats[chat]["people"].append(CUSTOMER)
+    clock.now += MEMBERS_SECONDS
+    assert await refused(rules, chat)
+    let_in(service, chat)
+    assert CUSTOMER in (await rules.chat(chat)).members
 
 
 async def test_a_chat_marked_private_while_it_is_checked_is_refused(service, rules, fake_teams):
@@ -144,7 +200,7 @@ async def test_a_chat_marked_private_while_it_is_checked_is_refused(service, rul
     names = fake_teams._names
 
     def meanwhile(query):
-        service.set_private([chat], [chat])
+        keep_private(service, chat)
         return names(query)
 
     fake_teams._names = meanwhile
@@ -175,6 +231,23 @@ async def test_the_26th_member_counts(service, rules, fake_teams):
     assert len(fake_teams.asked("/members")) == 2, "they are known for some minutes"
     # 15 at a time.
     assert all(url.count("aaaaaaaa-") <= 15 for url in fake_teams.asked("/users?"))
+
+
+async def test_every_member_of_a_large_allowed_chat_is_known(service, rules, fake_teams):
+    chat = fake_teams.chat("large", CUSTOMER, *many(fake_teams, 40))
+    # Closed, its first 25 are enough to know why, and are what is kept.
+    assert await refused(rules, chat) and not fake_teams.asked("/members")
+    let_in(service, chat)
+    assert len((await rules.chat(chat)).members) == 42
+    fake_teams.status = [("/members", httpx.Response(500))]
+    assert await listed(service, rules) == [chat], "they are known for some minutes"
+
+
+async def test_an_allowed_chat_whose_members_cannot_be_read_stays_closed(service, rules, fake_teams):
+    chat = fake_teams.chat("large", CUSTOMER, *many(fake_teams, 40))
+    let_in(service, chat)
+    fake_teams.status = [("/members", httpx.Response(500))]
+    assert await refused(rules, chat) and await listed(service, rules) == [None]
 
 
 @pytest.mark.parametrize("answer", [httpx.Response(403), httpx.Response(500), httpx.Response(200, json={"value": []}), httpx.Response(200, json={"value": [None]})])
@@ -235,7 +308,7 @@ async def test_a_wait_ends_the_other_requests(service, rules, fake_teams):
     assert len(asked) == before <= 8
 
 
-async def test_the_review_says_why_and_logs_nobody(service, rules, fake_teams, caplog):
+async def test_the_persons_list_says_why_and_logs_nobody(service, rules, fake_teams, caplog):
     caplog.set_level(logging.DEBUG)
     turn_on(service, fake_teams, chat_id("private"))
     fake_teams.chat("open", HAL, topic=None)
@@ -245,7 +318,9 @@ async def test_the_review_says_why_and_logs_nobody(service, rules, fake_teams, c
     fake_teams.no_names = {GUEST}
     fake_teams.people[GUEST]["roles"] = []
     fake_teams.chat("unknown", GUEST, at=4)
+    let_in(service, chat_id("added"))
     seen = await rules.review((await service.teams_client.chats())[0])
+    assert [c.topic for c in seen if c.allowed] == ["added"]
     assert [(c.topic, c.why) for c in seen] == [("", ""), ("private", PRIVATE), ("customer", OUTSIDE), ("added", OUTSIDE), ("unknown", UNKNOWN)]
     assert seen[0].names == ("Hal",) and seen[0].last.startswith("2026-12-01T09:00")
     ours = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("lollo"))

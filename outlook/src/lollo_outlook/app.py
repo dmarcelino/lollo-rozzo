@@ -2,8 +2,8 @@
 host only) and the Outlook page at /outlook/ (every route needs a verified Access
 JWT of the lollo's application). The page signs the person in to Outlook through
 the sign-in browser's stream (signin.py, stream.py), sets the policy and
-screening, sets SharePoint's address and sites, connects Teams and reviews its
-chats, connects Planner and sets its level and lists, and releases withheld mail."""
+screening, sets SharePoint's address and sites, connects Teams and says which of
+its chats agents may have, connects Planner and sets its level and lists, and releases withheld mail."""
 
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ def reasons(verdict: Verdict) -> list[str]:
 
 
 def reviewed(chat: Reviewed) -> dict[str, Any]:
-    """A chat as the review shows it."""
+    """A chat as the page's list shows it."""
     names = ", ".join(chat.names[:CHAT_NAMES])
     if len(chat.names) > CHAT_NAMES:
         names += f" and {len(chat.names) - CHAT_NAMES} more"
@@ -123,6 +123,9 @@ def reviewed(chat: Reviewed) -> dict[str, Any]:
         "id": chat.id,
         "markable": is_chat_id(chat.id),
         "private": chat.why == PRIVATE,
+        # Offered too while it holds only colleagues, so that it can be taken back.
+        "offered": is_chat_id(chat.id) and (chat.allowed or chat.why in (OUTSIDE, UNKNOWN)),
+        "allowed": chat.allowed,
         "name": chat.topic or names or "(no name)",
         "kind": f"{kind} with {names}" if chat.topic and names else kind,
         "last": chat.last[:16].replace("T", " "),
@@ -144,7 +147,7 @@ PLANNER_LEVELS = {
     "listed below, and take people off them",
     "full": "also delete any task, for good",
 }
-# Why a chat is left out (teams_rules.py), for the person whose chats they are.
+# Why a chat is left out unless it is allowed (teams_rules.py), for the person whose chats they are.
 LEFT_OUT_WORDS = {
     "": "",
     PRIVATE: "you keep it private",
@@ -153,7 +156,7 @@ LEFT_OUT_WORDS = {
     OTHER_KIND: "it is no one-to-one, group or meeting chat",
 }
 CHAT_NAMES = 10
-REVIEW = "review"
+CHATS_PAGE = "chats page"
 PLANS = "plans"
 UNKNOWN_PLAN = "(a plan that can't be read right now)"
 KIND_WORDS = {"event": "Invitation", "page": "SharePoint page"}
@@ -264,6 +267,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             max_sites=MAX_SITES,
             planner_error=planner_error,
             planner_levels=PLANNER_LEVELS,
+            teams_account=service.teams_connect_id(),
             planner_account=service.planner_plans_id(),
             planner_form=planner_form
             or {"level": service.policy.level(PLANNER) or "", "assignees": "\n".join(service.policy.planner_assignees)},
@@ -361,6 +365,11 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
 
     # ── Teams ────────────────────────────────────────────────────────────
     async def teams_connect(request: HttpRequest, email: str) -> Response:
+        """Connecting lets agents read, so it counts only for the account the page showed."""
+        form = await request.form()
+        if service.store.session is not None and form.get("account") != service.teams_connect_id():
+            why = "Another mailbox was connected meanwhile, so Teams was not. Press the button again."
+            return await show(email, 409, teams_error=why)
         try:
             await service.connect_teams()
         except InvalidPolicy as e:
@@ -373,14 +382,14 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         log.info("Teams was turned off")
         return signin_section("teams")
 
-    async def review(email: str, older: str = "", status: int = 200, problem: str = "", saved: bool = False) -> Response:
+    async def chats_page(email: str, older: str = "", status: int = 200, problem: str = "", saved: bool = False) -> Response:
         """The person's chats, with the ones agents can't have and why. It asks Microsoft,
         so it is a page of its own."""
         teams = service.status()["teams"]
         if not teams["on"] or not service.teams.token:
             return signin_section("teams")
         connection, clears = service.store.connection, service.teams_pages.clears
-        at = service.teams_pages.find(older, REVIEW, connection, False) if older else None
+        at = service.teams_pages.find(older, CHATS_PAGE, connection, False) if older else None
         chats: list[Reviewed] = []
         link, loaded = "", False
         if older and at is None:
@@ -394,7 +403,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             # Not a 502: Cloudflare shows a page of its own instead of it.
             why = "Teams took too long" if isinstance(e, TimeoutError) else str(e).rstrip(".")
             problem, status = f"Your chats can't be shown: {why}. Reload the page to try again.", max(status, 503)
-        more = service.teams_pages.keep(Page(link, REVIEW, connection, False, {}), clears) if link else ""
+        more = service.teams_pages.keep(Page(link, CHATS_PAGE, connection, False, {}), clears) if link else ""
         return render(
             "teams.html",
             email,
@@ -403,34 +412,31 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             teams_error=problem,
             saved=saved,
             loaded=loaded,
-            # Letting agents read counts only for the account whose chats were shown.
-            account=service.teams_review_id(),
+            # What is saved counts only for the account and the choices that were shown.
+            account=service.teams_chats_id(),
             chats=[reviewed(chat) for chat in chats],
             older=at is not None,
             more=more,
         )
 
-    async def teams_review(request: HttpRequest, email: str) -> Response:
+    async def teams_chats(request: HttpRequest, email: str) -> Response:
         query = request.query_params
-        return await review(email, query.get("older", "")[:100], saved=query.get("saved") == "1")
+        return await chats_page(email, query.get("older", "")[:100], saved=query.get("saved") == "1")
 
-    async def teams_private(request: HttpRequest, email: str) -> Response:
-        """Saves what was ticked, of the chats that were shown; then, if the person asks
-        for it, lets agents read. In that order, so that no tick comes too late."""
+    async def teams_save(request: HttpRequest, email: str) -> Response:
+        """Saves what was ticked, of the chats that were shown."""
         form = await request.form()
-        shown, private = ([str(v) for v in form.getlist(name)] for name in ("shown", "private"))
-        allow = form.get("allow") == "1"
-        if form.get("account") != service.teams_review_id():
-            return await review(email, status=409, problem="Another mailbox was connected meanwhile, so nothing was saved.")
+        shown, private, offered, allowed = (
+            [str(v) for v in form.getlist(name)] for name in ("shown", "private", "offered", "allowed")
+        )
+        if form.get("account") != service.teams_chats_id():
+            why = "Another mailbox was connected, or your choices were changed on another page"
+            return await chats_page(email, status=409, problem=f"{why}, so nothing was saved. This is how they are now.")
         try:
-            service.set_private(shown, private)
-            if allow:
-                service.allow_teams()
+            service.set_chats(shown, private, offered, allowed)
         except InvalidPolicy as e:
-            return await review(email, status=400, problem=str(e))
-        log.info("the private chats were saved allow=%s", allow)
-        if allow:
-            return signin_section("teams")
+            return await chats_page(email, status=400, problem=str(e))
+        log.info("which chats agents may read was saved")
         return RedirectResponse(f"{PREFIX}/teams?saved=1", status_code=303, headers=SECURITY_HEADERS)
 
     # ── Planner ──────────────────────────────────────────────────────────
@@ -713,10 +719,10 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         Route("/sharepoint", page(update_sharepoint, post=True), methods=["POST"]),
         Route("/sharepoint/sites/add", page(add_site, post=True), methods=["POST"]),
         Route("/sharepoint/signin", page(sharepoint_signin, post=True), methods=["POST"]),
-        Route("/teams", page(teams_review)),
+        Route("/teams", page(teams_chats)),
         Route("/teams/connect", page(teams_connect, post=True), methods=["POST"]),
         Route("/teams/off", page(teams_off, post=True), methods=["POST"]),
-        Route("/teams/private", page(teams_private, post=True), methods=["POST"]),
+        Route("/teams/chats", page(teams_save, post=True), methods=["POST"]),
         Route("/planner", page(planner_choose)),
         Route("/planner/connect", page(planner_connect, post=True), methods=["POST"]),
         Route("/planner/off", page(planner_off, post=True), methods=["POST"]),

@@ -79,22 +79,26 @@ A tool answers within 55 s, as SharePoint's do, so a call that starts a renewal 
 ### D3. `teams.enc`
 A store like `sharepoint_session.py`: the token, its expiry, `oid` and `tid`, sealed in `/data/teams.enc` under a label of its own. A file of another account is deleted on load. A 401 means expired: renew once, repeat once. A 403 means no access and never renews.
 
-### D4. Two steps before agents read
-`levels.py` gains the service `teams` with the level `readonly`. `Policy` gains three things: whether Teams is connected, the ids of private chats (at most 500), and the account the review was made for (`oid`, `tid`).
+### D4. Connecting is the one step
+`levels.py` gains the service `teams` with the level `readonly`. `Policy` gains four things: whether Teams is connected, the account it was connected for (`oid`, `tid`), the ids of private chats, and the ids of chats with people from outside that the person allows (at most 500 each).
 
 ```
-  off --"Connect"--> review --"Let agents read"--> readonly
-   ^                   |  ^                            |
-   |                   |  +---- another mailbox -------+
-   +---- "Turn off" ---+-------------------------------+
+  off --"Connect Teams"--> readonly
+   ^                          |
+   +-- "Turn off", or --------+
+       another mailbox
 ```
 
-- In review the page lists recent chats, those with outsiders shown as left out and why. Agents are refused.
-- The level counts only while the review's account is the connected one. So connecting another mailbox needs no clean-up to be safe, though it does empty the list.
+- "Connect Teams" sets the level. What agents will see is said next to that button, since nothing comes after it.
+- The level counts only for the account Teams was connected for. Another mailbox turns Teams off and empties both lists, as it does for Planner.
 - `teams` is left out of the policy form's loop and has its own form and routes, as SharePoint does.
-- Marking a chat private works at any time, and clears every Teams cursor.
+- The page lists recent chats. Each can be kept private. One with people from outside, or whose members could not be checked, can also be allowed, with a warning beside the choice. Private wins over allowed, and drops it.
+- Every change of the two lists works at once, and clears every Teams cursor.
+- **A stack where Teams is connected without the level stays closed.** An earlier build had a separate step to let agents in, and its page promised that connecting let nobody read. The page says to turn Teams off and connect it again.
 
-*Alternative:* the person picks each chat agents may read. Safer, but new chats would stay invisible until someone adds them. All but the private ones is what the person chose.
+*Alternative:* a step in which the person looks through their chats before agents may read. Built first, and removed: the person had not asked for it (see "Decisions during implementation").
+
+*Alternative:* the person picks each chat agents may read. Safer, but new chats would stay invisible until someone adds them.
 
 ### D5. One gate for chats
 `teams_rules.py` answers one question: may an agent have this chat, and who is in it?
@@ -105,7 +109,9 @@ A store like `sharepoint_session.py`: the token, its expiry, `oid` and `tid`, se
 4. Every member is a user of the person's `tid` and has no guest role. A missing or unknown field counts as outside.
 5. The directory gives every member a sign-in name, and none holds `#EXT#`, in any case. No answer, or an empty one, counts as outside.
 
-Step 5 is there because the probe found two outside accounts that pass step 4. In the chats it saw, another member kept those chats out anyway; a chat with only such a person and colleagues would have passed. Only people who pass step 4 are looked up, for chats that aren't private. A sign-in name is kept in memory for a day at most, as accounts seldom change their kind; a failed lookup isn't kept. Another connection, or turning Teams off, empties it. If the directory refuses every lookup, all chats are left out, and the review on the page says that members could not be checked.
+**A chat that fails only 4 or 5 is given when the person allowed that chat (D4).** Then every member is read, also past the 25 a list gives: otherwise the messages of those not read would be left out. If its members can't be read at all, it stays out. The permission is for the chat, not for the people in it: asking again for each person who joins would make long meeting chats useless. A chat of colleagues that someone from outside joins closes by itself, as nobody allowed it.
+
+Step 5 is there because the probe found two outside accounts that pass step 4. In the chats it saw, another member kept those chats out anyway; a chat with only such a person and colleagues would have passed. Only people who pass step 4 are looked up, for chats that aren't private. A sign-in name is kept in memory for a day at most, as accounts seldom change their kind; a failed lookup isn't kept. Another connection, or turning Teams off, empties it. If the directory refuses every lookup, all chats but the allowed ones are left out, and the list on the page says that members could not be checked.
 
 When a chat may have more members than the list gave, all pages of `/chats/{id}/members` are read first. Members are kept in memory for 5 minutes. That is safe because of the second check: **a message is given only if its sender is among those members.** Someone who joined a minute ago isn't, so their text is left out until the members are read again, and then the chat itself is.
 
@@ -113,7 +119,7 @@ Every refusal is the same `Refused` with the same words.
 
 *Alternative to step 5:* accepting only addresses of the mailbox's own domain. It needs no other request, but drops every chat with a colleague on another of the organization's domains, and whether a guest can show an address on the own domain was not checked.
 
-*Accepted cost of step 5:* people of a sister company whose outside accounts were added to the organization count as outside, also when the person sees them as colleagues.
+*Accepted cost of step 5:* people of a sister company whose outside accounts were added to the organization count as outside, also when the person sees them as colleagues. The person can allow those chats one by one.
 
 *Alternative:* trusting the type of user on each message. The docs we read name a type but no tenant for a sender, so a former guest could pass as a colleague.
 
@@ -165,11 +171,11 @@ This search sends the token whose audience it takes to that one address. If that
 *Alternative:* Graph's own search. `msteams-mcp` got a 403: it also needs a permission to read channel messages, which this token lacks.
 
 ### D9. No screening, as a written exception
-The person decided against screening chats: with outsiders left out, an attack through a colleague's chat is unlikely, while chats would use up the daily limit meant for mail. `outlook/README.md` gets a third exception beside SharePoint's two. With the switch on, answers carry `screen: unscreened`. They are not added to the page's count of unscreened mail, which would lose its meaning.
+The person decided against screening chats: an attack through a colleague's chat is unlikely, while chats would use up the daily limit meant for mail. Chats with people from outside are the dangerous ones, so each needs the person's permission, and the page warns beside each choice that nothing checks it. `outlook/README.md` gets a third exception beside SharePoint's two. With the switch on, answers carry `screen: unscreened`. They are not added to the page's count of unscreened mail, which would lose its meaning.
 
-What remains: a colleague pastes text from outside, or their account is taken over. The limits on what agents may send stay as they are, and the guide says both.
+What remains: a colleague pastes text from outside, or their account is taken over; and in a chat the person allowed, someone from outside writes to the agent directly. The limits on what agents may send stay as they are, and the guide says both.
 
-If chats with outsiders are ever allowed, screening has to be designed first. Notes for that change: judge only messages not judged yet and store the result per message, since fixed groups shift with each new message; give chats their own daily limit and their own store; and give the judge a wording for chats and measure it.
+Screening the allowed chats is a possible later change. Notes for it: judge only messages not judged yet and store the result per message, since fixed groups shift with each new message; give chats their own daily limit and their own store; and give the judge a wording for chats and measure it.
 
 ### D10. No skill
 The three tool descriptions say what is needed. SharePoint has a skill because a file can't be printed; nothing here is like that.
@@ -179,10 +185,11 @@ The three tool descriptions say what is needed. SharePoint has a skill because a
 - [Microsoft's page stops sending the token, for days or for good] → Only Teams stops, with a reason on the page. P1 repeats five times, but can't show how it behaves over weeks.
 - [The token can send messages and write files as the person] → `GET` only, four kinds of address, held by a test. The guide says that this limit is ours.
 - [Findings from other people's tenants don't hold on ours] → The probe comes first, and three of its answers stop the change.
-- [A private chat is forgotten in the review] → It can be marked at any time. What an agent already read stays in its conversation, and the page says so.
+- [A chat should have been private, and agents could read it from the moment Teams was connected] → The page says so before connecting, and it can be marked at any time. What an agent already read stays in its conversation, and the page says so.
 - [A new private chat is readable from its first message] → The page says that new chats are included. Marking a person rather than a chat is a possible later change.
 - [Colleagues don't know] → Said on the page and in the guide, before the person allows it.
-- [Meeting chats are often left out] → Intended for the first version, and stated in the tools' descriptions and the guide.
+- [Meeting chats are often left out] → The person can allow each one. Stated in the tools' descriptions and the guide.
+- [Someone from outside writes text meant to mislead an agent, in an allowed chat] → Nothing checks it. The person allows single chats, never all at once, with the warning beside the choice, and what agents may send stays limited.
 - [Checking members costs requests] → Members are kept for 5 minutes, and most chats need none beyond the list. Sign-in names are kept for a day, and asked for 15 at a time, which the probe showed to work.
 - [An outside account without `#EXT#` in its sign-in name, for example one an admin renamed] → Not caught when the chat doesn't mark it either. The guide says how people from outside are recognized.
 - [Agents take "nothing found" for "never said"] → The answer always says how far it looked.
@@ -196,13 +203,18 @@ The three tool descriptions say what is needed. SharePoint has a skill because a
 
 **What the person decided on 2026-12-28:**
 
-- **Agents may read all chats except those with people from outside (D4).** Chats with people from outside wait until they can be screened (D9). Marking a chat private stays, as something the person can do and need not: with none marked, every chat inside the organization is readable.
+- **Agents may read all chats except those with people from outside (D4).** Chats with people from outside were to wait until they can be screened; changed on 2026-12-29, below. Marking a chat private stays, as something the person can do and need not: with none marked, every chat inside the organization is readable.
 - **Groups 2 to 6 are built on the `sharepoint` branch,** before `sharepoint-read-only` is merged.
 - **Read marks and status (P5) are checked by hand on a test build.** See below.
 
+**What the person corrected on 2026-12-29:**
+
+- **No step between connecting and reading (D4).** The first build kept a review of the chats, with a second button that let agents in. The answer of 2026-12-28 had not asked for it, and this document recorded it as if it had. Chats inside the organization need no approval.
+- **A chat with people from outside is readable once the person allows that chat, without screening (D5, D9).** This replaces "wait until screening is supported".
+
 Still open in group 1: P6's exact fields and P7's later renewals. The build takes the fields from Microsoft's documentation, leaves out what it doesn't know, and both are checked on the test build (task 6.3).
 
-**Agreement (task 1.1):** the person confirmed on 2026-12-27 that the account's owner and its IT department agreed to the test. The second account, the outsider and the guest are still open.
+**Task 1.1:** the second account, the outsider and the guest are still open.
 
 **Answers so far** (one real tenant):
 
@@ -231,12 +243,13 @@ Still open in group 1: P6's exact fields and P7's later renewals. The build take
 - **A search counts the wait for its turn as its time, and stops in the middle of a page 5 s before the tool's limit,** to give what it found.
 - **An answer is filled up to 27,000 characters of its whole text, not to 32,000 of the messages' (D6).** Lettuce passes on only the first 30,000 characters of a tool's answer and cuts the cursor first (`outlook-mail-cursor-paging`). Lists and searches are filled the same way, and `tests/test_answer_size.py` goes through every page. One very long message with many files can still pass it.
 - **A search uses Outlook's token while it has 30 s left when a renewal could not run or ran out of time,** as mail does.
-- **The review answers 503 when the chats can't be loaded:** Cloudflare puts its own page in place of a 502.
+- **The list of chats answers 503 when they can't be loaded:** Cloudflare puts its own page in place of a 502.
 - **`from:` in the search query, for a person, was not probed.** The sender is compared here too, so a wrong person never comes through, but the filter could find nothing. To check in task 6.3.
 - **Members and the last message are asked for in one request, and in two when Graph refuses that.** Microsoft's documentation shows each alone. To check in task 6.3.
 - **At most two Teams calls run at once (D7).** Ten large answers together went over the container's 256 MB in the memory check and took mail down. A chat is also read message by message now, and reading stops when the answer is full. With both, the peak is about 180 MB, with ten downloads running.
-- **The review is a page of its own, `/outlook/teams`,** since it asks Microsoft: the Outlook page must open when Microsoft is slow. One form saves the ticks and then lets agents read, so no tick can come too late. It names the account it was shown for, so a page left open from another mailbox lets nobody in.
-- **Every chat in the review can be ticked, left-out ones included,** for when they are no longer left out.
+- **The list of chats is a page of its own, `/outlook/teams`,** since it asks Microsoft: the Outlook page must open when Microsoft is slow. Its form names the account and the choices it was shown for, so a page left open from another mailbox, or from before a change, saves nothing: it would put back a permission the person took away. "Connect Teams" names the account too, since it lets agents read.
+- **Every chat in the list can be kept private, those with people from outside included,** for when the last of them leaves and the chat would open by itself.
+- **An allowed chat that holds only colleagues now still shows its permission,** so that it can be taken back before someone from outside joins again. The page words it that way, since taking it back doesn't close the chat: keeping it private does.
 - **A message that the organization's rules block for readers is left out.** D6 didn't name that case.
 - **`teams.cloud.microsoft` was already reachable for the sign-in browser,** through `cloud.microsoft` in the fixed list that Outlook needs. This change adds only `graph.microsoft.com`.
 

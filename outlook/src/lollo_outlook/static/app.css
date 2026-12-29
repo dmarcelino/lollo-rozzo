@@ -103,7 +103,7 @@ details summary {
   font-weight: 600;
 }
 
-/* Teams' chats to keep private, Planner's plans and levels. A topic or a title is a
+/* Teams' chats to keep private or allow, Planner's plans and levels. A topic or a title is a
    colleague's, and can be one long word. */
 .chats,
 .choices {
@@ -146,6 +146,7 @@ details summary {
 .card.review h2 {
   margin: 26px 0 0;
 }
+.card.review > p + p,
 .card.review form > p,
 .actions {
   margin: 12px 0;

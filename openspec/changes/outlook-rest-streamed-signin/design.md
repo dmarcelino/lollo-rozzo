@@ -178,6 +178,8 @@ A popup opened by the sign-in becomes the streamed page until it closes. File ch
   - The spec stays as it is: the tool and the page still say that the person can sign in again, and add that it is tried again.
   - Rejected: trying again at every call, which would make each one wait during an outage.
 
+- **Two requirements name Teams (2026-12-29).** `teams-read-only` was archived before this change, so what it widens is written here: Outlook's token also goes to Microsoft's search, for a search of Teams chats, and the browser also reaches Microsoft Graph while Teams is connected. The rules for Teams' own token are in `outlook/teams-connection`.
+
 ## Results on a real mailbox (task 8.2)
 
 Done on a stack that runs a dev build, not on `lollito`: the streamed sign-in is that build's only way to connect.

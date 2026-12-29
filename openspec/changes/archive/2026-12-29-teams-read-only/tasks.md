@@ -51,8 +51,18 @@ Groups 2 to 6 are built against a fake Graph that answers as the probe saw, and 
 
 - [x] 6.1 Update `outlook/DESIGN.md`, ARCHITECTURE.md, `docs/architecture.md` and the Outlook diagrams. Verify with the link check, and that `tests/run.sh outlook` passes with no change to `compose/outlook.yml` or `check_outlook`.
 - [x] 6.2 Check memory: ten Teams answers at the size limit while mail is read and a SharePoint file is downloaded, in a container limited to 256 MB. Verify that the mail is read and the container stays up.
-- [ ] 6.3 **Before any release:** repeat the main cases on the real account of task 1.1 with the built sidecar: connect, review, list, read, search, a private chat, a chat with an outsider, and a renewal of each service. Check too what design.md lists as not probed: P6's fields, a search by person, and the list of chats with members and last message in one request. **This is also where P5 is answered:** the person checks by hand that a message an agent read is still unread for them, and that the second account sees no read mark and no change of status. If it does, stop and take it to the person. Record yes, no and numbers in design.md, never a name, id or text. Verify that each of those cases has an answer there.
+- [ ] 6.3 **Before any release:** repeat the main cases on the real account of task 1.1 with the built sidecar: connect, list, read, search, a private chat, a chat with an outsider before and after the person allows it, and a renewal of each service. Check too what design.md lists as not probed: P6's fields, a search by person, and the list of chats with members and last message in one request. **This is also where P5 is answered:** the person checks by hand that a message an agent read is still unread for them, and that the second account sees no read mark and no change of status. If it does, stop and take it to the person. Record yes, no and numbers in design.md, never a name, id or text. Verify that each of those cases has an answer there.
 - [x] 6.4 Run every check in the Build and test sections of `outlook/`, `outlook/signin/` and `tests/`, plus `shellcheck`, the link check and `openspec validate teams-read-only --strict`. Verify that all pass, and report any that fail or could not run.
+
+## 7. The correction of 2026-12-29
+
+Tasks 2.1, 2.3, 3.5, 4.2, 4.4 and 4.7 were built with a review step before agents could read, and with no way to allow a chat with people from outside. This group replaces those parts; design.md says why.
+
+- [x] 7.1 Let "Connect Teams" set the level, remove the step that let agents in, and turn Teams off and empty both lists on another mailbox (D4). Verify each scenario of "Connecting Teams lets agents read inside chats" and "Teams belongs to the connected account", a stack connected without the level included.
+- [x] 7.2 Add the list of allowed chats to `levels.py`, read leniently and saved strictly, and use it in `teams_rules.py` (D5). Verify with tests for an outsider, a guest, an account the chat doesn't mark, a member that can't be looked up, a chat with over 25 members, members that can't be read, a private chat that was allowed, someone from outside who joins a chat of colleagues, and a permission taken back during a call.
+- [x] 7.3 Move what agents will see next to "Connect Teams", and give each chat with people from outside its own choice, with the warning, on the list of chats. Verify with page tests, and look at both pages at phone and desktop width.
+- [x] 7.4 Update `docs/outlook.md`, `outlook/README.md`, `outlook/DESIGN.md`, AGENTS.md's Outlook line and the Outlook diagrams. Verify with a search for the old rule and the link check.
+- [x] 7.5 Run the checks of task 6.4 again. Verify that all pass, and report any that fail or could not run.
 
 ## Workflow follow-up
 

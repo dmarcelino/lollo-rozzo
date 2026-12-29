@@ -24,7 +24,7 @@ from lollo_outlook.tokens import LostAccess
 from .conftest import EMAIL, outlook_token, session
 from .sharepoint import NAMES, SITES
 from .sharepoint import turn_on as sharepoint_on
-from .teams import ALFRED, GRAPH, HAL, OTHER_TID, TID, chat_id, graph_token, sign_in, turn_on
+from .teams import ALFRED, GRAPH, HAL, OTHER_TID, TID, chat_id, graph_token, let_in, sign_in, turn_on
 from .test_sharepoint_signin import LOGIN, Chromium, until
 from .test_signin import finished
 
@@ -100,13 +100,13 @@ async def connected(service, expect="connected"):
 # ── which token ──────────────────────────────────────────────────────────────
 
 
-async def test_the_kept_sign_in_connects_teams_and_lets_nobody_read(service, signin, browsers, settings, fake_teams):
+async def test_the_kept_sign_in_connects_teams_and_lets_agents_read(service, signin, browsers, settings, fake_teams):
     sign_in(service)
     await connected(service)
     [fake] = browsers
     assert fake.purpose == "renew" and fake.closed.done()
     assert service.teams.token == fake_teams.token and state(service) == ("connected", "")
-    assert service.status()["teams"]["allowed"] is False
+    assert service.status()["teams"]["allowed"] is True
     assert os.path.exists(settings.teams_path)
 
 
@@ -381,8 +381,9 @@ async def test_a_file_that_does_not_belong_is_deleted_on_load(service, settings,
     assert not os.path.exists(settings.teams_path)
 
 
-async def test_turning_off_ends_a_renewal_and_keeps_the_private_list(service, signin, browsers, settings, plan, fake_teams, monkeypatch):
+async def test_turning_off_ends_a_renewal_and_keeps_both_lists(service, signin, browsers, settings, plan, fake_teams, monkeypatch):
     turn_on(service, fake_teams, chat_id("private"))
+    let_in(service, chat_id("customer"))
     monkeypatch.setattr(signin_module, "RENEW_SECONDS", 30)
     plan["graph"] = []
     service.signin.connect_teams()
@@ -393,10 +394,11 @@ async def test_turning_off_ends_a_renewal_and_keeps_the_private_list(service, si
     assert service.teams.token == "" and not os.path.exists(settings.teams_path) and service.teams_pages.clears > cursor
     assert not service.hosts.allows(GRAPH) and service.store.account == EMAIL
     assert service.policy.teams_private == (chat_id("private"),)
-    # On again: the list is as it was, and agents wait for the review.
+    # On again: the lists are as they were, and agents can read again.
     plan["graph"] = [fake_teams.token]
     await connected(service)
-    assert service.policy.teams_private == (chat_id("private"),) and service.status()["teams"]["allowed"] is False
+    assert service.policy.teams_private == (chat_id("private"),) and service.policy.teams_outside == (chat_id("customer"),)
+    assert service.status()["teams"]["allowed"] is True
 
 
 async def test_disconnecting_deletes_the_token(service, signin, settings, fake_teams):
@@ -406,15 +408,18 @@ async def test_disconnecting_deletes_the_token(service, signin, settings, fake_t
     assert service.status()["teams"]["allowed"] is False
 
 
-async def test_another_mailbox_starts_over(service, signin, settings, fake_teams, plan):
+async def test_another_mailbox_turns_teams_off_and_empties_both_lists(service, signin, settings, fake_teams, plan):
     turn_on(service, fake_teams, chat_id("private"))
+    let_in(service, chat_id("customer"))
     assert service.status()["teams"]["allowed"] is True
     plan["outlook"], plan["graph"] = {"oid": HAL, "upn": "hal@example.com"}, [graph_token(oid=HAL)]
     await signin.begin()
     assert await finished(signin) == "connected" and service.store.session.oid == HAL
-    assert state(service) == ("connected", "") and service.teams.token == plan["graph"][0]
     teams = service.status()["teams"]
-    assert teams["allowed"] is False and teams["private"] == 0 and service.policy.teams_account == (HAL, TID)
+    assert (teams["on"], teams["allowed"], teams["private"], teams["outside"]) == (False, False, 0, 0)
+    assert service.graph.token == "" and not os.path.exists(settings.teams_path) and not service.hosts.allows(GRAPH)
+    await connected(service)
+    assert service.policy.teams_account == (HAL, TID) and service.status()["teams"]["allowed"] is True
 
 
 async def test_the_same_mailbox_again_changes_nothing(service, fake_teams):

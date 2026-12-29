@@ -21,9 +21,10 @@ has the one level `readonly`, and is off without an address. A site is
 `/sites/<name>` or `/teams/<name>`, a person's OneDrive `/personal/<name>`, compared
 whole and without regard to case.
 
-Teams (openspec teams-read-only, D4) has the one level `readonly` too, which counts only
-once the person connected Teams and only for the account whose chats they reviewed. The
-chats they keep private are a list of ids, compared without regard to case.
+Teams (openspec teams-read-only, D4) has the one level `readonly` too, set by connecting
+it, and it counts only for the account it was connected for. Two lists of chat ids go with
+it, compared without regard to case: the chats the person keeps private, and those with
+people from outside the organization that they let agents read. A chat is never on both.
 
 Planner (openspec planner-access, D2, D5) has five levels, each a risk the person can see:
 other people's plans, then the person's own tasks, then other people's, then tasks gone for
@@ -70,6 +71,7 @@ _TENANT = re.compile(r"([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.sharepoint\.com")
 _SITE = re.compile(r"/(sites|teams|personal)/([^/\\\"%*?#|:\x00-\x1f\x7f-\x9f]+)", re.IGNORECASE)
 
 MAX_PRIVATE_CHATS = 500
+MAX_OUTSIDE_CHATS = 500
 # A chat's id: one to one, a group or a meeting, and a group's older form. A channel's
 # (@thread.tacv2), a feed's (48:...) and one with anything after it are none.
 _CHAT = re.compile(r"19:[A-Za-z0-9_=-]{1,200}@(?:unq\.gbl\.spaces|thread\.v2|thread\.skype)")
@@ -112,11 +114,12 @@ class Policy:
     # SharePoint: the tenant's address, or "", and the sites agents may read.
     sharepoint_address: str = ""
     sharepoint_sites: tuple[str, ...] = ()
-    # Teams: whether the person connected it, for which account (its oid and tid), and the
-    # chats of that account they keep private.
+    # Teams: whether the person connected it, for which account (its oid and tid), the chats
+    # of that account they keep private, and those with people from outside they allow.
     teams_on: bool = False
     teams_account: tuple[str, str] | None = None
     teams_private: tuple[str, ...] = ()
+    teams_outside: tuple[str, ...] = ()
     # Planner: whether the person connected it, for which account, the plans of that account
     # agents may write in and who they may assign tasks to. Empty lists allow nothing.
     planner_on: bool = False
@@ -152,11 +155,15 @@ class Policy:
         return bool(site) and site.lower() in {listed.lower() for listed in self.sharepoint_sites}
 
     def teams_allowed(self, oid: str, tid: str) -> bool:
-        """Whether agents may read the chats of this account: the one the person reviewed."""
+        """Whether agents may read chats of this account: the one Teams was connected for."""
         return self.teams_on and self.permits(TEAMS, "readonly") and self.teams_account == (oid, tid)
 
     def keeps_private(self, chat: str) -> bool:
         return chat.lower() in {kept.lower() for kept in self.teams_private}
+
+    def allows_outside(self, chat: str) -> bool:
+        """Whether agents may read this chat although people from outside are in it, or may be."""
+        return chat.lower() in {allowed.lower() for allowed in self.teams_outside} and not self.keeps_private(chat)
 
     def planner_permits(self, oid: str, tid: str, needed: str) -> bool:
         """Whether Planner's level is at least `needed`, for this account."""
@@ -293,6 +300,7 @@ def parse_policy(value: object) -> Policy:
     if not planner_on:
         levels[PLANNER] = None
     assignees = raw.get("plannerAssignees")
+    private = _chats_of(raw.get("teamsPrivate")) if account else ()
     return Policy(
         levels=levels,
         allowed_recipients=tuple(normalize_entries(raw.get("allowedRecipients") or [])),
@@ -301,7 +309,8 @@ def parse_policy(value: object) -> Policy:
         sharepoint_sites=_sites_of(raw.get("sharepointSites")),
         teams_on=teams_on,
         teams_account=account,
-        teams_private=_chats_of(raw.get("teamsPrivate"))[:MAX_PRIVATE_CHATS] if account else (),
+        teams_private=private[:MAX_PRIVATE_CHATS],
+        teams_outside=_without(_chats_of(raw.get("teamsOutside")), private)[:MAX_OUTSIDE_CHATS] if account else (),
         planner_on=planner_on,
         planner_account=planner_account,
         planner_plans=_plans_of(raw.get("plannerPlans"))[:MAX_PLANS] if planner_account else (),
@@ -319,6 +328,7 @@ def policy_to_json(policy: Policy) -> dict[str, object]:
         "teamsOn": policy.teams_on,
         "teamsAccount": list(policy.teams_account) if policy.teams_account else None,
         "teamsPrivate": list(policy.teams_private),
+        "teamsOutside": list(policy.teams_outside),
         "plannerOn": policy.planner_on,
         "plannerAccount": list(policy.planner_account) if policy.planner_account else None,
         "plannerPlans": list(policy.planner_plans),
@@ -391,6 +401,7 @@ def apply_update(current: Policy, body: object) -> Policy:
         teams_on=teams[0],
         teams_account=teams[1],
         teams_private=teams[2],
+        teams_outside=teams[3],
         planner_on=planner[0],
         planner_account=planner[1],
         planner_plans=planner[2],
@@ -437,16 +448,17 @@ def _planner_update(
 
 def _teams_update(
     current: Policy, body: dict[object, object]
-) -> tuple[bool, tuple[str, str] | None, tuple[str, ...]]:
-    """Whether Teams is on, for which account, and its private chats after an update.
-    Another account has none of the earlier one's."""
-    on, account, private = current.teams_on, current.teams_account, current.teams_private
+) -> tuple[bool, tuple[str, str] | None, tuple[str, ...], tuple[str, ...]]:
+    """Whether Teams is on, for which account, its private chats and the allowed ones with
+    people from outside after an update. Another account has none of the earlier one's."""
+    on, account = current.teams_on, current.teams_account
+    private, outside = current.teams_private, current.teams_outside
     if "teamsAccount" in body:
         account = _account_of(body["teamsAccount"])
         if account is None:
             raise InvalidPolicy("teamsAccount must be an account and its tenant")
         if account != current.teams_account:
-            private = ()
+            private, outside = (), ()
     if "teamsOn" in body:
         if not isinstance(body["teamsOn"], bool):
             raise InvalidPolicy("teamsOn must be true or false")
@@ -460,7 +472,20 @@ def _teams_update(
         private = _chats_of(raw)
         if len(private) > MAX_PRIVATE_CHATS:
             raise InvalidPolicy(f"At most {MAX_PRIVATE_CHATS} chats can be marked private.")
-    return on, account, private
+    if "teamsOutside" in body:
+        raw = body["teamsOutside"]
+        if not isinstance(raw, list) or not all(is_chat_id(chat) for chat in raw):
+            raise InvalidPolicy("teamsOutside must be a list of chat ids")
+        outside = _chats_of(raw)
+        if len(outside) > MAX_OUTSIDE_CHATS:
+            raise InvalidPolicy(f"At most {MAX_OUTSIDE_CHATS} chats with people from outside can be allowed.")
+    return on, account, private, _without(outside, private)
+
+
+def _without(chats: tuple[str, ...], private: tuple[str, ...]) -> tuple[str, ...]:
+    """The chats but the private ones: private wins over allowed."""
+    kept = {chat.lower() for chat in private}
+    return tuple(chat for chat in chats if chat.lower() not in kept)
 
 
 def _sharepoint_update(current: Policy, body: dict[object, object]) -> tuple[str, tuple[str, ...]]:

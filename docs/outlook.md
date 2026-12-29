@@ -2,8 +2,8 @@
 
 Each stack can connect **one Outlook mailbox** for its agents: mail, calendar and
 tasks, plus read-only access to shared mailboxes and, if the person turns them on, to the
-SharePoint sites they list, to their Teams chats inside the organization and to their
-Microsoft Planner plans. The person signs in to Outlook on
+SharePoint sites they list, to their Teams chats (one with people from outside the
+organization only if they allow it) and to their Microsoft Planner plans. The person signs in to Outlook on
 their Outlook page, in a browser that runs on the server and is shown on the page,
 and decides there exactly how far agents may go — read only, organise, draft,
 send — and who they may send to. It is opt-in, behind the `lollo-outlook` profile.
@@ -119,19 +119,29 @@ A file in a **site below another site** may be answered as not found, because it
 To stop, set SharePoint to **off** and save. This deletes the SharePoint sign-in from the server and keeps your address and list.
 
 ### Teams chats
-Agents can also list, read and search your Teams chats with people inside your organization: one-to-one, group and meeting chats. It is **off until you turn it on**, and it is **read only**: agents can't write, react or delete.
+Agents can also list, read and search your Teams chats: one-to-one, group and meeting chats. It is **off until you turn it on**, and it is **read only**: agents can't write, react or delete. Once it is on, they can read every chat with people inside your organization, and a chat with anyone from outside only if you allow that chat.
 
 > **Not yet tried as a whole on a real account.** How it connects, how it recognizes people from outside and the search were each tried on one. Whether reading a chat leaves its messages unread for you, and shows your colleagues nothing, still has to be checked.
 
 > **Ask your IT department first.** This uses your own sign-in, not an app your company approved, so its usual approval of apps doesn't see it. For a company account, get their agreement before you turn it on.
 
-1. Under **Teams chats** on the Outlook page, press **Connect Teams**. The page connects with the sign-in it already has, which takes up to a minute; reload to see how it ended. If it could not, the page says why, with **Try again** and **Sign in to Outlook and Teams**. A problem with Teams never disconnects your mail. No agent can read yet.
-2. Press **Review your chats**. The page lists your recent chats, 50 at a time, and says for each one that is left out why. Tick the ones to **keep private**, if any.
-3. Press **Save and let agents read**. From then on agents can read every chat that isn't left out, **new ones included**. To mark another chat later, open **See and mark private chats**; it works from the next thing an agent asks. You can keep at most 500 chats private.
+1. Under **Teams chats** on the Outlook page, press **Connect Teams**. The page connects with the sign-in it already has, which takes up to a minute; reload to see how it ended. If it could not, the page says why, with **Try again** and **Sign in to Outlook and Teams**. A problem with Teams never disconnects your mail. **From then on agents can read every chat with colleagues, new ones included.** You approve nothing more.
+2. To keep a chat from agents, or to allow one with people from outside, press **Choose chats**. The page lists your recent chats, 50 at a time, and says for each closed one why. Tick **Keep private** or **Let agents read this chat**, and press **Save**. It works from the next thing an agent asks, and you can change it at any time. You can keep at most 500 chats private, and allow at most 500.
+
+> **If you connected Teams before this version** and had not let agents read yet, they still can't. Press **Turn Teams off** and connect it again to let them.
+
+#### Chats with people from outside
+A chat with someone from outside your organization, guests included, is closed to agents until you allow that one chat. Many meeting chats are closed for this. The reason is that **nothing checks chats** for text written to mislead an agent, and in such a chat people you may hardly know write to your agent directly. Allow only chats with people you trust, and only when an agent needs them.
+
+- **You allow the chat, not the people in it.** Whoever joins it later is covered too.
+- **A chat of colleagues closes by itself** when someone from outside joins it, within a few minutes, until you allow it. Until then their messages aren't given.
+- **A chat opens by itself** when the last person from outside leaves it. Tick **Keep private** if you don't want that; taking your permission back doesn't close a chat of colleagues.
+- **Private wins:** a private chat is closed also when you allowed it, and marking it private takes the permission away.
+
+People are recognized by the organization their account belongs to and by your company's directory. When that can't be told for someone, the chat counts as one with people from outside. So does a chat with someone from a sister company, whose outside account was added to yours. An outside account that your company gave an ordinary name in its directory could be missed.
 
 #### What is left out
-- **Chats you keep private.**
-- **Every chat with someone from outside your organization**, guests included, for as long as they are in it. Many meeting chats are left out for this. No setting allows them, because nothing checks chats for text written to mislead an agent. People are recognized by the organization their account belongs to and by your company's directory. When that can't be told for someone, the chat is left out. Someone from a sister company, whose outside account was added to yours, counts as from outside. An outside account that your company gave an ordinary name in its directory could be missed.
+- **Chats you keep private,** and those with people from outside that you haven't allowed.
 - **Channels** of a team.
 - **Parts of a message:** forwarded messages, cards, pictures, posts by an app, and everything written by someone who isn't in the chat any more, colleagues included. The agent is told that there was one, not what it said. A deleted message shows only that it was deleted.
 
@@ -144,10 +154,10 @@ The link of a file in a chat opens only if its site is one you listed under [Sha
 
 #### Good to know
 - **Your colleagues aren't told** that agents can read what they write to you.
-- **Nothing checks chats** for text written to mislead an agent, whether screening is on or off. A colleague can paste text from outside, and a colleague's account can be taken over.
+- **Nothing checks chats** for text written to mislead an agent, whether screening is on or off. That matters most in a chat with people from outside, but a colleague can paste text from outside, and a colleague's account can be taken over.
 - **What an agent read stays in its conversation**, also after you mark the chat private.
 
-To stop, press **Turn Teams off**. This deletes the Teams access from the server and keeps your list of private chats. When you connect again, agents wait until you let them read. Signing in with another account empties the list, and you review that account's chats first.
+To stop, press **Turn Teams off**. This deletes the Teams access from the server and keeps your choices of chats. When you connect again, agents can read again at once, with the same choices. Signing in with another account turns Teams off and empties them.
 
 ### Planner
 Agents can also work with your Microsoft Planner plans: read them, and, as far as you allow, add, change, assign and delete tasks in the plans you list. It is **off until you connect it**. Premium plans can't be used.

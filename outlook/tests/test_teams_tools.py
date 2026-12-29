@@ -31,6 +31,8 @@ from .teams import (
     SEARCH,
     chat_id,
     graph_token,
+    keep_private,
+    let_in,
     quote,
     stamp,
     turn_on,
@@ -65,9 +67,9 @@ def test_every_tool_waits_for_the_person(client, service, fake_teams):
         assert "Teams is off" in call_tool(client, name, args)["error"]
     turn_on(service, fake_teams, allow=False)
     for name, args in TOOLS.items():
-        assert "has not let agents read" in call_tool(client, name, args)["error"]
+        assert "turn Teams off and connect it again" in call_tool(client, name, args)["error"]
     assert fake_teams.requests == []
-    service.allow_teams()
+    turn_on(service, fake_teams)
     assert not [name for name, args in TOOLS.items() if "error" in call_tool(client, name, args)]
 
 
@@ -85,12 +87,12 @@ def test_the_tools_only_read(client, service, tools, fake_teams):
     ours = {t["name"]: t for t in listed if t["name"].startswith("teams_")}
     assert set(ours) == set(TOOLS)
     for tool in ours.values():
-        assert tool["annotations"]["readOnlyHint"] is True and "always left out" in tool["description"] and "untrusted" in tool["description"]
+        assert tool["annotations"]["readOnlyHint"] is True and "are left out" in tool["description"] and "not allowed on the Outlook page" in tool["description"] and "untrusted" in tool["description"]
 
 
 def test_every_refused_chat_reads_the_same(service, tools, fake_teams):
     fake_teams.chat("private", HAL)
-    service.set_private([chat_id("private")], [chat_id("private")])
+    keep_private(service, chat_id("private"))
     fake_teams.chat("customer", CUSTOMER)
     fake_teams.chat("channel", HAL, kind="unknownFutureValue", id="19:channel@thread.skype")
     ids = [
@@ -100,6 +102,30 @@ def test_every_refused_chat_reads_the_same(service, tools, fake_teams):
     for chat in ids:
         assert tools("read_chat", chat=chat) == {"error": REFUSED}
         assert tools("search_chats", query="x", chat=chat) == {"error": REFUSED}
+
+
+def test_an_allowed_chat_with_a_customer_is_given_like_any_other(service, tools, fake_teams):
+    chat = fake_teams.chat("customer", CUSTOMER, HAL)
+    fake_teams.hit(chat, fake_teams.say(chat, CUSTOMER, "our offer", 1, attachments=[quote(HAL, "how much?")]))
+    assert tools("list_chats")["chats"] == [] and tools("search_chats", query="offer")["results"] == []
+    let_in(service, chat)
+    assert [row["name"] for row in tools("list_chats", words="customer")["chats"]] == ["customer"]
+    [said], [found] = tools("read_chat", chat=chat)["messages"], tools("search_chats", query="offer", person="Customer")["results"]
+    assert said["from"] == found["from"] == "Customer" and said["text"] == found["text"] == "our offer"
+    assert said["quotes"] == [{"from": "Hal", "text": "how much?"}]
+    # Taken back.
+    service.set_chats([], [], [chat], [])
+    assert tools("read_chat", chat=chat) == {"error": REFUSED} and tools("search_chats", query="offer")["results"] == []
+
+
+def test_someone_from_outside_without_an_id_is_named_but_given_no_message(service, tools, fake_teams):
+    chat = fake_teams.chat("one", {"displayName": "Nadia", "roles": ["owner"]}, kind="oneOnOne", topic=None)
+    fake_teams.say(chat, "", "whose?")
+    let_in(service, chat)
+    [listed] = tools("list_chats", words="nadia")["chats"]
+    read = tools("read_chat", chat=chat)
+    assert listed["name"] == read["chat"]["name"] == "Nadia"
+    assert texts(read) == [None] and read["messages"][0]["leftOut"]
 
 
 def test_a_change_ends_every_cursor(service, tools, fake_teams):
@@ -115,9 +141,17 @@ def test_a_change_ends_every_cursor(service, tools, fake_teams):
     for name, cursor in cursors.items():
         assert "error" not in tools(name, cursor=cursor)
         assert "start again" in tools("list_chats" if name != "list_chats" else "read_chat", cursor=cursor)["error"]
-    service.set_private([chat_id("c1")], [chat_id("c1")])
+    keep_private(service, chat_id("c1"))
     for name, cursor in cursors.items():
         assert "start again" in tools(name, cursor=cursor)["error"]
+    # A permission taken back ends them too.
+    customer = fake_teams.chat("customer", CUSTOMER)
+    fake_teams.say(customer, CUSTOMER, "one")
+    fake_teams.say(customer, CUSTOMER, "two", 5)
+    let_in(service, customer)
+    cursor = tools("read_chat", chat=customer, limit=1)["cursor"]
+    service.set_chats([], [], [customer], [])
+    assert "start again" in tools("read_chat", cursor=cursor)["error"]
 
 
 @pytest.mark.parametrize("change", ["private", "off", "account"])
@@ -128,7 +162,7 @@ def test_a_change_during_a_call_gives_nothing(service, tools, fake_teams, change
 
     def meanwhile(*args):
         if change == "private":
-            service.set_private([chat], [chat])
+            keep_private(service, chat)
         elif change == "off":
             service.update_policy({"teamsOn": False, "levels": {"teams": None}})
         else:
@@ -387,7 +421,7 @@ def test_a_match_is_given_with_its_chat_and_only_from_allowed_chats(service, too
     fake_teams.hit("19:x@thread.tacv2", "1")
     fake_teams.hit(good, "12345")  # gone
     fake_teams.hits.append({"Summary": "budget"})
-    service.set_private([chat_id("private")], [chat_id("private")])
+    keep_private(service, chat_id("private"))
     assert tools("search_chats", query="budget") == alone
     assert "HIT_EXCERPT" not in json.dumps(alone)
 
@@ -445,7 +479,7 @@ def test_a_query_that_could_leave_the_filter_is_refused(tools, fake_teams, query
 def test_an_or_in_a_query_stays_in_its_parentheses(service, tools, fake_teams):
     chat = fake_teams.chat("private", HAL)
     fake_teams.hit(chat, fake_teams.say(chat, HAL, "salary"))
-    service.set_private([chat], [chat])
+    keep_private(service, chat)
     assert tools("search_chats", query="x OR salary", since="2026-01-01", before="2026-02-01")["results"] == []
     assert fake_teams.query == "(x OR salary) AND sent>=2026-01-01 AND sent<2026-02-02 AND NOT (isClientSoftDeleted:TRUE)"
 

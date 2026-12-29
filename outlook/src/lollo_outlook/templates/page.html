@@ -210,18 +210,29 @@
 <section class="card" id="teams">
   <h2>Teams chats</h2>
   {% if teams_error %}<div class="banner bad" role="alert"><p>{{ teams_error }}</p></div>{% endif %}
-  <p>Agents can list, read and search your Teams chats with people inside your organization, once you let them. They can
-    never write, react or delete. Channels and chats with anyone from outside are always left out.</p>
+  <p>Once you connect Teams, agents can list, read and search your chats with people inside your organization. They can read
+    a chat with anyone from outside only if you allow that chat. They can never write, react or delete, and channels are
+    always left out.</p>
   <p class="muted">Read-only is this service's own limit, not Microsoft's: what it keeps could do more than read chats.
     It uses your own sign-in and not an app your company approved, so for a company account ask your IT department first.
     Nothing checks the text of chats before an agent reads it.</p>
   {% if not teams.on %}
     {% if status_info.connected %}
+    <h3>Before you connect</h3>
+    <ul class="points">
+      <li>Agents can read all your chats with colleagues from then on, new ones included, until you mark a chat private. What
+        an agent has already read stays in its conversation.</li>
+      <li>A chat with anyone from outside your organization stays closed until you allow it, one by one.</li>
+      <li>Your colleagues are not told that agents can read what they write to you.</li>
+      <li>Nothing checks chats for instructions meant for agents, also when screening is on. A colleague can paste text from
+        outside, and a colleague's account can be taken over.</li>
+      <li>For a company account, your IT department has to agree first.</li>
+    </ul>
     <form method="post" action="{{ base }}/teams/connect">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="account" value="{{ teams_account }}">
       <button class="button">Connect Teams</button>
     </form>
-    <p class="muted">Connecting lets no agent read yet: you see your chats first.</p>
     {% else %}
     <p class="muted">Sign in to Outlook above first.</p>
     {% endif %}
@@ -232,14 +243,17 @@
     {% if teams.state == "connecting" %}
     <p class="muted">Connecting takes up to a minute. Reload the page to see how it ended.</p>
     {% elif teams.state == "connected" %}
-    <p>{% if teams.allowed %}Agents can read your chats. You keep {{ teams.private }} chat{{ "s" if teams.private != 1 }} private.
-      {% else %}Agents can't read any chat yet.{% endif %}</p>
-    <p class="actions"><a class="button" href="{{ base }}/teams">{{ "See and mark private chats" if teams.allowed else "Review your chats" }}</a></p>
+    <p>{% if teams.allowed %}Agents can read your chats with colleagues. You keep {{ teams.private }} chat{{ "s" if teams.private != 1 }}
+      private and allow {{ teams.outside }} with people from outside.
+      {% else %}Agents <strong>can't read</strong> any chat: you connected Teams when that alone did not let them. To let them,
+      turn Teams off and connect it again.{% endif %}</p>
+    <p class="actions"><a class="button" href="{{ base }}/teams">Choose chats</a></p>
     {% elif not status_info.connected %}
     <p class="muted">Sign in to Outlook above: Teams connects right after it.</p>
     {% elif signin.available and not signin.signing_in %}
     <form method="post" action="{{ base }}/teams/connect" class="inline">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="account" value="{{ teams_account }}">
       <button class="button">Try again</button>
     </form>
     <form method="post" action="{{ base }}/signin/start" class="inline">

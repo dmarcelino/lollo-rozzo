@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Lets agents list, read and search the person's Teams chats with people inside their organization, except the chats the person keeps private, for reading only, and says plainly that nothing checks what those chats say.
+Lets agents list, read and search the person's Teams chats with people inside their organization, except the chats the person keeps private, and the chats with people from outside that the person allows, for reading only, and says plainly that nothing checks what those chats say.
 
 ## ADDED Requirements
 
 ### Requirement: Every tool checks what the person allows
-Every Teams tool SHALL check, each time it runs, that the person lets agents read chats, and that each chat it gives anything of is allowed: a chat and not a channel, not marked private, and without anyone from outside the organization. Only the page SHALL change what is allowed.
+Every Teams tool SHALL check, each time it runs, that Teams lets agents read chats, and that each chat it gives anything of is allowed: a chat and not a channel, not marked private, and either without anyone from outside the organization or allowed by the person. Only the page SHALL change what is allowed.
 
 #### Scenario: Marked private between two calls
 - **WHEN** an agent has read a chat and the person then marks it private
@@ -17,45 +17,53 @@ Every Teams tool SHALL check, each time it runs, that the person lets agents rea
 - **WHEN** a colleague starts a new chat with the person
 - **THEN** agents can read it without the person allowing it first
 
-### Requirement: Chats with people from outside are left out
-A chat SHALL be allowed only when every member is known to belong to the person's organization and is not a guest. When that can't be told for a member, the chat SHALL be left out. No tool and no setting SHALL allow such a chat.
+### Requirement: Chats with people from outside need the person's permission
+A chat SHALL be allowed without the person's permission only when every member is known to belong to the person's organization and is not a guest. Any other chat, one where that can't be told for a member included, SHALL be left out until the person allows that chat on the page. The permission SHALL be for the chat, whoever joins it later. A chat whose members can't be read at all SHALL be left out also with the permission.
 
 #### Scenario: A customer in a meeting chat
-- **WHEN** a meeting chat has nine colleagues and one member of another organization
+- **WHEN** a meeting chat has nine colleagues and one member of another organization, and the person has not allowed it
 - **THEN** it is not listed, not readable by its id and not found by a search
 
 #### Scenario: A guest of the organization
-- **WHEN** a group chat has a member who is a guest in the person's own organization
+- **WHEN** a group chat has a member who is a guest in the person's own organization, and the person has not allowed it
 - **THEN** the chat is left out
+
+#### Scenario: Someone from outside joins a chat of colleagues
+- **WHEN** a person from outside is added to a chat that agents could read
+- **THEN** the chat is left out once its members are read again, until the person allows it
+
+#### Scenario: An allowed chat
+- **WHEN** the person has allowed a chat with a customer
+- **THEN** agents can list, read and search it, and the customer's messages are given under the customer's name
 
 #### Scenario: A large chat
 - **WHEN** a chat has more members than Microsoft gives in one answer
-- **THEN** the rest are asked for before anything of the chat is given, and the chat is left out if that fails
+- **THEN** the rest are asked for before anything of the chat is given, in an allowed chat too, and the chat is left out if that fails
 
 ### Requirement: Members are checked in the directory
 The chat's own list of members SHALL NOT be enough to allow a chat: the sidecar SHALL also check each member's sign-in name in Microsoft's directory. An account from outside that was added to the organization SHALL count as someone from outside, whether or not the chat marks it as a guest. A sign-in name SHALL NOT be given to an agent, shown on the page or logged.
 
 #### Scenario: An outside account the chat does not mark
 - **WHEN** a member has the person's organization and no guest role in the chat, and the directory gives a sign-in name with `#EXT#`
-- **THEN** the chat is left out
+- **THEN** the chat is left out until the person allows it
 
 #### Scenario: The directory does not answer for a member
 - **WHEN** the sign-in name of a member can't be looked up, or comes back empty
-- **THEN** the chat is left out, and the member is looked up again at a later call
+- **THEN** the chat is left out unless the person allowed it, and the member is looked up again at a later call
 
-### Requirement: Only messages of present colleagues are given
+### Requirement: Only messages of present members are given
 In an allowed chat, a message SHALL be given with its text only when its sender is a member of the chat now. Another person's message SHALL be shown only as one that was left out, with its time.
 
 #### Scenario: Someone from outside was removed
-- **WHEN** a member of another organization wrote in a chat and was then removed from it
+- **WHEN** a member of another organization wrote in a chat of colleagues and was then removed from it
 - **THEN** the chat can be read, and that person's messages show only that a message was left out
 
 #### Scenario: Someone joins while the chat is read
-- **WHEN** a person from outside is added to a chat and writes after its members were last checked
+- **WHEN** a person from outside is added to a chat of colleagues and writes after its members were last checked
 - **THEN** no text of that message is given
 
 ### Requirement: A refused chat looks like one that does not exist
-A tool SHALL answer the same for the id of a private chat, a chat with people from outside, a channel, and a chat that does not exist or the person is not in. No list or search SHALL say that a chat or a match was left out, nor give a total that counts it. The tools' descriptions SHALL say in general that such chats are left out.
+A tool SHALL answer the same for the id of a private chat, a chat with people from outside that the person has not allowed, a channel, and a chat that does not exist or the person is not in. No list or search SHALL say that a chat or a match was left out, nor give a total that counts it. The tools' descriptions SHALL say in general that such chats are left out, and that the person can allow a chat with people from outside on the page.
 
 #### Scenario: The id of a private chat
 - **WHEN** an agent asks for the id of a private chat and for one that does not exist
@@ -151,7 +159,7 @@ Topics, names and messages SHALL be given without text the markup hides and with
 - **THEN** its sender's name is the one Microsoft gives for that member, never one the message itself claims
 
 ### Requirement: Chats are not screened, and the tools say so
-Chat text SHALL NOT be sent to the mail screen. With screening on, every Teams answer that holds a message SHALL be marked `unscreened`. The page and the guide SHALL say that nothing checks chats, that a colleague can paste text from outside, and that a colleague's account can be taken over.
+Chat text SHALL NOT be sent to the mail screen. With screening on, every Teams answer that holds a message SHALL be marked `unscreened`. The page and the guide SHALL say that nothing checks chats, that a colleague can paste text from outside, that a colleague's account can be taken over, and that in an allowed chat people from outside write to the agent directly.
 
 #### Scenario: Screening is on
 - **WHEN** mail screening is on and an agent reads a chat

@@ -8,9 +8,9 @@ The supported way, an app registered with Microsoft, stays the better choice whe
 
 ## What Changes
 
-- The person can connect **Teams: read-only** on the `/outlook/` page, look through their recent chats, mark the private ones, and only then let agents read. It is off by default.
+- The person can connect **Teams: read-only** on the `/outlook/` page. It is off by default. Once connected, agents can read the chats of people inside the organization, with no further approval. The person can keep any chat private.
 - Agents get three read-only tools: `teams_list_chats`, `teams_read_chat` and `teams_search_chats`. They cover one-to-one, group and meeting chats.
-- **Chats with anyone from outside the organization are left out**, and so is a chat where that can't be told. The sidecar checks each member in Microsoft's directory, because the probe found outside accounts that a chat doesn't mark as guests.
+- **Chats with anyone from outside the organization are closed until the person allows that chat**, and so is a chat where that can't be told. The sidecar checks each member in Microsoft's directory, because the probe found outside accounts that a chat doesn't mark as guests.
 - Search uses Microsoft's own search, which reaches old messages, if the probe shows that the token the sidecar already keeps opens it. Otherwise the sidecar searches recent messages itself. Either way the answer says how far it looked.
 - The Graph token comes from the same page and the same kept sign-in as Outlook's. It is sealed apart, renewed at the call that needs it, and deleted when Teams is turned off or the person disconnects. A problem with Teams leaves mail, calendar, tasks and SharePoint working.
 - Agents get only the text a reader would see, marked as untrusted. **Chats are not screened** by the mail screen, and the answers and the guide say so.
@@ -19,8 +19,8 @@ The supported way, an app registered with Microsoft, stays the better choice whe
 
 - Any write: send, edit, delete, react, mark as read.
 - Channels and teams.
-- Chats with guests, customers or suppliers. Letting the person allow some of them is a later change, and needs screening first.
-- Screening chats with the model.
+- Screening chats with the model, those with people from outside included. The person decided that allowing such a chat is enough, with a warning beside the choice.
+- Allowing all chats with people from outside at once, or by person or organization.
 - The text of app messages, cards and forwarded messages, and pictures, reactions, recordings and transcripts. The answer says that one was there.
 - Telling agents about new messages, or any reading in the background.
 - Opening Teams itself in the sign-in browser, and keeping a refresh token.
@@ -29,7 +29,7 @@ The supported way, an app registered with Microsoft, stays the better choice whe
 ## Capabilities
 
 ### New Capabilities
-- `outlook/teams-connection`: connecting Teams with the kept Microsoft sign-in, the review before agents may read, keeping its token apart, renewing it, and turning it off.
+- `outlook/teams-connection`: connecting Teams with the kept Microsoft sign-in, the chats the person keeps private or allows, keeping its token apart, renewing it, and turning it off.
 - `outlook/teams-reading`: which chats agents may read, the three read-only tools, what a message gives, search, and what is said about unchecked text.
 
 ### Modified Capabilities

@@ -1,10 +1,10 @@
-# Spec Delta
+# outlook/teams-connection Specification
 
 ## Purpose
 
-Lets the person connect their Teams chats to the stack with the Microsoft sign-in the Outlook page already keeps, for reading only, and decide what stays private before any agent can read, while a problem with Teams never costs them their mail.
+Lets the person connect their Teams chats to the stack with the Microsoft sign-in the Outlook page already keeps, for reading only, keep any chat private, and allow single chats with people from outside, while a problem with Teams never costs them their mail.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Teams is off until the person connects it
 Teams SHALL be a service on the Outlook page and SHALL be off until the person connects it. While it is off, the sidecar SHALL ask Microsoft for no chat, keep no Teams token and refuse every Teams tool. No tool SHALL connect it or change its settings.
@@ -15,25 +15,56 @@ Teams SHALL be a service on the Outlook page and SHALL be off until the person c
 
 #### Scenario: Saving the other levels
 - **WHEN** agents may read chats and the person saves the mail level on the page
-- **THEN** Teams stays as it was, with the same private chats
+- **THEN** Teams stays as it was, with the same private and allowed chats
 
-### Requirement: The person reviews chats before agents read
-Connecting Teams SHALL NOT let agents read. The page SHALL first show the person's recent chats, each with a way to mark it as private, and agents SHALL be refused until the person then lets them read, as a step of its own.
+### Requirement: Connecting Teams lets agents read inside chats
+When the person connects Teams, agents SHALL be able to read the chats of people inside the organization, new ones included, without another step. No chat of colleagues SHALL need the person's approval. The page SHALL list the person's chats, each with a way to keep it private, at any time after that.
 
-#### Scenario: Connected and not yet allowed
-- **WHEN** Teams is connected and the person has not let agents read
-- **THEN** every Teams tool answers that the person has not allowed it yet, and gives nothing about any chat
+#### Scenario: Connected
+- **WHEN** the person connects Teams and does nothing else
+- **THEN** agents can list, read and search the chats that hold only colleagues, and no chat with anyone from outside
 
-#### Scenario: The person allows it
-- **WHEN** the person marks one chat as private and lets agents read
-- **THEN** agents can read the other allowed chats, and not that one
+#### Scenario: A page left open from another mailbox
+- **WHEN** another mailbox was connected since the page was opened, and the person connects Teams on it
+- **THEN** Teams is not connected, no agent can read, and the page says why
+
+#### Scenario: One chat is kept private
+- **WHEN** the person marks one chat as private
+- **THEN** agents can read the other chats of colleagues, and not that one
+
+#### Scenario: Connected before this rule
+- **WHEN** a stack where Teams was connected, and agents had not been let in by the separate step an earlier build had, is upgraded
+- **THEN** agents still can't read any chat, and the page says to turn Teams off and connect it again to let them
+
+### Requirement: The person allows each chat with people from outside
+A chat with anyone from outside the organization, or where that can't be told, SHALL be closed to agents until the person allows that one chat on the page. The page SHALL show why it is closed and, beside each such choice, that nothing checks what people from outside write there. The person SHALL be able to take the permission back at any time. The page SHALL offer no way to allow all of them at once, and no tool SHALL allow one.
+
+#### Scenario: The person allows a customer's chat
+- **WHEN** the person allows one of two chats that hold a customer
+- **THEN** agents can list, read and search that one, and the other stays closed
+
+#### Scenario: The permission is taken back
+- **WHEN** the person takes the permission for a chat back
+- **THEN** the next call for that chat is refused, one with an earlier cursor included
+
+#### Scenario: An older page is saved
+- **WHEN** the person takes a permission back, and then saves a page of the list that was open from before
+- **THEN** nothing is saved, the permission stays taken back, and the page shows the choices as they are now
+
+#### Scenario: Only colleagues are left in an allowed chat
+- **WHEN** the last person from outside has left a chat the person had allowed
+- **THEN** the page says that agents can read it, that the permission is now about people who join, and that keeping it private closes it
+
+#### Scenario: Private and allowed
+- **WHEN** a chat the person had allowed is marked private
+- **THEN** agents can't read it, and its permission is gone when it is no longer private
 
 ### Requirement: The page says what agents will see
-Before the person lets agents read, the page SHALL say that agents can read all chats except private ones and those with people from outside, new chats included, that colleagues are not told, that nothing checks the text for instructions meant for agents, and that a company account needs the IT department's agreement.
+Next to the button that connects Teams, the page SHALL say that agents can then read all chats of people inside the organization, new chats included, except those kept private, that a chat with anyone from outside stays closed until the person allows it, that colleagues are not told, that nothing checks the text for instructions meant for agents, and that a company account needs the IT department's agreement.
 
-#### Scenario: The review step
-- **WHEN** the person opens the review step
-- **THEN** the page states each of those points next to the button that lets agents read
+#### Scenario: Before connecting
+- **WHEN** the person opens the Outlook page with a mailbox connected and Teams off
+- **THEN** the page states each of those points next to the button that connects Teams
 
 ### Requirement: Teams connects with the kept sign-in
 When the person connects Teams with a mailbox connected, the sidecar SHALL first try the kept Microsoft sign-in, without the person. When Microsoft asks for the person, the page SHALL offer to sign in in the streamed browser. It SHALL register no app and ask for no permission beyond those Outlook's own page already has.
@@ -54,7 +85,7 @@ When Microsoft gives no token that can read chats, Teams SHALL stay not connecte
 - **THEN** nothing is stored, the page says that this account gives no access to chats, and mail works
 
 ### Requirement: Teams belongs to the connected account
-The sidecar SHALL store a Teams token only when it names the account and tenant of the connected mailbox. Letting agents read SHALL hold for that account only: connecting another mailbox SHALL delete the Teams token, empty the list of private chats and ask for the review again.
+The sidecar SHALL store a Teams token only when it names the account and tenant of the connected mailbox. What the person allowed SHALL hold for that account only: connecting another mailbox SHALL turn Teams off, delete its token and empty the lists of private and of allowed chats.
 
 #### Scenario: Another account answers
 - **WHEN** a Teams token names another account than the connected mailbox
@@ -62,7 +93,7 @@ The sidecar SHALL store a Teams token only when it names the account and tenant 
 
 #### Scenario: Another mailbox is connected
 - **WHEN** agents may read the chats of `alfred@example.com` and the person connects `hal@example.com`
-- **THEN** agents can read no chat until the person has reviewed the chats of `hal@example.com`
+- **THEN** Teams is off and both lists are empty, and agents can read no chat until the person connects Teams for `hal@example.com`
 
 ### Requirement: The Teams token is kept sealed
 The Teams token SHALL be kept only on the Outlook sidecar's own volume, encrypted with the stack's Outlook key and apart from the other sessions, and SHALL NOT be written unencrypted, logged, shown on the page or returned from a tool. `lolloctl backup` SHALL NOT copy it.
@@ -105,7 +136,7 @@ A renewal Microsoft refuses for Teams SHALL NOT mark Outlook or SharePoint as ex
 - **THEN** the mail is read as soon as Outlook's token is there, without waiting for a Teams token
 
 ### Requirement: Turning off and disconnecting delete the token
-Turning Teams off SHALL end a Teams renewal under way, delete its token from memory and from the volume, and end every cursor, leaving the other services connected. The list of private chats SHALL stay for the next time. Disconnecting on the page SHALL delete the token too.
+Turning Teams off SHALL end a Teams renewal under way, delete its token from memory and from the volume, and end every cursor, leaving the other services connected. The lists of private and of allowed chats SHALL stay for the next time. Disconnecting on the page SHALL delete the token too.
 
 #### Scenario: Teams is turned off
 - **WHEN** the person turns Teams off
@@ -113,7 +144,7 @@ Turning Teams off SHALL end a Teams renewal under way, delete its token from mem
 
 #### Scenario: Turned on again
 - **WHEN** the person connects Teams again with the same account
-- **THEN** the chats marked private earlier are still marked, and agents wait for the review
+- **THEN** agents can read again, and the chats marked private or allowed earlier still are
 
 ### Requirement: The sign-in browser reaches Graph only for Teams
 While Teams is connected or connecting, the sign-in browser's proxy SHALL also allow Microsoft Graph's host, by its exact name. It SHALL NOT allow it while Teams is off, and SHALL allow no host of Teams itself for this.

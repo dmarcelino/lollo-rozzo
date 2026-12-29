@@ -64,6 +64,14 @@ OUTCOMES = {
 MAX_REFUSED_SITES = 20
 
 
+def _ticked(listed: tuple[str, ...], shown: list[str], ticked: list[str]) -> list[str]:
+    """A list of chats after the person saved the page: of those shown, the ticked ones, and
+    the others as they were."""
+    seen, marked = {chat.lower() for chat in shown}, {chat.lower(): chat for chat in ticked}
+    kept = [chat for chat in listed if chat.lower() not in seen]
+    return [*kept, *(chat for key, chat in marked.items() if key in seen)]
+
+
 class Service:
     def __init__(
         self,
@@ -210,13 +218,15 @@ class Service:
     # -- Teams --------------------------------------------------------------
 
     async def connect_teams(self) -> None:
-        """The person connects Teams, or tries again. Agents may read nothing yet: that is
-        a step of its own, also when they could before it was turned off."""
+        """The person connects Teams, which lets agents read, or tries again. Trying again
+        lets nobody in: Teams connected by an earlier build stays closed until it is turned
+        off and on, since its page promised that connecting let no agent read."""
         session = self.store.session
         if session is None:
             raise InvalidPolicy("Sign in to Outlook first.")
         if not self._policy.teams_on:
-            self.update_policy({"teamsOn": True, "teamsAccount": [session.oid, session.tid], "levels": {TEAMS: None}})
+            account = [session.oid, session.tid]
+            self.update_policy({"teamsOn": True, "teamsAccount": account, "levels": {TEAMS: "readonly"}})
             self._use_teams()
         if self.teams.works:  # with the token Planner uses
             self.signin.graph_works(TEAMS)
@@ -224,34 +234,35 @@ class Service:
             self.signin.connect_teams()
 
     async def turn_off_teams(self) -> None:
-        """Ends what opens Teams, and deletes the token unless Planner uses it. The private
-        chats stay listed."""
+        """Ends what opens Teams, and deletes the token unless Planner uses it. Both lists
+        of chats stay as they are."""
         self.update_policy({"teamsOn": False, "levels": {TEAMS: None}})
         self._use_teams()
         await self.signin.stop_teams()
 
-    def allow_teams(self) -> None:
-        """The person reviewed their chats and lets agents read."""
-        session = self.store.session
-        if session is None or not self._policy.teams_on or self._policy.teams_account != (session.oid, session.tid):
-            raise InvalidPolicy("Connect Teams first.")
-        if not self.teams.token:
-            raise InvalidPolicy("Teams isn't connected yet, so there are no chats to review.")
-        self.update_policy({"levels": {TEAMS: "readonly"}})
+    def teams_connect_id(self) -> str:
+        return self._account_mark("teams-connect")
 
-    def teams_review_id(self) -> str:
-        return self._account_mark("teams-review")
+    def teams_chats_id(self) -> str:
+        """Names both lists too: a page left open from before a change would put back a
+        permission the person took away."""
+        policy = self._policy
+        return self._account_mark("\0".join(["teams-chats", *policy.teams_private, "", *policy.teams_outside]))
 
     def _account_mark(self, form: str) -> str:
         """Names the connected account to a form of the page, without giving its id."""
         session = self.store.session
         return hashlib.sha256(f"{form}\0{session.oid}\0{session.tid}".encode()).hexdigest()[:32] if session else ""
 
-    def set_private(self, shown: list[str], private: list[str]) -> None:
-        """Of the chats the person was shown, the ones they keep private; others stay."""
-        seen, marked = {chat.lower() for chat in shown}, {chat.lower(): chat for chat in private}
-        kept = [chat for chat in self._policy.teams_private if chat.lower() not in seen]
-        self.update_policy({"teamsPrivate": [*kept, *(c for key, c in marked.items() if key in seen)]})
+    def set_chats(self, shown: list[str], private: list[str], offered: list[str], allowed: list[str]) -> None:
+        """Of the chats the person was shown, the ones they keep private, and of those they
+        could allow although people from outside are in them, the ones they did; others stay."""
+        self.update_policy(
+            {
+                "teamsPrivate": _ticked(self._policy.teams_private, shown, private),
+                "teamsOutside": _ticked(self._policy.teams_outside, offered, allowed),
+            }
+        )
 
     def _use_teams(self) -> None:
         self._use_graph()
@@ -286,6 +297,7 @@ class Service:
             "why": why,
             "allowed": session is not None and self._policy.teams_allowed(session.oid, session.tid),
             "private": len(self._policy.teams_private),
+            "outside": len(self._policy.teams_outside),
         }
 
     # -- Planner ------------------------------------------------------------
@@ -365,8 +377,9 @@ class Service:
         self.sharepoint.use_account()
         account = (session.oid, session.tid)
         if self._policy.teams_account not in (None, account):
-            # Another mailbox: its chats were never reviewed, and none of them is marked.
-            self.update_policy({"teamsAccount": list(account), "levels": {TEAMS: None}})
+            # Another mailbox: Teams is off, and neither list was made for it.
+            self.update_policy({"teamsAccount": list(account), "teamsOn": False, "levels": {TEAMS: None}})
+            self._use_graph()
         if self._policy.planner_account not in (None, account):
             # Another mailbox: Planner is off, and neither list was made for it.
             self.update_policy({"plannerAccount": list(account), "plannerOn": False, "levels": {PLANNER: None}})

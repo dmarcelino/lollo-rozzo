@@ -245,11 +245,22 @@ def sign_in(service: Any, **over: Any) -> None:
 
 
 def turn_on(service: Any, fake: FakeTeams, *private: str, allow: bool = True) -> None:
-    """Outlook and Teams connected and, unless told otherwise, agents let in."""
+    """Outlook and Teams connected. `allow=False`: as an earlier build left it, whose page
+    said that connecting let no agent read."""
     if service.store.session is None or service.store.session.oid != ALFRED:
         sign_in(service)
-    service.update_policy({"teamsOn": True, "teamsAccount": [ALFRED, TID], "teamsPrivate": list(private)})
+    level = "readonly" if allow else None
+    service.update_policy(
+        {"teamsOn": True, "teamsAccount": [ALFRED, TID], "teamsPrivate": list(private), "levels": {"teams": level}}
+    )
     service._use_teams()
     assert service.teams.take(service.store.connection, [fake.token]) == ""
-    if allow:
-        service.allow_teams()
+
+
+def keep_private(service: Any, *chats: str) -> None:
+    service.set_chats(list(chats), list(chats), [], [])
+
+
+def let_in(service: Any, *chats: str) -> None:
+    """The person allows these chats although people from outside are in them."""
+    service.set_chats([], [], list(chats), list(chats))

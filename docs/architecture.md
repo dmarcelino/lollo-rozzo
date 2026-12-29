@@ -44,7 +44,7 @@ An interactive version, [lollo-rozzo-overview.html](diagrams/lollo-rozzo-overvie
 | `lollo-vault` | the vault | `lollo-vault` |
 | `lollo-gmail-triggers` | Gmail triggers | `lollo-gmail-triggers` |
 | `lollo-news-radar` | News Radar | `lollo-news-radar` |
-| `lollo-outlook` | one Outlook mailbox for the agents, under the person's policy, and, once the person turns it on, the SharePoint sites they list and their Teams chats inside the organization, read only, and their Planner plans, as far as the level they set | `lollo-outlook` |
+| `lollo-outlook` | one Outlook mailbox for the agents, under the person's policy, and, once the person turns it on, the SharePoint sites they list and their Teams chats (one with people from outside the organization only if they allow it), read only, and their Planner plans, as far as the level they set | `lollo-outlook` |
 | `lollo-outlook-signin` | the browser where the person signs in to Outlook, shown on the Outlook page; Chromium runs in it only during a sign-in or a renewal, and its only way out is `lollo-outlook` | `lollo-outlook` |
 | `lollo-mini-apps` | Mini Apps: the apps on the apps address, their owners' pages under `/mini-apps/` on the lollo address | `lollo-mini-apps` |
 | `lollo-pipelock` | the agents' egress proxy, their only way out | `lollo-pipelock` |

@@ -65,11 +65,19 @@ When a renewal cannot get a token, because Microsoft asks for a password, a seco
 - **THEN** the renewal stops, the tool says to sign in again on the Outlook page, and the page shows "Sign in again"
 
 ### Requirement: The token goes only to Outlook
-The sidecar SHALL send the token and the cookies only to Outlook's API host over HTTPS, directly, never through a proxy. It SHALL follow a next-page link only on that host, and refuse one elsewhere.
+The sidecar SHALL send Outlook's token and the cookies only to Outlook's API host over HTTPS, directly, never through a proxy. It SHALL follow a next-page link only on that host, and refuse one elsewhere. One exception: for a search of Teams chats, while Teams is connected, it SHALL send the token, without the cookies, to Microsoft's search at one fixed address.
 
 #### Scenario: A next-page link to another host
 - **WHEN** a list answer's next-page link names another host
 - **THEN** the sidecar refuses it, sends no request there, and the tool returns what it had with an error
+
+#### Scenario: A search of Teams chats
+- **WHEN** Teams is connected and an agent searches chats
+- **THEN** Outlook's token goes to Microsoft's search at its one address, without the cookies, and the messages found are fetched from Microsoft Graph with Graph's own token, never Outlook's
+
+#### Scenario: Teams is off
+- **WHEN** Teams is off and agents use the mail, calendar and task tools
+- **THEN** Outlook's token goes to Outlook's API host alone
 
 ### Requirement: A connection of an earlier version is not used
 A session stored by an earlier version of the sidecar SHALL be treated as no connection. The policy, the screening switch and the trusted senders SHALL stay as they were.
