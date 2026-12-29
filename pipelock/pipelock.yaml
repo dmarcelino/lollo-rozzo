@@ -56,7 +56,14 @@ flight_recorder:
   # Created by the entrypoint on first start and never replaced.
   signing_key_path: /data/keys/receipt-signing.json
   redact: true
-  # Pipelock never deletes receipt-chain shards (deleting one breaks offline
-  # verification); retention_days only expires raw-escrow sidecars, which are
-  # off here. Shards rotate every max_entries_per_file entries.
+  # Pipelock itself never deletes receipts: retention_days only expires
+  # raw-escrow sidecars, which are off here. Each start writes a chain of its
+  # own, so whole old ones can go: `lolloctl receipts <name> --prune <days>`.
+  # Shards rotate every max_entries_per_file entries.
   max_entries_per_file: 10000
+  completeness:
+    # How often pipelock signs a "still running" entry, on top of the receipt
+    # it writes with each connection. It is how closely a silent stop can be
+    # dated. The default, a minute, made these almost all an idle stack's
+    # records; an hour would save little more and date a stop four times worse.
+    heartbeat_interval: 15m

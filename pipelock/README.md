@@ -18,7 +18,7 @@ An interactive version, [egress-firewall-architecture.html](../docs/diagrams/egr
 | `Dockerfile` | Builds pipelock from source at a pinned release (`PIPELOCK_VERSION`, with the tag's commit checked) without the `enterprise` build tag, and fails when anything under `enterprise/` would be linked in, so the binary is Apache-2.0 only. Runs on Alpine as user 65532, which owns `/data`. Health check: `pipelock healthcheck`. |
 | `entrypoint.sh` | Reads `PIPELOCK_ROLE` (`agents` or `browser`; anything else exits 2). Writes `/tmp/pipelock.yaml`: `pipelock.yaml` with, at its `@lollo-blocklist@` line, the blocklist of `shipped-blocklist` then the stack's `LOLLO_DENY_HOSTS`. For `agents` only, it then adds the private destinations of `PIPELOCK_ALLOW_PRIVATE`: names go into `trusted_domains`, a `.domain` suffix as the domain and `*.domain`, addresses and CIDR ranges into `ssrf.ip_allowlist`; names and single addresses also go into `response_scanning.exempt_domains`, at its `@lollo-response-exempt@` line. For `browser`, it exits 2 when `PIPELOCK_ALLOW_PRIVATE` is set at all, or when `pipelock.yaml` has `trusted_domains` or `ssrf`. A list is refused whole (exit 2) when an entry is malformed or there are more than 500, and the written config is checked with `pipelock check`. Then it removes both lists from its environment (pipelock's DLP would otherwise take a request to a listed host for a leak of the variable), creates the receipt signing key on `/data/keys` on first start and never replaces it, rewrites its public half for `verify-receipt`, and runs `pipelock run` on `0.0.0.0:8888` with the written config. |
 | `shipped-blocklist` | Pipelock's own blocklist (pastebin, transfer.sh, ...), one entry per line: setting a blocklist replaces it, so the entrypoint writes it first. `tests/run-pipelock.sh` holds it to `pipelock generate config --preset balanced`. |
-| `pipelock.yaml` | The policy, baked into the image and the same for both roles and every stack but the lists the entrypoint writes: balanced mode, the shipped blocklist plus every stack's hosts, 1200 requests per minute per site (model calls included), prompt injection in `/fetch` pages blocked instead of logged, the forward proxy on (no TLS interception, 30 minute idle timeout for long LLM calls), metrics only on `127.0.0.1`, and the signed flight recorder in `/data/evidence`. |
+| `pipelock.yaml` | The policy, baked into the image and the same for both roles and every stack but the lists the entrypoint writes: balanced mode, the shipped blocklist plus every stack's hosts, 1200 requests per minute per site (model calls included), prompt injection in `/fetch` pages blocked instead of logged, the forward proxy on (no TLS interception, 30 minute idle timeout for long LLM calls), metrics only on `127.0.0.1`, and the signed flight recorder in `/data/evidence`, with its "still running" entry every 15 minutes. |
 
 ## How it plugs in
 - **The agents' instance** (`compose/pipelock.yml`, `compose/pipelock-proxy.yml`): `lollo-pipelock`, behind the `lollo-pipelock` profile.
@@ -44,7 +44,7 @@ An interactive version, [egress-firewall-architecture.html](../docs/diagrams/egr
   - With the profile, `check_pipelock` holds `lollo-pipelock`'s hardening and role, the app-server's networks, who joins `agents` and `lettuce-ingress`, the proxy variables on the namespace's three containers, the SSH drop-in, and `NO_PROXY`.
   - With the browser, `check_browser` holds `lollo-browser-pipelock`'s. Every `check_stack` rule: [CONTRIBUTING.md](../CONTRIBUTING.md#what-check_stack-enforces).
   - `profiles` turns each on and off for every stack; `stale_services` removes the container when the profile goes.
-  - `receipts` (`--browser` for the browser's chain) verifies the receipts and writes HTML reports (`pipelock_setup`, `pipelock_run`): a one-off container of the same image with no network, no capabilities and the volume read-only.
+  - `receipts` (`--browser` for the browser's chain) verifies the receipts and writes HTML reports (`pipelock_setup`, `pipelock_run`): a one-off container of the same image with no network, no capabilities and the volume read-only. `receipts --prune` removes old sessions, in the same container with the volume writable (`pipelock_change`).
   - `backup` copies both volumes, read-only, whenever they exist.
   - `status` warns when the agents' instance is not running.
 
@@ -99,7 +99,12 @@ lolloctl computes the variable, never `stack.env`, so nothing written into the s
 `check_pipelock` requires `lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-browser` and `landing` in it, so pipelock never sees the vault's values (which agents also pipe into `lollo-browser`'s tools) or the executor's token.
 
 ### Its key and receipts stay on its volume
-Each instance's signing key and receipts live only on its own volume, `pipelock-data` or `browser-pipelock-data`. The entrypoint generates the key once, and lolloctl never rotates it. Nothing else mounts either volume but `backup`'s and `receipts`' one-off containers, read-only.
+Each instance's signing key and receipts live only on its own volume, `pipelock-data` or `browser-pipelock-data`. The entrypoint generates the key once, and lolloctl never rotates it. Nothing else mounts either volume but `backup`'s and `receipts`' one-off containers, read-only, and `restore`'s, which puts a backup back into it.
+
+One exception is writable: `receipts --prune`, which removes old sessions. That container could reach the signing key too, so it runs only lolloctl's own script (`RECEIPTS_CHANGE`), which takes session names as arguments, refuses any that is not `proxy.run.` and 32 hex digits before it moves anything, and touches only those sessions' files. The rest of the rule is in [lib/README.md](../lib/README.md#receipts-are-removed-only-whole-verified-and-by-the-operator).
+
+### Idle pipelocks write every 15 minutes
+`flight_recorder.completeness.heartbeat_interval` is 15 minutes for both roles, not pipelock's default of one. The signed entry shows that pipelock was up and that nothing is missing between two others, so the interval is how closely a silent stop can be dated; at one a minute, these entries were almost all an idle stack's records. Receipts of connections are written with the connection, whatever the interval.
 
 ### Licence
 The image is built without the `enterprise` build tag, and the build fails when anything under `enterprise/` would be linked in, so the binary stays Apache-2.0 only. Pipelock's per-client policies (`agents:`) need a licence key, so each role is its own process with its own config.
@@ -127,7 +132,14 @@ shellcheck -x pipelock/entrypoint.sh
   - the denied host gets a 403 in any case and with a trailing dot, and the written config still blocks the shipped list;
   - `shipped-blocklist` matches pipelock's preset, and a malformed `LOLLO_DENY_HOSTS` stops it at start;
   - the injection's receipt is a signed block;
-  - the live chain verifies as a prefix (what `receipts` checks), and once pipelock stops, the whole chain verifies with its end sealed.
+  - the live chain verifies as a prefix (what `receipts` checks), and once pipelock stops, the whole chain verifies with its end sealed;
+  - `pipelock check` accepts the written config, and a session's first line says 900 seconds between "still running" entries.
+- **`lolloctl receipts`,** with lolloctl's own functions on a third pipelock that is killed and started again:
+  - a cut-off last line is "not sealed yet" until pipelock starts, then a crash;
+  - the cut-off file shortened or rewritten after the seal, and a closed session shortened, count as damage;
+  - `--prune` removes the old sessions, the crashed one included, while pipelock runs; the rest verifies then and after another start; when the rest does not verify, every file is back as it was.
+
+`receipts` reads the text of pipelock's report, since `--json` gives no findings. On a pipelock upgrade that rewords it, this suite fails: update `receipts_crashes` in `lolloctl`, and `torn` and `seal` in `tests/run.sh`.
 
 `up` rebuilds the image after a change to this directory. On macOS with Colima, point `TMPDIR` at a folder under your home, which Colima shares.
 
