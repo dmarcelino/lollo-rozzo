@@ -3273,7 +3273,11 @@ backup_stack() {
   done
   # state/task-logs is the app-server's TMPDIR (Lettuce v0.50.2): background commands' output, which
   # holds vault-wait's answers, and the agents' temporary files; Lettuce keeps it 14 days for its Runs pane.
-  excludes=(state/letta-home/mod-cache state/letta-home/claude/paste-cache state/letta-home/claude/backups state/task-logs)
+  # state/whatsapp-auth is a linked WhatsApp device's keys (Lettuce v0.62.0), which are the person's
+  # account: after a restore they link the device again. state/purge-queue stays in, so a conversation
+  # deleted before the backup is still removed when the restored stack starts.
+  excludes=(state/letta-home/mod-cache state/letta-home/claude/paste-cache state/letta-home/claude/backups state/task-logs
+    state/whatsapp-auth)
   # The BFF rewrites upstream's skills on every connect.
   for s in "$(upstream_dir)"/docker/agent-skills/*/; do
     if [[ -d $s ]]; then

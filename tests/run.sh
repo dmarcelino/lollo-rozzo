@@ -7147,26 +7147,27 @@ test_backup_script_copies_what_matters() {
   ctl backup alfred "$B" --no-tools
   ok_rc
   local src=$T/src dst=$T/dst args got
-  mkdir -p "$src/state/letta-home/"{mod-cache,skills/serving-web-apps,skills/fetching-web-pages,skills/from-settings} \
+  mkdir -p "$src/state/"{task-logs,whatsapp-auth,purge-queue} "$src/state/letta-home/"{mod-cache,skills/serving-web-apps,skills/fetching-web-pages,skills/from-settings} \
     "$src/state/letta-home/claude/projects" "$src/state/workspaces/agent-1" "$src/state/tools/bin" "$src/vault" "$dst"
   touch "$src/stack.env" "$src/state/letta-home/mod-cache/x" "$src/state/letta-home/claude/projects/t.jsonl" \
     "$src/state/letta-home/skills/serving-web-apps/SKILL.md" "$src/state/letta-home/skills/fetching-web-pages/SKILL.md" \
     "$src/state/letta-home/skills/from-settings/SKILL.md" "$src/state/workspaces/agent-1/notes.md" \
-    "$src/state/tools/bin/uv" "$src/vault/vault.db"
+    "$src/state/tools/bin/uv" "$src/vault/vault.db" "$src/state/task-logs/b.log" "$src/state/whatsapp-auth/creds.json" \
+    "$src/state/purge-queue/Y29udg.req"
   printf 'fetching-web-pages\n' >"$src/state/letta-home/skills/.lolloctl-skills"
   # The same excludes lolloctl passed, after MODE SRC DST OWNER PREV OUT.
   args=$(grep -o ' \.partial-[^ ]* .*' "$T/calls.log" | head -1 | cut -d' ' -f3-)
   # shellcheck disable=SC2086 # the excludes are single words
   sh -c "$(cat "$T/run-script")" sh rsync "$src" "$dst" "$(id -u):$(id -g)" "" s1 $args
   got=$(cd "$dst/s1" && find . -type f | LC_ALL=C sort | paste -sd' ')
-  eq "$got" "./stack.env ./state/letta-home/claude/projects/t.jsonl ./state/letta-home/skills/from-settings/SKILL.md ./state/workspaces/agent-1/notes.md ./vault/vault.db"
+  eq "$got" "./stack.env ./state/letta-home/claude/projects/t.jsonl ./state/letta-home/skills/from-settings/SKILL.md ./state/purge-queue/Y29udg.req ./state/workspaces/agent-1/notes.md ./vault/vault.db"
   # shellcheck disable=SC2086
   sh -c "$(cat "$T/run-script")" sh rsync "$src" "$dst" "$(id -u):$(id -g)" s1 s2 $args
   eq "$(stat -c %h "$dst/s2/state/workspaces/agent-1/notes.md")" 2
   # shellcheck disable=SC2086
   sh -c "$(cat "$T/run-script")" sh tar "$src" "" "" "" "" $args >"$T/a.tar.gz"
   got=$(tar -tzf "$T/a.tar.gz" | grep -v '/$' | LC_ALL=C sort | paste -sd' ')
-  eq "$got" "./stack.env ./state/letta-home/claude/projects/t.jsonl ./state/letta-home/skills/from-settings/SKILL.md ./state/workspaces/agent-1/notes.md ./vault/vault.db"
+  eq "$got" "./stack.env ./state/letta-home/claude/projects/t.jsonl ./state/letta-home/skills/from-settings/SKILL.md ./state/purge-queue/Y29udg.req ./state/workspaces/agent-1/notes.md ./vault/vault.db"
 }
 
 test_backup_leaves_out_google_without_the_flag() {
