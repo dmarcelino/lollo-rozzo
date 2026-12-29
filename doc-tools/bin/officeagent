@@ -8,6 +8,10 @@ doc_tools_env
 mkdir -p "$TMPDIR/dotnet-bundle"
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_EnableDiagnostics=0 \
   DOTNET_BUNDLE_EXTRACT_BASE_DIR="$TMPDIR/dotnet-bundle"
+# The app-server's image (Debian 13) has no ICU, and .NET exits at start without
+# it, so the tree has its own. Turning .NET's culture data off instead would make
+# formulas compare accented text wrongly ("é"<"f" false).
+export LD_LIBRARY_PATH="$DOC_TOOLS/icu"
 # .NET loads appsettings*.json from its content root, which is otherwise the
 # cwd (the workspace): a file there could add a connection rooted at / or turn
 # on inline content. Pin it to the read-only tree.

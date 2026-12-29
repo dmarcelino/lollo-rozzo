@@ -284,7 +284,7 @@ test_default_profiles_can_run() {
   eq "$list" cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock
   eq "$(common normalise_profiles "$list")" "$list"
   eq "$(common profile_unmet "$list")" ""
-  ! common has_profile "$list" telegram || fail "the default holds telegram"
+  eq "$(common channel_profiles "$list")" ""
   ! common has_profile "$list" pi || fail "the default holds pi"
   eq "$(common profile_unmet "${list%,lollo-pipelock},telegram")" ""
   # The default holds the minimum the example ships.
@@ -2217,7 +2217,7 @@ test_profiles_refuses_the_browser_without_pipelock() {
   log_lacks "up -d"
 }
 
-# The Telegram channel's client ignores the proxy, and with lollo-pipelock the
+# No messaging channel's client follows the proxy, and with lollo-pipelock the
 # app-server's namespace has no other way out: refused together, before
 # anything is written or started (agents-leave-only-through-pipelock).
 test_profiles_refuses_telegram_with_pipelock() {
@@ -2240,6 +2240,42 @@ test_up_refuses_a_stack_with_telegram_and_pipelock() {
   bad_rc
   out_has "alfred: the telegram profile cannot run with lollo-pipelock yet"
   log_lacks "up -d"
+}
+
+test_profiles_refuses_slack_and_whatsapp_with_pipelock() {
+  added
+  local p
+  for p in slack whatsapp; do
+    ctl profiles "cloudflared,$p,lollo-pipelock"
+    bad_rc
+    out_has "the $p profile cannot run with lollo-pipelock yet"
+  done
+  ctl profiles cloudflared,telegram,whatsapp,lollo-pipelock
+  bad_rc
+  out_has "the telegram and whatsapp profiles cannot run with lollo-pipelock yet"
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,search
+  eq "$(senv alfred COMPOSE_PROFILES)" cloudflared,search
+  log_lacks "up -d"
+}
+
+test_up_refuses_a_stack_with_slack_or_whatsapp_and_pipelock() {
+  added
+  pipelock_config
+  local p
+  for p in slack whatsapp; do
+    with_profiles "cloudflared,$p,lollo-pipelock"
+    ctl up alfred
+    bad_rc
+    out_has "alfred: the $p profile cannot run with lollo-pipelock yet"
+  done
+  log_lacks "up -d"
+}
+
+test_profiles_takes_slack_and_whatsapp_without_pipelock() {
+  added
+  ctl profiles cloudflared,slack,whatsapp
+  ok_rc
+  eq "$(grep ^PROFILES= "$D/config.env")" PROFILES=cloudflared,slack,whatsapp
 }
 
 test_profiles_takes_telegram_without_pipelock() {
@@ -6516,8 +6552,19 @@ test_status_warning_names_telegram() {
   ok_rc
   eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
   out_has "the telegram profile cannot run beside lollo-pipelock yet"
-  out_has "dropping telegram with lolloctl profiles"
+  out_has "dropping the telegram profile with lolloctl profiles"
   out_lacks "lolloctl profiles cloudflared,telegram,google,lollo-pipelock"
+}
+
+test_status_warning_names_slack_and_whatsapp() {
+  added
+  containers alfred app-server
+  with_profiles cloudflared,slack,whatsapp,google
+  ctl status
+  ok_rc
+  eq "$(grep -cF -- "$NO_PIPELOCK_WARNING" "$OUT")" 1
+  out_has "the slack and whatsapp profiles cannot run beside lollo-pipelock yet"
+  out_lacks "google,lollo-pipelock"
 }
 
 test_status_no_pipelock_warning_with_the_profile() {
@@ -7100,26 +7147,27 @@ test_backup_script_copies_what_matters() {
   ctl backup alfred "$B" --no-tools
   ok_rc
   local src=$T/src dst=$T/dst args got
-  mkdir -p "$src/state/letta-home/"{mod-cache,skills/serving-web-apps,skills/fetching-web-pages,skills/from-settings} \
+  mkdir -p "$src/state/"{task-logs,whatsapp-auth,purge-queue} "$src/state/letta-home/"{mod-cache,skills/serving-web-apps,skills/fetching-web-pages,skills/from-settings} \
     "$src/state/letta-home/claude/projects" "$src/state/workspaces/agent-1" "$src/state/tools/bin" "$src/vault" "$dst"
   touch "$src/stack.env" "$src/state/letta-home/mod-cache/x" "$src/state/letta-home/claude/projects/t.jsonl" \
     "$src/state/letta-home/skills/serving-web-apps/SKILL.md" "$src/state/letta-home/skills/fetching-web-pages/SKILL.md" \
     "$src/state/letta-home/skills/from-settings/SKILL.md" "$src/state/workspaces/agent-1/notes.md" \
-    "$src/state/tools/bin/uv" "$src/vault/vault.db"
+    "$src/state/tools/bin/uv" "$src/vault/vault.db" "$src/state/task-logs/b.log" "$src/state/whatsapp-auth/creds.json" \
+    "$src/state/purge-queue/Y29udg.req"
   printf 'fetching-web-pages\n' >"$src/state/letta-home/skills/.lolloctl-skills"
   # The same excludes lolloctl passed, after MODE SRC DST OWNER PREV OUT.
   args=$(grep -o ' \.partial-[^ ]* .*' "$T/calls.log" | head -1 | cut -d' ' -f3-)
   # shellcheck disable=SC2086 # the excludes are single words
   sh -c "$(cat "$T/run-script")" sh rsync "$src" "$dst" "$(id -u):$(id -g)" "" s1 $args
   got=$(cd "$dst/s1" && find . -type f | LC_ALL=C sort | paste -sd' ')
-  eq "$got" "./stack.env ./state/letta-home/claude/projects/t.jsonl ./state/letta-home/skills/from-settings/SKILL.md ./state/workspaces/agent-1/notes.md ./vault/vault.db"
+  eq "$got" "./stack.env ./state/letta-home/claude/projects/t.jsonl ./state/letta-home/skills/from-settings/SKILL.md ./state/purge-queue/Y29udg.req ./state/workspaces/agent-1/notes.md ./vault/vault.db"
   # shellcheck disable=SC2086
   sh -c "$(cat "$T/run-script")" sh rsync "$src" "$dst" "$(id -u):$(id -g)" s1 s2 $args
   eq "$(stat -c %h "$dst/s2/state/workspaces/agent-1/notes.md")" 2
   # shellcheck disable=SC2086
   sh -c "$(cat "$T/run-script")" sh tar "$src" "" "" "" "" $args >"$T/a.tar.gz"
   got=$(tar -tzf "$T/a.tar.gz" | grep -v '/$' | LC_ALL=C sort | paste -sd' ')
-  eq "$got" "./stack.env ./state/letta-home/claude/projects/t.jsonl ./state/letta-home/skills/from-settings/SKILL.md ./state/workspaces/agent-1/notes.md ./vault/vault.db"
+  eq "$got" "./stack.env ./state/letta-home/claude/projects/t.jsonl ./state/letta-home/skills/from-settings/SKILL.md ./state/purge-queue/Y29udg.req ./state/workspaces/agent-1/notes.md ./vault/vault.db"
 }
 
 test_backup_leaves_out_google_without_the_flag() {
@@ -7568,6 +7616,40 @@ test_restore_script_brings_back_what_backup_copied() {
   sh -c "$restore_script" sh tar "$T/a.tar.gz" "$dst" 1 state "$me" "$me" 700
   [[ -f $dst/state/tools/bin/node && ! -e $dst/state/tools/bin/uv && -f $dst/state/workspaces/agent-1/notes.md ]] ||
     fail "tar: the archive's tools came in: $(cd "$dst" && find .)"
+}
+
+# A conversation's removal, queued after it was made, comes back with it. One queued before (Lettuce
+# queues a removal again once it is done, and a new conversation can get that id) does not.
+test_restore_script_drops_removals_older_than_their_conversation() {
+  command -v rsync >/dev/null || return 0
+  a_snapshot
+  ctl restore alfred "$S" --yes
+  ok_rc
+  local script src=$T/src me mode dst id
+  script=$(cat "$T/run-script")
+  me="$(id -u):$(id -g)"
+  mkdir -p "$src/state/purge-queue"
+  for id in deleted reused undated gone; do
+    [[ $id == gone ]] || mkdir -p "$src/state/letta-data/local-backend/conversations/$id"
+    touch -d 2026-10-18T03:00:00Z "$src/state/purge-queue/$id.req"
+  done
+  printf '{\n  "id": "local-conv-1",\n  "created_at": "2026-10-18T02:00:00.000Z",\n  "summary": null\n}\n' \
+    >"$src/state/letta-data/local-backend/conversations/deleted/conversation.json"
+  printf '{\n  "id": "local-conv-2",\n  "created_at": "2026-10-18T04:00:00.000Z",\n  "summary": null\n}\n' \
+    >"$src/state/letta-data/local-backend/conversations/reused/conversation.json"
+  printf 'not json\n' >"$src/state/letta-data/local-backend/conversations/undated/conversation.json"
+  tar -C "$src" -czf "$T/q.tar.gz" .
+  for mode in rsync tar; do
+    dst=$T/queue-$mode
+    mkdir -p "$dst/state"
+    if [[ $mode == rsync ]]; then
+      sh -c "$script" sh rsync "$src" "$dst" "" state "$me" "$me" 700
+    else
+      sh -c "$script" sh tar "$T/q.tar.gz" "$dst" "" state "$me" "$me" 700
+    fi
+    eq "$(cd "$dst/state/purge-queue" && printf '%s\n' * | LC_ALL=C sort | paste -sd' ')" "deleted.req gone.req undated.req"
+    [[ -f $dst/state/letta-data/local-backend/conversations/reused/conversation.json ]] || fail "$mode: the conversation is gone"
+  done
 }
 
 # ── document tools ───────────────────────────────────────────────────────────

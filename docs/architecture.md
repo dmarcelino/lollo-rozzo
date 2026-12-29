@@ -25,7 +25,7 @@ Within one stack there is no such separation: agents run as root in the same con
 Both Access applications share the stack's one Access policy, so `lolloctl users` changes who may sign in to both. The lollo pages accept only the lollo's sign-in, never Lettuce's, which agents could catch inside their own container. Anything else on the lollo address gets a 404. When that name is already taken in the zone, `add` picks a numbered one (`-lollo-2` to `-lollo-9`); `lolloctl list` shows each stack's addresses.
 
 ## What runs in each stack
-One stack with every lollo profile on, its networks and volumes, and how they reach each other (`channel-gateway`, the Telegram channel, is left out):
+One stack with every lollo profile on, its networks and volumes, and how they reach each other (`channel-gateway`, the messaging channels, is left out):
 
 ![One stack with every lollo profile on: its containers, networks, volumes and routes](diagrams/lollo-rozzo-overview.svg)
 
@@ -36,7 +36,7 @@ An interactive version, [lollo-rozzo-overview.html](diagrams/lollo-rozzo-overvie
 | `cloudflared` | connects the stack to Cloudflare, outbound only | `cloudflared` (required) |
 | `app-server` | letta-code: the agents, their shell and tools, memory and workspaces | always |
 | `bff` | Lettuce's web app and its server, the only connection to the agents | always |
-| `channel-gateway` | the Telegram channel | `telegram` |
+| `channel-gateway` | the messaging channels: Telegram, Slack, WhatsApp | `telegram`, `slack`, `whatsapp` |
 | `searxng`, `ddg-mcp` | web search and the page reader for the agents | `search` |
 | `google-mcp` | Gmail, Calendar, Tasks and Contacts for the agents | `google` |
 | `landing` | the lollo's landing page | any of `lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-code-server`, `lollo-browser` |
@@ -62,6 +62,8 @@ Paths are in the data directory: `~/lollo-rozzo` for a release install, `data/` 
 | the agents' workspaces | `stacks/<name>/state/workspaces` | yes | `remove --purge` |
 | the tools agents installed | `stacks/<name>/state/tools` | yes, unless `--no-tools` | `remove --purge` |
 | background commands' output, subagent runs' logs (Runs -> subagent runs), agents' temporary files | `stacks/<name>/state/task-logs` | no | Lettuce, a run's folder after 14 days; `remove --purge` |
+| conversations deleted in Lettuce, waiting to be removed | `stacks/<name>/state/purge-queue` | yes | the app-server's next start |
+| a linked WhatsApp device's keys | `stacks/<name>/state/whatsapp-auth` | no | `remove --purge` |
 | Gmail trigger rules | `stacks/<name>/state/lollo` | yes | `remove --purge` |
 | the stack's secrets and Cloudflare ids | `stacks/<name>/stack.env` | yes | `remove --purge` |
 | the installation's settings and cached Cloudflare ids | `config.env` | yes, in every stack's backup | never |

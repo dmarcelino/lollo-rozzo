@@ -127,15 +127,23 @@ With the `lollo-pipelock` and `lollo-news-radar` profiles, every request News Ra
 - **WHEN** a source's host resolves to a private address
 - **THEN** the fetch fails with a reason code and no request reaches that address
 
-### Requirement: Telegram is refused while it cannot use the proxy
-`lolloctl profiles` and `up` SHALL refuse a profile list holding both `telegram` and `lollo-pipelock`, before writing anything, saying that the Telegram channel cannot reach Telegram through pipelock yet and pointing to the tracking issue.
+### Requirement: Messaging channels are refused while they cannot use the proxy
+`lolloctl profiles` and `up` SHALL refuse a profile list holding `lollo-pipelock` and any of `telegram`, `slack` and `whatsapp`, before writing anything, naming every such channel in the list, saying that a messaging channel cannot reach its service through pipelock yet and pointing to the tracking issue.
 
 #### Scenario: Both profiles asked for
 - **WHEN** an operator runs `lolloctl profiles cloudflared,telegram,lollo-pipelock`
 - **THEN** the command fails before writing any list, naming the conflict and the issue
 
+#### Scenario: Slack or WhatsApp asked for
+- **WHEN** an operator runs `lolloctl profiles` with `slack` or `whatsapp` beside `lollo-pipelock`
+- **THEN** the command fails before writing any list, naming that profile
+
+#### Scenario: Several channels asked for
+- **WHEN** an operator runs `lolloctl profiles cloudflared,telegram,whatsapp,lollo-pipelock`
+- **THEN** the message names both `telegram` and `whatsapp`
+
 #### Scenario: Existing stack with both
-- **WHEN** an upgraded stack's list holds both profiles and the operator runs `lolloctl up <name>`
+- **WHEN** an upgraded stack's list holds `lollo-pipelock` and a channel and the operator runs `lolloctl up <name>`
 - **THEN** `up` stops before starting anything, with the same message
 
 ### Requirement: lolloctl check holds the egress topology
@@ -191,7 +199,7 @@ The profile list a new install starts from SHALL contain `lollo-pipelock` and SH
 - **THEN** the command refuses, and says to remove `lollo-pipelock` from `REQUIRED_PROFILES` first
 
 ### Requirement: The default list is Lettuce's suggested list plus the vault and pipelock
-The default profile list SHALL be `cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock`: the list upstream Lettuce suggests in its example environment file, plus `lollo-vault` and `lollo-pipelock`. Every other profile SHALL stay opt-in, and the text beside the default SHALL name `telegram` and `pi` as profiles that cannot run with `lollo-pipelock` yet.
+The default profile list SHALL be `cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock`: the list upstream Lettuce suggests in its example environment file, plus `lollo-vault` and `lollo-pipelock`. Every other profile SHALL stay opt-in, and the text beside the default SHALL name `telegram`, `slack`, `whatsapp` and `pi` as profiles that cannot run with `lollo-pipelock` yet.
 
 #### Scenario: The shipped default
 - **WHEN** an operator reads the default list of a new install
@@ -203,7 +211,7 @@ The default profile list SHALL be `cloudflared,google,search,codex,claude,lollo-
 
 #### Scenario: Profiles that conflict are explained
 - **WHEN** an operator reads the comment beside the default list
-- **THEN** it names `telegram` and `pi`, says they cannot run with `lollo-pipelock` yet, and says to drop `lollo-pipelock` to use them
+- **THEN** it names `telegram`, `slack`, `whatsapp` and `pi`, says they cannot run with `lollo-pipelock` yet, and says to drop `lollo-pipelock` to use them
 
 ### Requirement: Existing installs keep their profile list
 `lolloctl` SHALL NOT add `lollo-pipelock` to an install that already has a `config.env`, to its `REQUIRED_PROFILES`, nor to any stack's own list, on `init`, `up`, `apply` or `upgrade`. A list changes only through `lolloctl profiles`, `add --profiles`, or `apply` after an operator edited `stacks.conf` or `config.env`.
@@ -249,6 +257,10 @@ The warning SHALL NOT change a command's exit status nor stop it, and SHALL NOT 
 #### Scenario: A stack that needs Telegram
 - **WHEN** a stack's profiles are `cloudflared,telegram,google` and the operator runs `lolloctl up <name>`
 - **THEN** the stack starts, and the warning says that Telegram cannot run beside pipelock yet
+
+#### Scenario: A stack that needs Slack or WhatsApp
+- **WHEN** a stack's profiles are `cloudflared,slack,whatsapp,google` and the operator runs `lolloctl status`
+- **THEN** the warning names both `slack` and `whatsapp` as profiles that cannot run beside pipelock yet
 
 ### Requirement: The guides describe pipelock as a record, not a barrier
 Every guide and message that this default or this warning adds or changes SHALL say that pipelock records where agents connect and refuses private addresses, and SHALL NOT say that it stops data from reaching a public site.

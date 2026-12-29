@@ -9,14 +9,14 @@ An interactive version, [doc-tools-architecture.html](../docs/diagrams/doc-tools
 ## Files
 | Path | What it does |
 |---|---|
-| `Dockerfile` | Multi-stage build. OfficeAgent's Linux release for the host's architecture (x64 or arm64, by `TARGETARCH`), pinned by version and one SHA-256 for each; a standalone CPython and a venv installed from `requirements.lock` with `--require-hashes`; the launchers and OfficeAgent's config. A `test` stage runs pytest. The final stage is `FROM scratch` with only the tree at `/opt/lollo-doc-tools`: it is never run, only copied into the tools' volume. |
-| `bin/officeagent` | Launcher for OfficeAgent's MCP server (stdio). Pins .NET's content root to the read-only tree, so an `appsettings.json` in the workspace is never read, and sets the one file-system connection's root to the workspace. |
+| `Dockerfile` | Multi-stage build. OfficeAgent's Linux release for the host's architecture (x64 or arm64, by `TARGETARCH`), pinned by version and one SHA-256 for each; a standalone CPython and a venv installed from `requirements.lock` with `--require-hashes`; ICU's three libraries from Debian 12, for OfficeAgent; the launchers and OfficeAgent's config. A `test` stage runs pytest. The final stage is `FROM scratch` with only the tree at `/opt/lollo-doc-tools`: it is never run, only copied into the tools' volume. |
+| `bin/officeagent` | Launcher for OfficeAgent's MCP server (stdio). Pins .NET's content root to the read-only tree, so an `appsettings.json` in the workspace is never read, gives .NET the tree's own ICU (`icu/`, through `LD_LIBRARY_PATH`: the app-server's image has none), and sets the one file-system connection's root to the workspace. |
 | `bin/pdf-mcp` | Launcher for the PDF server: `python -I -B -m pdf_mcp` with `PDF_WORKSPACE_ROOT` and `GOTENBERG_URL=http://gotenberg:3000`. |
 | `lib/launch.sh` | Sourced by both launchers: the workspace is the `/work/<agent-id>` that `pwd -P` is in (anywhere else, the server refuses to start), `HOME`, caches and `TMPDIR` under `/tmp/lollo-doc-tools`, no core dumps. |
 | `office/config.json` | OfficeAgent's config: one connection, `workspace`, for .docx, .pptx and .xlsx up to 50 MB, tracked changes by default, no inline content. Its root is a placeholder in the read-only tree, so a start without the launcher fails. |
 | `src/pdf_mcp/` | The PDF server (MCP SDK 2.x `MCPServer` over stdio). `paths.py` the workspace jail (each component opened with `O_NOFOLLOW` from a root fd, outputs written to a temp file and renamed, sources never overwritten); `ops.py` the in-process operations (PyMuPDF, pypdf); `gotenberg.py` the client (uploads only, never URLs, no proxy); `server.py` the twelve tools; `config.py` the limits read from the environment; `__main__.py` the entry point. |
 | `pyproject.toml`, `requirements.lock` | The pinned dependencies and the hash-locked list the image installs; the lock's header has the command that regenerates it. |
-| `tests/` | pytest, run in the image's `test` stage (Debian 12, like the app-server). |
+| `tests/` | pytest, run in the image's `test` stage (Debian 12; the app-server is Debian 13, whose newer glibc runs what is built here). |
 
 `doc_tools_tag` (`lib/common.sh`) hashes this directory to tag the image and the volume, leaving out `tests/`, this `README.md` and Python caches: editing these docs does not change the tag, so it neither rebuilds the image nor recreates the app-servers.
 
@@ -92,7 +92,7 @@ Before `sync_doc_tools` starts Gotenberg (`check_gotenberg`): a rendered shared 
 
 ## Build and test
 ```bash
-tests/run-sidecar.sh doc-tools            # the PDF server's tests (pytest in the image's test stage), and the OfficeAgent download's hash check; CI runs it on amd64 and arm64
+tests/run-sidecar.sh doc-tools            # the PDF server's tests (pytest in the image's test stage), the OfficeAgent download's hash check, and OfficeAgent, through its launcher, starting and comparing accented text in an image without ICU; CI runs it on amd64 and arm64
 node --test tests/mcp-servers.test.mjs    # lib/mcp-servers.mjs against temp settings files
 tests/run.sh doc_tools                    # the CLI: tag, image, volume, network, checks
 tests/run.sh gotenberg
@@ -115,7 +115,7 @@ Renovate proposes each new version below and does the hashing and the lock for t
 - **Gotenberg:** the image and its multi-arch index digest in `compose/shared/gotenberg.yml`. Read
   its release notes for removed or renamed flags: an unknown flag stops it from starting.
 
-Then run `tests/run-sidecar.sh doc-tools` and `./lolloctl up all` (what that rebuilds and keeps: [docs/doc-tools.md](../docs/doc-tools.md#after-an-update)). On every Lettuce upgrade, check the dependencies below ([Upstream seams](#upstream-seams): how `letta mcp` starts stdio servers, the `/work/<agent-id>` layout, the app-server's glibc and ICU).
+Then run `tests/run-sidecar.sh doc-tools` and `./lolloctl up all` (what that rebuilds and keeps: [docs/doc-tools.md](../docs/doc-tools.md#after-an-update)). On every Lettuce upgrade, check the dependencies below ([Upstream seams](#upstream-seams): how `letta mcp` starts stdio servers, the `/work/<agent-id>` layout, the app-server's glibc).
 
 `scripts/doc-tools-e2e.sh` measured the figures in [Resource use](../docs/doc-tools.md#resource-use). Run it again after changing `doc-tools/` or the Gotenberg pin; it uses throwaway containers only.
 
@@ -125,4 +125,4 @@ Listed in [CONTRIBUTING.md](../CONTRIBUTING.md#upstream-seams), under `doc-tools
 - the shared MCP list's file, `/root/.letta/mcp-home/.letta/settings.json`, and its shape, which `lib/mcp-servers.mjs` refuses to touch when it changes;
 - the `mcp-servers` skill wrapper, `/root/.letta/skills/mcp-servers/scripts/mcp.sh`, whose description the BFF renders only on a Settings -> MCP save or a connect;
 - workspaces at `/work/<agent-id>`;
-- an app-server image where `/opt/lollo-doc-tools` is free, with glibc >= 2.28 and system ICU (OfficeAgent), and a `/tmp` that allows exec.
+- an app-server image where `/opt/lollo-doc-tools` is free, with glibc >= 2.28, and a `/tmp` that allows exec. It needs no ICU of the image's: Lettuce's lost it with Debian 13, so the tree ships its own. Don't turn .NET's culture data off instead (`DOTNET_SYSTEM_GLOBALIZATION_INVARIANT`): formulas then compare accented text by code point, and `"é"<"f"` is silently false.

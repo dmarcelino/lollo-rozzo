@@ -93,7 +93,7 @@ Run them before changing this directory; a change to `lollo-common/` runs the su
 
 ## Upstream seams
 These are the Lettuce behaviours News Radar depends on (all of them are listed in [CONTRIBUTING.md](../CONTRIBUTING.md#upstream-seams)):
-- Through the executor: `letta cron add --once` with its flags and JSON output, `letta agents list`, as for Gmail triggers ([landing/executor/README.md](../landing/executor/README.md)); and `--conversation=<id>`, to report into one conversation.
+- Through the executor: `letta cron add --once` with its flags and JSON output, `letta agents list`, as for Gmail triggers ([landing/executor/README.md](../landing/executor/README.md)); and `--conversation=<id>`, to report into one conversation, which the executor refuses when that conversation is deleted, gone or another agent's (letta-code's store and Lettuce's purge queue).
 - letta-code giving the agent's shell its conversation id as `$LETTA_CONVERSATION_ID`: the skill tells agents to pass it as `set_up_in`. Without it, a monitor reports in a new conversation each time and says so.
 - The shared MCP list accepting an `http` entry of `name`, `transport` and `url`, as for the vault; the 120 s Lettuce's MCP bridge gives a tool call (`source_test` and `source_inspect` stay well inside it).
 - The `mcp-servers` skill's wrapper, named in the `news-radar-sources` skill.

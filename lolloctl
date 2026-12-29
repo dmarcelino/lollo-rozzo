@@ -1832,13 +1832,14 @@ readonly EGRESS_WARN_PROFILES=(lollo-gmail-triggers lollo-news-radar lollo-vault
 # recorded and the host's network is reachable; reads stack.env only, no Docker
 # call. Only reports, never stops a command, and is not a check_stack rule.
 egress_summary() {
-  local name=$1 profiles p
+  local name=$1 profiles p channels
   profiles=$(env_get "$(stack_env "$name")" COMPOSE_PROFILES)
   if ! has_profile "$profiles" lollo-pipelock; then
+    channels=$(channel_profiles "$profiles")
     for p in "${EGRESS_WARN_PROFILES[@]}"; do
       has_profile "$profiles" "$p" || continue
-      if has_profile "$profiles" telegram; then
-        warn "$name: agents' connections are not recorded and the host's network is reachable (no lollo-pipelock); the telegram profile cannot run beside lollo-pipelock yet ($EGRESS_GAPS_ISSUE), so turning it on means dropping telegram with lolloctl profiles (docs/egress-firewall.md)"
+      if [[ -n $channels ]]; then
+        warn "$name: agents' connections are not recorded and the host's network is reachable (no lollo-pipelock); the $channels cannot run beside lollo-pipelock yet ($EGRESS_GAPS_ISSUE), so turning it on means dropping the $channels with lolloctl profiles (docs/egress-firewall.md)"
       else
         warn "$name: agents' connections are not recorded and the host's network is reachable (no lollo-pipelock); turn it on for every stack with: lolloctl profiles $profiles,lollo-pipelock (docs/egress-firewall.md)"
       fi
@@ -3272,7 +3273,11 @@ backup_stack() {
   done
   # state/task-logs is the app-server's TMPDIR (Lettuce v0.50.2): background commands' output, which
   # holds vault-wait's answers, and the agents' temporary files; Lettuce keeps it 14 days for its Runs pane.
-  excludes=(state/letta-home/mod-cache state/letta-home/claude/paste-cache state/letta-home/claude/backups state/task-logs)
+  # state/whatsapp-auth is a linked WhatsApp device's keys (Lettuce v0.62.0), which are the person's
+  # account: after a restore they link the device again. state/purge-queue stays in, so a conversation
+  # deleted before the backup is still removed when the restored stack starts.
+  excludes=(state/letta-home/mod-cache state/letta-home/claude/paste-cache state/letta-home/claude/backups state/task-logs
+    state/whatsapp-auth)
   # The BFF rewrites upstream's skills on every connect.
   for s in "$(upstream_dir)"/docker/agent-skills/*/; do
     if [[ -d $s ]]; then
@@ -3498,6 +3503,16 @@ prepare "$@"
 # first writes an empty mode-0 file in their place, which the virtiofs share of
 # Colima refuses to open, even to root. restore refused names outside DST.
 if [ "$mode" = tar ]; then tar -xzpPf "$src" --numeric-owner -C "$dst" ${keep_tools:+--exclude=./state/tools} $members; fi
+# A removal queued before its conversation was made is for an earlier one that had the same id
+# (Lettuce v0.68.2 queues a removal again once it is done), and the app-server would erase this one.
+for marker in "$dst"/state/purge-queue/*.req; do
+  conv=${marker##*/}
+  conv=$dst/state/letta-data/local-backend/conversations/${conv%.req}/conversation.json
+  if [ ! -f "$marker" ] || [ ! -f "$conv" ]; then continue; fi
+  made=$(sed -n "s/^  \"created_at\": \"\([^\"]*\)\".*/\1/p" "$conv" | head -n 1)
+  [ -n "$made" ] && made=$(date -d "$made" +%s) || continue
+  if [ "$made" -ge "$(stat -c %Y "$marker")" ]; then rm -f "$marker"; fi
+done
 finish "$@"'
 
 # has_entry ENTRIES ENTRY -> success when ENTRY is one of the lines of ENTRIES

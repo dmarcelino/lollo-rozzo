@@ -11,9 +11,10 @@
 # run in that Node image, unless pytest arguments narrow the run. For
 # code-server (the gate), the editor image's own tests also run, unless pytest
 # arguments narrow the run; its first build downloads code-server. For
-# doc-tools, the `office` stage is built too, unless pytest arguments narrow the
-# run: it downloads OfficeAgent for this host's architecture and checks it
-# against OFFICEAGENT_SHA256_AMD64 or OFFICEAGENT_SHA256_ARM64. For browser, the
+# doc-tools, the whole tree is built too, unless pytest arguments narrow the
+# run: that downloads OfficeAgent for this host's architecture and checks it
+# against OFFICEAGENT_SHA256_AMD64 or OFFICEAGENT_SHA256_ARM64, and its launcher
+# must then start, and compare accented text rightly, in an image without ICU. For browser, the
 # pytest image is the service's (browser/service/), and the engine's own script,
 # browser/engine/tests/run.sh, also runs, unless pytest arguments narrow the run;
 # it needs Docker on Linux with unprivileged user namespaces (browser/README.md).
@@ -58,7 +59,30 @@ if [[ $dir == code-server && $# -eq 0 ]]; then
 fi
 
 if [[ $dir == doc-tools && $# -eq 0 ]]; then
-  docker build -q --target office --build-context "lollo-common=$ROOT/lollo-common" "$ROOT/doc-tools" >/dev/null
+  docker build -q --target assemble --build-context "lollo-common=$ROOT/lollo-common" -t lollo-doc-tools:assemble "$ROOT/doc-tools" >/dev/null
+  # OfficeAgent through its launcher, in an image without ICU of its own like the
+  # app-server's: .NET exits at start without it, and with its culture data off
+  # "é"<"f" is false. Stdin stays open until the second reply, since it stops at
+  # the end of its input.
+  # shellcheck disable=SC2016 # expanded by sh in the container
+  reply=$(docker run --rm -i --network none -w /work/agent-test lollo-doc-tools:assemble sh -c '
+      if find / -xdev -path /opt/lollo-doc-tools -prune -o -name "libicuuc*" -print | grep -q .; then
+        echo "the test image has ICU" >&2; exit 1
+      fi
+      : >/tmp/reply
+      { cat; i=0; until grep -q "\"id\":2" /tmp/reply || [ $i -ge 60 ]; do sleep 1; i=$((i + 1)); done; } |
+        timeout 90 /opt/lollo-doc-tools/bin/officeagent >/tmp/reply
+      cat /tmp/reply' <<'EOF'
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_document","arguments":{"connectionId":"workspace","name":"t.xlsx","planJson":"[{\"op\":\"setCell\",\"target\":{\"sheetId\":1,\"address\":\"A1\"},\"formula\":\"IF(\\\"é\\\"<\\\"f\\\",\\\"in order\\\",\\\"out of order\\\")\"}]"}}}
+EOF
+  ) || true
+  if ! grep -q '"serverInfo"' <<<"$reply" || ! grep -qE 'value[^,]{1,40}in order' <<<"$reply"; then
+    echo "OfficeAgent did not start, or compared accented text wrongly, without the image's ICU: ${reply:-no reply}" >&2
+    exit 1
+  fi
+  echo "OfficeAgent starts and sorts accented text without the image's ICU"
 fi
 
 if [[ $dir == browser && $# -eq 0 ]]; then
