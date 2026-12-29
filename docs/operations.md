@@ -13,6 +13,7 @@ lolloctl compose alfred ps    # any docker compose command for one stack
 
 - Use `restart`, never `compose <name> restart app-server`. The BFF shares the app-server's network namespace and dies when the app-server is recreated on its own. `up` and `restart` always act on the whole stack. (`mcp` restarts the BFF alone, which is safe: the app-server keeps its namespace.)
 - **A conversation deleted in Lettuce leaves the disk at the next `lolloctl restart`.** It disappears from every device at once, but its transcript stays under `state/` until the app-server starts again (a reboot counts too). Its id can then go to a new conversation.
+- **With Lettuce v0.68.2, ask people to archive conversations rather than delete them.** Lettuce can queue a removal again after it was done. If the deleted conversation was the stack's newest, the next new one gets its id, and the restart after that erases the new one for good, unless a backup has it. Archiving removes nothing and is not affected.
 - After a host reboot, Docker brings the stacks back by itself (`restart: unless-stopped`).
 - `up` is offline: no Cloudflare call, no DNS lookup.
 - `status`, `up`, `skills` and `backup` print one line from the runtime audit per stack; it only reports. `lolloctl audit <name>` shows the findings ([Security notes](#security-notes)).
@@ -208,6 +209,8 @@ lolloctl upgrade vX.Y.Z-letta_A.B.C     # download it, record in config.env, upd
 ```
 Lettuce's tags are on its GitHub releases page. `init` and `upgrade` also look up whether Lettuce publishes its images for this host (it does for `amd64`): if so the stacks pull them, else they are built here, which takes longer. When the registry cannot be reached, they stop and change nothing; run them again.
 Back up first (below), and read upstream's CHANGELOG.md.
+
+An upgrade can bring a new version of the system's Python: v0.68.2 went from 3.11 to 3.13. A virtual environment an agent made with it (`python3 -m venv`) then finds none of its packages; ask the agent to make it again. Tools under `/opt/agent-tools` (npm, `uv tool`) are not affected.
 
 Since Lettuce v0.51.4, Settings -> About says when a newer Lettuce release is out (the BFF asks GitHub, through pipelock with `lollo-pipelock`, when About opens), and names upstream's `scripts/update.sh` for the upgrade. On a lollo-rozzo host, ignore that script: wait for a lollo-rozzo release that was tested with the new tag and run `self-upgrade`, or use `upgrade` above. Its switch turns the check off for that stack.
 
