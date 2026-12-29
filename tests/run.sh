@@ -7618,6 +7618,40 @@ test_restore_script_brings_back_what_backup_copied() {
     fail "tar: the archive's tools came in: $(cd "$dst" && find .)"
 }
 
+# A conversation's removal, queued after it was made, comes back with it. One queued before (Lettuce
+# queues a removal again once it is done, and a new conversation can get that id) does not.
+test_restore_script_drops_removals_older_than_their_conversation() {
+  command -v rsync >/dev/null || return 0
+  a_snapshot
+  ctl restore alfred "$S" --yes
+  ok_rc
+  local script src=$T/src me mode dst id
+  script=$(cat "$T/run-script")
+  me="$(id -u):$(id -g)"
+  mkdir -p "$src/state/purge-queue"
+  for id in deleted reused undated gone; do
+    [[ $id == gone ]] || mkdir -p "$src/state/letta-data/local-backend/conversations/$id"
+    touch -d 2026-10-18T03:00:00Z "$src/state/purge-queue/$id.req"
+  done
+  printf '{\n  "id": "local-conv-1",\n  "created_at": "2026-10-18T02:00:00.000Z",\n  "summary": null\n}\n' \
+    >"$src/state/letta-data/local-backend/conversations/deleted/conversation.json"
+  printf '{\n  "id": "local-conv-2",\n  "created_at": "2026-10-18T04:00:00.000Z",\n  "summary": null\n}\n' \
+    >"$src/state/letta-data/local-backend/conversations/reused/conversation.json"
+  printf 'not json\n' >"$src/state/letta-data/local-backend/conversations/undated/conversation.json"
+  tar -C "$src" -czf "$T/q.tar.gz" .
+  for mode in rsync tar; do
+    dst=$T/queue-$mode
+    mkdir -p "$dst/state"
+    if [[ $mode == rsync ]]; then
+      sh -c "$script" sh rsync "$src" "$dst" "" state "$me" "$me" 700
+    else
+      sh -c "$script" sh tar "$T/q.tar.gz" "$dst" "" state "$me" "$me" 700
+    fi
+    eq "$(cd "$dst/state/purge-queue" && printf '%s\n' * | LC_ALL=C sort | paste -sd' ')" "deleted.req gone.req undated.req"
+    [[ -f $dst/state/letta-data/local-backend/conversations/reused/conversation.json ]] || fail "$mode: the conversation is gone"
+  done
+}
+
 # ── document tools ───────────────────────────────────────────────────────────
 # docs_tree -> the test copy has a doc-tools/ to hash (setup copies only the CLI)
 docs_tree() {

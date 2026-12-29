@@ -3503,6 +3503,16 @@ prepare "$@"
 # first writes an empty mode-0 file in their place, which the virtiofs share of
 # Colima refuses to open, even to root. restore refused names outside DST.
 if [ "$mode" = tar ]; then tar -xzpPf "$src" --numeric-owner -C "$dst" ${keep_tools:+--exclude=./state/tools} $members; fi
+# A removal queued before its conversation was made is for an earlier one that had the same id
+# (Lettuce v0.68.2 queues a removal again once it is done), and the app-server would erase this one.
+for marker in "$dst"/state/purge-queue/*.req; do
+  conv=${marker##*/}
+  conv=$dst/state/letta-data/local-backend/conversations/${conv%.req}/conversation.json
+  if [ ! -f "$marker" ] || [ ! -f "$conv" ]; then continue; fi
+  made=$(sed -n "s/^  \"created_at\": \"\([^\"]*\)\".*/\1/p" "$conv" | head -n 1)
+  [ -n "$made" ] && made=$(date -d "$made" +%s) || continue
+  if [ "$made" -ge "$(stat -c %Y "$marker")" ]; then rm -f "$marker"; fi
+done
 finish "$@"'
 
 # has_entry ENTRIES ENTRY -> success when ENTRY is one of the lines of ENTRIES
