@@ -115,7 +115,7 @@ node --test tests/check-doc-links.test.mjs # the link checker against temp Markd
 node scripts/check-doc-links.mjs       # every relative link and anchor resolves; every folder README has its agents' pointer
 npx --yes --package "renovate@$(sed -n 's/^ *RENOVATE_VERSION: //p' .github/workflows/renovate.yml)" renovate-config-validator --strict  # .github/renovate.json5 (Node 24)
 tests/run-sidecar.sh landing            # the landing page and its executor API (pytest), plus the lollo executor's tests (node --test in `tests/run-sidecar.sh`'s `NODE_IMAGE`) when no args are given
-tests/run-sidecar.sh doc-tools         # the PDF MCP's tests (pytest in the doc-tools image's `test` stage, Debian 12 like the app-server), plus the OfficeAgent download's hash check when no args are given
+tests/run-sidecar.sh doc-tools         # the PDF MCP's tests (pytest in the doc-tools image's `test` stage), plus the OfficeAgent download's hash check and its launcher working in an image without ICU when no args are given
 tests/run-sidecar.sh browser           # the browser's service (pytest in its image's `test` stage), plus the engine's own cases (browser/engine/tests/run.sh: sandbox, policies, refusals; needs Docker on Linux with unprivileged user namespaces) when no args are given
 tests/run-sidecar.sh notifications   # the notifications service (pytest in its image's `test` stage), plus its service worker's tests (node --test in `tests/run-sidecar.sh`'s `NODE_IMAGE`) when no args are given
 tests/run-sidecar.sh mail-screen     # the mail screen (pytest in its image's `test` stage: extraction, fixed checks, the judge against a mock endpoint, levels, routes, logs)
