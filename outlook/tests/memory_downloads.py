@@ -46,6 +46,7 @@ def serve(port: int) -> None:
     from lollo_outlook.app import create_app
     from lollo_outlook.config import Settings
     from lollo_outlook.service import Service
+    from lollo_outlook.teams_pace import TeamsPace
 
     from . import planner, teams
     from .conftest import EMAIL, ORIGIN, OUTLOOK_SECRET, FakeOutlook, session
@@ -94,8 +95,11 @@ def serve(port: int) -> None:
     def graph(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, stream=Large(large)) if "/messages" in str(request.url) else chats._handle(request)
 
+    # Without the waits of the real pace, so that the answers are held at the same time.
+    clock = teams.Clock()
     service = Service(
         settings,
+        teams_pace=TeamsPace(clock, clock.sleep),
         teams_http=httpx.AsyncClient(transport=httpx.MockTransport(graph)),
         planner_http=httpx.AsyncClient(transport=httpx.MockTransport(planned)),
         http=httpx.AsyncClient(transport=FakeOutlook().transport()),

@@ -30,7 +30,8 @@ from typing import Any
 from lollo_common.text import one_line
 
 from .levels import Policy, is_chat_id
-from .teams_client import NAMES_AT_ONCE, NotThere, SlowDown, TeamsClient, TeamsError, is_user_id, together
+from .teams_client import NAMES_AT_ONCE, NotThere, TeamsClient, is_user_id, together
+from .teams_pace import SlowDown, TeamsError
 from .tokens import SessionStore
 
 log = logging.getLogger("lollo_outlook.teams")

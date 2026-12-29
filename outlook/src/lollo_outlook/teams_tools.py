@@ -31,8 +31,9 @@ from .paging import Page, answer_size
 from .service import Service
 from .sharepoint_tools import Refused as BadQuery
 from .sharepoint_tools import check_query
-from .teams_client import NotThere, TeamsError, together
+from .teams_client import NotThere, together
 from .teams_messages import Message
+from .teams_pace import TeamsError
 from .teams_rules import Chat, Refused
 from .teams_search import Hit, Search, next_page
 from .tokens import LostAccess
@@ -45,6 +46,7 @@ LEFT_OUT = (
     "Chats the user keeps private, chats with anyone from outside the organization (many meeting chats) that the user "
     "has not allowed on the Outlook page, and channels are left out, without saying so. "
 )
+WAIT = "When an answer says to try again in some seconds, wait that long: until then Microsoft is asked nothing. "
 MORE = "more is true when there is a further page: call again with the cursor returned, alone. "
 CURSOR_REFUSED = "this cursor is not known or no longer valid; start again without it"
 DATE = "an ISO 8601 date or date-time in UTC, such as 2026-12-01 or 2026-12-01T09:00:00Z"
@@ -63,6 +65,8 @@ CHAT_PAGES = 6
 MESSAGE_PAGES = 4
 SEARCH_PAGES = 8
 SEARCH_SECONDS = 30.0
+# How many matches of a search are fetched at once.
+MATCHES_AT_ONCE = 4
 # What is left of a tool's time to answer, once a search is stopped in the middle of a page.
 ANSWER_SECONDS = 5.0
 
@@ -103,6 +107,11 @@ def _when(message: Message) -> datetime | None:
 
 def _stamp(moment: datetime) -> str:
     return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _time_left(started: float) -> asyncio.Timeout:
+    """Ends what is under way early enough for a call that began at `started` to still answer."""
+    return asyncio.timeout(max(0.0, started + TEAMS_TOOL_SECONDS - ANSWER_SECONDS - time.monotonic()))
 
 
 def _words(value: Any) -> tuple[str, ...]:
@@ -187,10 +196,12 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
         description="List the user's Teams chats (one-to-one, group and meeting), the latest activity first: id, kind, "
         "name (the topic, or who is in it) and the time of the last message, never its text. words: only chats whose "
         f"topic or members' names hold all these words. limit: {DEFAULT_CHATS} when left out, <= {MAX_CHATS}. "
-        + MORE + LEFT_OUT + UNTRUSTED,
+        + MORE + WAIT + LEFT_OUT + UNTRUSTED,
         annotations=ToolAnnotations(title="List Teams chats", **reads),
     )  # fmt: skip
     async def teams_list_chats(words: str | None = None, limit: int | None = None, cursor: str | None = None) -> dict[str, Any]:
+        started = time.monotonic()  # waiting for a turn counts too
+
         async def work(me: str) -> dict[str, Any]:
             if cursor:
                 page = resume(cursor, "teams_list_chats")
@@ -204,9 +215,24 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
                 following = keep("teams_list_chats", {**call, "seen": tuple(seen)}, link, start)
                 return {"chats": found, **out, "more": True, "cursor": following}
 
+            def stopped(why: str = "") -> dict[str, Any]:
+                said = f"The list stopped before it had looked through all chats.{why} Go on with the cursor."
+                return ended({"incomplete": said}, link, start)
+
             for _ in range(CHAT_PAGES):
-                rows, following = await client.chats(link)
-                for at, chat in enumerate(await rules.allowed(rows[start:]), start):
+                try:
+                    async with _time_left(started) as left:
+                        rows, following = await client.chats(link)
+                        allowed = await rules.allowed(rows[start:])
+                except TeamsError as error:
+                    if not found:
+                        raise
+                    return stopped(f" {str(error).rstrip('.')}.")
+                except TimeoutError:
+                    if not left.expired():
+                        raise
+                    return stopped()  # what was learned of the chats and people so far is kept for the next call
+                for at, chat in enumerate(allowed, start):
                     if chat is None or chat.id in seen or not _matches(chat, call["words"]):
                         continue
                     row = {"id": chat.id, "kind": chat.kind, "name": _name(chat, me), "lastMessage": chat.last or None}
@@ -234,7 +260,7 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
         "edited or deleted. leftOut names what came with a message and is not given, such as a forwarded message, a "
         "card or a picture. chat: an id from teams_list_chats or teams_search_chats. before: only messages before "
         f"{DATE}. limit: {MAX_MESSAGES} when left out and at most. Reading marks nothing as read. "
-        + MORE + LEFT_OUT + UNTRUSTED,
+        + MORE + WAIT + LEFT_OUT + UNTRUSTED,
         annotations=ToolAnnotations(title="Read a Teams chat", **reads),
     )  # fmt: skip
     async def teams_read_chat(
@@ -299,7 +325,8 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
         "text, as teams_read_chat does. query: the words; quotes for an exact phrase, OR and NOT work. chat: only in "
         "this one, by its id. person: only from this person, by name. since, before: only messages in this time, each "
         f"{DATE}. limit: {DEFAULT_RESULTS} when left out, <= {MAX_RESULTS}. When incomplete is there, not everything "
-        "was looked through: finding nothing then does not mean there is nothing. " + MORE + OLD + " " + LEFT_OUT + UNTRUSTED,
+        "was looked through: finding nothing then does not mean there is nothing. A search takes a while, since Teams is asked "
+        "slowly on purpose. Narrow it with chat, since or before, and run one search at a time. " + MORE + WAIT + OLD + " " + LEFT_OUT + UNTRUSTED,
         annotations=ToolAnnotations(title="Search Teams chats", **reads),
     )
     async def teams_search_chats(
@@ -331,40 +358,46 @@ def add_teams_tools(server: MCPServer, service: Service) -> None:
                 if turn and time.monotonic() - started > SEARCH_SECONDS:
                     at, stopped = start, True
                     break
+                following = next_page(start)
                 try:
-                    async with asyncio.timeout(max(0.0, started + TEAMS_TOOL_SECONDS - ANSWER_SECONDS - time.monotonic())) as left:
-                        try:
-                            rows = await service.teams_search.find(call["sent"], call["query"], start, call["search"])
-                        except TeamsError as error:
-                            if not found:
-                                raise
-                            at, stopped, trouble = start, True, f" {str(error).rstrip('.')}."
-                            break
-                        hits, more, whole = rows.hits, rows.more, rows.whole
+                    async with _time_left(started) as left:
+                        service.teams_pace.check()  # a search needs Graph too, for its matches
+                        rows = await service.teams_search.find(call["sent"], call["query"], start, call["search"])
                         # An empty page is asked for again with the cursor, unless the results were
                         # made again: then this row may be gone for good, and the search goes on after it.
-                        if not whole and not hits and not call["search"].remade:
+                        if not rows.whole and not rows.hits and not call["search"].remade:
                             at, stopped = start, True
                             break
-                        gap = gap or (more and not whole)
-                        results = await together(*(_result(hit, call, chats, me) for hit in hits))
+                        gap = gap or (rows.more and not rows.whole)
+                        hits = rows.hits
+                        # A few at a time, up to one more than is asked for: `more` is said only
+                        # for a match the agent can have. `start` is the row the next ones begin at.
+                        while hits and at is None:
+                            group = hits[: min(MATCHES_AT_ONCE, call["limit"] - len(found) + 1)]
+                            results = await together(*(_result(hit, call, chats, me) for hit in group))
+                            for row, (hit, result) in enumerate(zip(group, results, strict=True), start):
+                                if result is None or (key := (hit.chat.lower(), hit.message)) in seen:
+                                    continue
+                                size += answer_size(result)
+                                if len(found) == call["limit"] or (found and size > MAX_ANSWER_CHARS):
+                                    at = row
+                                    break
+                                seen.add(key)
+                                found.append(result)
+                            hits, start = hits[len(group) :], start + len(group)
+                except TeamsError as error:
+                    if not found:
+                        raise
+                    at, stopped, trouble = start, True, f" {str(error).rstrip('.')}."
+                    break
                 except TimeoutError:
                     if not left.expired():
                         raise
                     at, stopped = start, True
                     break
-                for row, (hit, result) in enumerate(zip(hits, results, strict=True), start):
-                    if result is None or (key := (hit.chat.lower(), hit.message)) in seen:
-                        continue
-                    size += answer_size(result)
-                    if len(found) == call["limit"] or (found and size > MAX_ANSWER_CHARS):
-                        at = row
-                        break
-                    seen.add(key)
-                    found.append(result)
-                if at is not None or not more:
+                if at is not None or not rows.more:
                     break
-                start = next_page(start)
+                start = following
             else:
                 at, stopped = start, True
             out: dict[str, Any] = {"results": found, "period": _period(call), "more": at is not None}

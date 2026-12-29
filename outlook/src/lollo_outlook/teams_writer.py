@@ -11,7 +11,8 @@ The bodies are built here too. A message holds the HTML teams_format.py made and
 mention, attachment, importance or subject. The mark names the connected account and a time. One
 method sends (`_send`), with the token and the renewal of teams_client.py and in the same way:
 straight to Graph over HTTPS, no proxy, no redirect followed, no cookie. Whether agents may write
-is asked (`allowed`) right before each request, with nothing awaited in between.
+is asked (`allowed`) right before each request, once it has its turn (teams_pace.py), with nothing
+awaited in between. During a pause Graph asked for nothing is sent, and nothing is sent later.
 
 | Answer to a message    | Meaning                                                     |
 |------------------------|-------------------------------------------------------------|
@@ -39,12 +40,15 @@ import httpx
 from .config import TEAMS_HTTP_SECONDS, TEAMS_REST_SECONDS
 from .graph_session import GraphAccess
 from .signinhosts import GRAPH_HOST
-from .teams_client import ROOT, Expired, TeamsClient, TeamsError, wait
+from .teams_client import ROOT, Expired, TeamsClient
+from .teams_pace import GRAPH, SlowDown, TeamsError, TeamsPace, wait
 from .tokens import LostAccess, SessionStore
 
 log = logging.getLogger("lollo_outlook.teams")
 
 OWN_CHAT = f"https://{GRAPH_HOST}{ROOT}/chats/48:notes"
+# What the pace counts both as.
+OWN = "chats/48:notes"
 MESSAGES = f"{OWN_CHAT}/messages"
 UNREAD = f"{OWN_CHAT}/markChatUnreadForUser"
 # Far more than Graph gives back for one message.
@@ -74,10 +78,18 @@ class Progress:
 
 
 class TeamsWriter:
-    def __init__(self, client: TeamsClient, store: SessionStore, access: GraphAccess, http: httpx.AsyncClient | None = None):
+    def __init__(
+        self,
+        client: TeamsClient,
+        store: SessionStore,
+        access: GraphAccess,
+        pace: TeamsPace,
+        http: httpx.AsyncClient | None = None,
+    ):
         self._client = client
         self._store = store
         self._access = access
+        self._pace = pace
         self._http = http or httpx.AsyncClient(trust_env=False, follow_redirects=False)
         # A token that Graph refused for a message just after the renewal that brought it, and
         # until when no message is tried with it: each would renew again. Reading isn't held up.
@@ -94,6 +106,7 @@ class TeamsWriter:
 
         async def once(connection: int, token: str) -> tuple[int, str, str]:
             nonlocal used
+            await self._pace.turn(GRAPH, OWN)
             self._check(connection, allowed)
             if token == self._useless and time.monotonic() < self._rests_until:
                 raise NotSent(REFUSED_AGAIN)
@@ -105,12 +118,15 @@ class TeamsWriter:
         except Expired:
             self._useless, self._rests_until = used, time.monotonic() + TEAMS_REST_SECONDS
             raise NotSent(REFUSED_AGAIN) from None
+        except SlowDown as error:
+            raise NotSent(str(error)) from None
         log.info("a message was sent to the person in Teams")
         if not read_until:
             return
         try:
+            await self._pace.turn(GRAPH, OWN)
             self._check(connection, allowed)
-        except Exception as error:  # the person changed something meanwhile: the message stays sent
+        except Exception as error:  # a pause, or the person changed something: the message stays sent
             log.info("the chat was not marked unread: %s", type(error).__name__)
             return
         progress.marked = await self._mark(read_until, token)
@@ -169,6 +185,8 @@ class TeamsWriter:
         request = httpx.Request("POST", url, headers=headers, content=json.dumps(body).encode(), extensions={"timeout": timeout})
         response = await self._http.send(request, stream=True, follow_redirects=False)
         try:
+            if response.status_code in (429, 503):
+                self._pace.pause(GRAPH, response.headers.get("retry-after", ""))
             yield response
         finally:
             await response.aclose()

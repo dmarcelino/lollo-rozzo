@@ -152,6 +152,8 @@ An agent isn't told that a chat was left out: a private chat looks to it like on
 #### Finding messages
 An agent can list chats by a topic or a name, read one chat back from any date, and search all of them by words, by person and between two dates. The search is Microsoft's own, so it may not hold every old message. The agent is told which period was searched and when a search stopped early, and can read an old chat by its date instead. Searches may show in your own search history at Microsoft; this was not checked. A message over 12,000 characters is shortened, and the agent is told.
 
+The service asks Microsoft slowly on purpose, at most once a second for one chat, so ten matches from the same chat take about ten seconds. When Microsoft still asks it to slow down, agents can't use Teams, or only not search it, until that wait is over, and are told how long it is. Your list of chats on the Outlook page can then say so too.
+
 The link of a file in a chat opens only if its site is one you listed under [SharePoint](#sharepoint).
 
 #### Messages to you

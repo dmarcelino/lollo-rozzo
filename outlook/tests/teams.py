@@ -5,6 +5,7 @@ method, host, scheme or path, or a write but a message to the person's own chat 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -60,6 +61,21 @@ def chat_id(name: str) -> str:
 
 def stamp(when: datetime) -> str:
     return when.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+class Clock:
+    """A clock for TeamsPace that only waiting moves on, so that no test waits for the pace."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        until = self.now + seconds
+        await asyncio.sleep(0)
+        self.now = max(self.now, until)
 
 
 class FakeTeams:

@@ -6,8 +6,17 @@ import logging
 import httpx
 import pytest
 
-from lollo_outlook.teams_client import SlowDown
-from lollo_outlook.teams_rules import MEMBERS_SECONDS, NAMES_SECONDS, OUTSIDE, PRIVATE, REFUSED, UNKNOWN, ChatRules, Refused
+from lollo_outlook.teams_pace import SlowDown
+from lollo_outlook.teams_rules import (
+    MEMBERS_SECONDS,
+    NAMES_SECONDS,
+    OUTSIDE,
+    PRIVATE,
+    REFUSED,
+    UNKNOWN,
+    ChatRules,
+    Refused,
+)
 
 from .teams import ADDED, ALFRED, CUSTOMER, GUEST, HAL, LUCIUS, TID, chat_id, keep_private, let_in, person, turn_on
 
@@ -266,7 +275,7 @@ async def test_a_request_to_slow_down_ends_the_call(service, rules, fake_teams):
         await listed(service, rules)
 
 
-async def test_names_that_came_before_a_wait_are_kept(service, rules, fake_teams):
+async def test_names_that_came_before_a_wait_are_kept(service, rules, fake_teams, teams_clock):
     people = [person(number) for number in range(100, 190)]
     for who in people:
         fake_teams.people[who] = {"name": "Someone", "tid": TID, "upn": "someone@example.com", "roles": []}
@@ -285,6 +294,7 @@ async def test_names_that_came_before_a_wait_are_kept(service, rules, fake_teams
     with pytest.raises(SlowDown):
         await listed(service, rules)
     first, wait = len(asked), False
+    teams_clock.now += 30
     assert None not in await listed(service, rules)
     assert len(asked) - first <= 7 - 4, "the four that were answered are not asked again"
 

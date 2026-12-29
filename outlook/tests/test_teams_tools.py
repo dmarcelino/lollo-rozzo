@@ -614,13 +614,14 @@ def test_a_page_that_stays_empty_is_not_taken_as_the_end(tools, fake_teams, cut)
 
 @pytest.mark.parametrize("refusal", [httpx.Response(429, headers={"retry-after": "40"}), httpx.Response(500)])
 @pytest.mark.parametrize("first", [[(0, False)], []])
-def test_a_page_that_fails_keeps_what_was_found(tools, fake_teams, cut, refusal, first):
+def test_a_page_that_fails_keeps_what_was_found(tools, fake_teams, cut, refusal, first, teams_clock):
     del fake_teams.hits[8:25]
     fake_teams.hits[8:8] = [{}] * 17  # they name no message
     cut[:] = [None, *first, refusal]
     got = tools("search_chats", query="plan")
     assert len(got["results"]) == 8 and got["more"] is True
     assert "stopped before" in got["incomplete"] and ("40" if refusal.status_code == 429 else "HTTP 500") in got["incomplete"]
+    teams_clock.now += 40
     got = tools("search_chats", cursor=got["cursor"])
     assert len(got["results"]) == 5 and "incomplete" not in got
     # With nothing found, it is an error as before.
@@ -704,6 +705,107 @@ def test_the_answer_says_which_period_and_how_to_look_at_an_older_one(tools, fak
     assert "teams_read_chat" in got["reach"] and "may not hold every old message" in got["reach"]
 
 
+# ── asking for no more than is needed ────────────────────────────────────────
+
+
+def fetched(fake_teams):
+    return [url.rpartition("/")[2] for url in fake_teams.asked("/messages/")]
+
+
+def test_a_search_fetches_one_match_more_than_it_gives(tools, fake_teams):
+    chat = fake_teams.chat("budget", HAL)
+    wanted = [fake_teams.say(chat, HAL, "plan", number) for number in range(40)]
+    for message in wanted:
+        fake_teams.hit(chat, message)
+    first = tools("search_chats", query="plan")
+    assert [row["id"] for row in first["results"]] == wanted[:10] and first["more"] is True and "incomplete" not in first
+    assert sorted(fetched(fake_teams)) == sorted(wanted[:11])
+    second = tools("search_chats", cursor=first["cursor"])
+    assert [row["id"] for row in second["results"]] == wanted[10:20]
+    assert len(fetched(fake_teams)) == 22
+
+
+def test_more_never_tells_of_a_match_an_agent_can_not_have(tools, fake_teams):
+    chat = fake_teams.chat("budget", HAL)
+    fake_teams.hit(chat, fake_teams.say(chat, HAL, "plan"))
+    alone = tools("search_chats", query="plan", limit=1)
+    assert alone["more"] is False
+    hidden = fake_teams.chat("customer", CUSTOMER)
+    for number in range(30):
+        fake_teams.hit(hidden, fake_teams.say(hidden, HAL, "plan", number))
+    assert tools("search_chats", query="plan", limit=1) == alone
+
+
+@pytest.fixture
+def paused_at(service, fake_teams):
+    """Makes Graph ask for a pause at the nth message it is asked for."""
+    state = {"at": 0, "asked": 0}
+
+    def handle(request):
+        if "/messages/" in str(request.url):
+            state["asked"] += 1
+            if state["asked"] == state["at"]:
+                return httpx.Response(429, headers={"retry-after": "30"})
+        return fake_teams._handle(request)
+
+    service.teams_client._http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    return state
+
+
+def test_a_pause_keeps_the_matches_so_far(tools, fake_teams, paused_at, teams_clock):
+    chat = fake_teams.chat("budget", HAL)
+    wanted = [fake_teams.say(chat, HAL, "plan", number) for number in range(12)]
+    for message in wanted:
+        fake_teams.hit(chat, message)
+    paused_at["at"] = 9
+    first = tools("search_chats", query="plan", limit=25)
+    assert [row["id"] for row in first["results"]] == wanted[:8] and first["more"] is True
+    assert "stopped before" in first["incomplete"] and "try again in 30 seconds" in first["incomplete"]
+    # Too early: nothing is sent, not even the search.
+    teams_clock.now += 10
+    before = len(fake_teams.requests)
+    for early in (tools("search_chats", cursor=first["cursor"]), tools("search_chats", query="plan"), tools("read_chat", chat=chat), tools("list_chats")):
+        assert set(early) == {"error"} and "try again in 20 seconds" in early["error"]
+    assert len(fake_teams.requests) == before
+    teams_clock.now += 20
+    second = tools("search_chats", cursor=first["cursor"])
+    assert [row["id"] for row in second["results"]] == wanted[8:] and second["more"] is False and "incomplete" not in second
+
+
+def test_a_pause_before_any_match_is_an_error(tools, fake_teams, paused_at):
+    chat = fake_teams.chat("budget", HAL)
+    fake_teams.hit(chat, fake_teams.say(chat, HAL, "plan"))
+    paused_at["at"] = 1
+    assert "try again in 30 seconds" in tools("search_chats", query="plan")["error"]
+
+
+def test_a_search_that_runs_out_of_time_at_its_pace_gives_what_it_found(service, tools, fake_teams, monkeypatch):
+    """With the clock and the waits of the real service."""
+    monkeypatch.setattr(service.teams_pace, "_clock", time.monotonic)
+    monkeypatch.setattr(service.teams_pace, "_sleep", asyncio.sleep)
+    monkeypatch.setattr(teams_tools, "TEAMS_TOOL_SECONDS", 6)
+    monkeypatch.setattr(teams_tools, "ANSWER_SECONDS", 1)
+    wanted = []
+    for number in range(16):
+        chat = fake_teams.chat(f"chat{number}" if number < 4 else "budget", HAL)
+        wanted.append(fake_teams.say(chat, HAL, "plan", number))
+        fake_teams.hit(chat, wanted[-1])
+    first = tools("search_chats", query="plan", limit=25)
+    given = [row["id"] for row in first["results"]]
+    assert given == wanted[: len(given)] and 4 <= len(given) < 16
+    assert "stopped before" in first["incomplete"] and first["more"] is True and first["cursor"]
+
+
+def test_the_tools_say_how_to_ask_for_less(client):
+    listed = client.post(
+        "http://lollo-outlook:8000/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        headers={"accept": "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18"},
+    ).json()["result"]["tools"]  # fmt: skip
+    said = {tool["name"]: tool["description"] for tool in listed}
+    assert all("wait that long" in said[name] for name in TOOLS)
+    assert "one search at a time" in said["teams_search_chats"] and "Narrow it" in said["teams_search_chats"]
+
+
 # ── when Microsoft made a search's results again ─────────────────────────────
 
 
@@ -712,7 +814,7 @@ def ids(answer):
 
 
 @pytest.mark.parametrize("failed_first", [False, True])
-def test_a_search_that_became_shorter_than_its_cursor_ends(tools, fake_teams, cut, failed_first):
+def test_a_search_that_became_shorter_than_its_cursor_ends(tools, fake_teams, cut, teams_clock, failed_first):
     del fake_teams.hits[26:]
     first = tools("search_chats", query="plan", limit=25)
     assert first["more"] is True
@@ -721,6 +823,7 @@ def test_a_search_that_became_shorter_than_its_cursor_ends(tools, fake_teams, cu
     if failed_first:  # the results are made again, and then the page is refused
         cut[:] = [None, None, httpx.Response(429, headers={"retry-after": "30"})]
         assert set(tools("search_chats", cursor=first["cursor"])) == {"error"}
+        teams_clock.now += 30
     last = tools("search_chats", cursor=first["cursor"])
     assert last["results"] == [] and last["more"] is False and "cursor" not in last
     assert "may be missing" in last["incomplete"] and "stopped before" not in last["incomplete"]
@@ -743,7 +846,7 @@ def test_a_page_that_became_shorter_than_its_cursor_is_passed_over(tools, fake_t
 
 
 @pytest.mark.parametrize("where", ["search", "messages"])
-def test_that_matches_may_be_missing_is_said_also_after_an_error(tools, fake_teams, cut, where):
+def test_that_matches_may_be_missing_is_said_also_after_an_error(tools, fake_teams, cut, teams_clock, where):
     chat = chat_id("budget")
     for number in range(30, 60):
         fake_teams.hit(chat, fake_teams.say(chat, HAL, "plan", number))
@@ -757,6 +860,7 @@ def test_that_matches_may_be_missing_is_said_also_after_an_error(tools, fake_tea
         fake_teams.status = [("/messages/", slow)]
     assert set(tools("search_chats", cursor=first["cursor"])) == {"error"}
     fake_teams.status = []
+    teams_clock.now += 30
     before = len(fake_teams.bodies)
     second = tools("search_chats", cursor=first["cursor"])
     assert asked(fake_teams)[before:] == [25, 50], "the results were there again"
@@ -764,3 +868,57 @@ def test_that_matches_may_be_missing_is_said_also_after_an_error(tools, fake_tea
     # Nor is it forgotten by the pages that follow, or told of another search.
     assert "may be missing" in tools("search_chats", cursor=second["cursor"])["incomplete"]
     assert "incomplete" not in tools("search_chats", query="plan")
+
+
+# ── a list that can't be finished ────────────────────────────────────────────
+
+
+@pytest.fixture
+def older(service, fake_teams):
+    """Sixty chats, and what to do when Graph is asked for the second page of them."""
+    for number in range(60):
+        fake_teams.chat(f"c{number}", HAL, at=number)
+    state = {"answer": None, "wait": 0}
+
+    async def handle(request):
+        if "skiptoken" in unquote(str(request.url)):
+            await asyncio.sleep(state["wait"])
+            if state["answer"]:
+                return state["answer"]
+        return fake_teams._handle(request)
+
+    service.teams_client._http = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    return state
+
+
+@pytest.mark.parametrize("trouble", ["time", "pause"])
+def test_a_list_that_stops_keeps_what_it_found(tools, fake_teams, older, teams_clock, monkeypatch, trouble):
+    if trouble == "time":
+        older["wait"] = 30
+        monkeypatch.setattr(teams_tools, "TEAMS_TOOL_SECONDS", 2)
+        monkeypatch.setattr(teams_tools, "ANSWER_SECONDS", 1)
+    else:
+        older["answer"] = httpx.Response(429, headers={"retry-after": "30"})
+    first = tools("list_chats", limit=50)
+    assert len(first["chats"]) == 50 and first["more"] is True and "Go on with the cursor" in first["incomplete"]
+    assert ("try again in 30 seconds" in first["incomplete"]) == (trouble == "pause")
+    older.update(answer=None, wait=0)
+    teams_clock.now += 30
+    second = tools("list_chats", cursor=first["cursor"])
+    got = [row["id"] for row in first["chats"] + second["chats"]]
+    assert got == [chat_id(f"c{number}") for number in range(60)] and second["more"] is False and "incomplete" not in second
+
+
+def test_a_list_that_found_nothing_in_time_can_go_on(tools, fake_teams, older, monkeypatch):
+    older["wait"] = 30
+    monkeypatch.setattr(teams_tools, "TEAMS_TOOL_SECONDS", 2)
+    monkeypatch.setattr(teams_tools, "ANSWER_SECONDS", 1)
+    first = tools("list_chats", words="c55")
+    assert first["chats"] == [] and first["more"] is True and first["incomplete"]
+    older["wait"] = 0
+    assert [row["id"] for row in tools("list_chats", cursor=first["cursor"])["chats"]] == [chat_id("c55")]
+
+
+def test_a_list_that_is_told_to_wait_at_once_is_an_error(tools, fake_teams):
+    fake_teams.status = [("me/chats", httpx.Response(429, headers={"retry-after": "30"}))]
+    assert set(tools("list_chats")) == {"error"}

@@ -43,7 +43,8 @@ from .graph_session import GraphAccess
 from .levels import is_planner_id
 from .planner_client import MAX_BYTES, Expired, NotThere, PlannerClient, PlannerError, path_of
 from .signinhosts import GRAPH_HOST
-from .teams_client import ROOT, wait
+from .teams_client import ROOT
+from .teams_pace import wait
 from .tokens import LostAccess, SessionStore
 
 log = logging.getLogger("lollo_outlook.planner")

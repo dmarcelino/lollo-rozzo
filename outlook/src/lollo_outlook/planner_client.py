@@ -38,7 +38,8 @@ from .levels import is_planner_id
 from .outlook_client import counted_renewal
 from .recipients import recipient_entry
 from .signinhosts import GRAPH_HOST
-from .teams_client import ROOT, is_user_id, next_query, wait
+from .teams_client import ROOT, is_user_id, next_query
+from .teams_pace import wait
 from .tokens import LostAccess, SessionStore
 
 log = logging.getLogger("lollo_outlook.planner")

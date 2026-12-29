@@ -32,7 +32,8 @@ import httpx
 
 from .config import REFRESH_WINDOW_SECONDS, TEAMS_HTTP_SECONDS
 from .outlook_client import STILL_USABLE_SECONDS, counted_renewal
-from .teams_client import MAX_BYTES, SlowDown, TeamsError, TooLarge, wait
+from .teams_client import MAX_BYTES, TooLarge
+from .teams_pace import SEARCH, TeamsError, TeamsPace
 from .tokens import LostAccess, SessionStore, SignInAgain
 
 log = logging.getLogger("lollo_outlook.teams")
@@ -82,8 +83,9 @@ class _BadRequest(TeamsError):
 
 
 class TeamsSearch:
-    def __init__(self, store: SessionStore, http: httpx.AsyncClient | None = None):
+    def __init__(self, store: SessionStore, pace: TeamsPace, http: httpx.AsyncClient | None = None):
         self._store = store
+        self._pace = pace
         self._renewer: Callable[[int], Awaitable[None]] | None = None
         self._http = http or httpx.AsyncClient(trust_env=False, follow_redirects=False)
 
@@ -123,6 +125,7 @@ class TeamsSearch:
         connection, session = self._store.connection, self._store.session
         if session is None:
             raise LostAccess("sign in to Outlook first")
+        self._pace.check(SEARCH)
         # Only for a token near its end. One that mail can still use may be refused by the
         # search alone, and a renewal could then mark mail's sign-in as expired.
         if self._store.needs_refresh(REFRESH_WINDOW_SECONDS):
@@ -159,6 +162,7 @@ class TeamsSearch:
             headers={"authorization": f"Bearer {token}", "accept": "application/json", "accept-encoding": "identity"},
             extensions={"timeout": httpx.Timeout(TEAMS_HTTP_SECONDS).as_dict()},
         )
+        await self._pace.turn(SEARCH)
         try:
             response = await self._http.send(request, stream=True, follow_redirects=False)
             try:
@@ -166,7 +170,7 @@ class TeamsSearch:
                 if status == 401:
                     raise _Expired
                 if status in (429, 503):
-                    raise SlowDown(f"Microsoft's search asks to slow down; {wait(response.headers.get('retry-after', ''))}")
+                    raise self._pace.pause(SEARCH, response.headers.get("retry-after", ""))
                 if status != 200:
                     log.info("the search was refused at row %d: HTTP %s, code %s", row, status, await _code(response))
                     refused = _BadRequest if status == 400 else TeamsError

@@ -57,7 +57,8 @@ from .signin import SHAREPOINT as SHAREPOINT_ALONE
 from .signin import SigninError
 from .signinhosts import HostError
 from .stream import Stream, Tickets
-from .teams_client import TeamsError, together
+from .teams_client import together
+from .teams_pace import TeamsError
 from .teams_rules import OTHER_KIND, OUTSIDE, PRIVATE, UNKNOWN, Reviewed
 from .tokens import LostAccess
 

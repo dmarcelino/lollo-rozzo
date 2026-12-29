@@ -45,6 +45,7 @@ from .signin import AGAIN, SHAREPOINT_AGAIN, Signin
 from .signinhosts import SigninHosts
 from .signinproxy import SigninProxy
 from .teams_client import TeamsClient
+from .teams_pace import TeamsPace
 from .teams_rules import ChatRules
 from .teams_search import TeamsSearch
 from .teams_writer import TeamsWriter
@@ -83,6 +84,7 @@ class Service:
         sharepoint_http: Any | None = None,
         teams_http: Any | None = None,
         planner_http: Any | None = None,
+        teams_pace: TeamsPace | None = None,
     ):
         self._settings = settings
         self.store = SessionStore(settings)
@@ -125,11 +127,12 @@ class Service:
         self.graph = GraphSession(settings, self.store, [name for name, on in connected.items() if on])
         self.teams, self.planner = self.graph.teams, self.graph.planner
         self.hosts.use_graph(any(connected.values()))
-        # Teams, apart in the same way: its client for Graph, the one search, what writes to the
+        # Teams, apart in the same way: its pace, its client for Graph, the one search, what writes to the
         # person, the rules for which chats, and cursors.
-        self.teams_client = TeamsClient(self.store, self.teams, teams_http)
-        self.teams_search = TeamsSearch(self.store, teams_http)
-        self.teams_writer = TeamsWriter(self.teams_client, self.store, self.teams, teams_http)
+        self.teams_pace = teams_pace or TeamsPace()
+        self.teams_client = TeamsClient(self.store, self.teams, self.teams_pace, teams_http)
+        self.teams_search = TeamsSearch(self.store, self.teams_pace, teams_http)
+        self.teams_writer = TeamsWriter(self.teams_client, self.store, self.teams, self.teams_pace, teams_http)
         self.teams_rules = ChatRules(self.teams_client, self.store, lambda: self._policy)
         self.teams_pages = PageStore()
         # Planner, apart too: its client and what writes, what plans and people are called, and cursors.

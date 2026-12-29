@@ -23,8 +23,8 @@ from .graph_session import NO_SENDING
 from .levels import TEAMS
 from .planner_write_tools import strict
 from .service import Service
-from .teams_client import TeamsError
 from .teams_format import MAX_NAME, MAX_TEXT, BadText
+from .teams_pace import TeamsError
 from .teams_rules import Refused
 from .teams_writer import Progress
 from .tokens import LostAccess

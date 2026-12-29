@@ -18,7 +18,7 @@ from lollo_outlook.config import TEAMS_TOOL_SECONDS
 from lollo_outlook.graph_session import KIND, NO_CHATS, NO_TOKEN, OTHER_ACCOUNT, GraphSession
 from lollo_outlook.service import Service
 from lollo_outlook.signin import BUSY, RENEWAL_LATE, TEAMS, TEAMS_AGAIN, TEAMS_CANCELLED, Signin
-from lollo_outlook.teams_client import TeamsError
+from lollo_outlook.teams_pace import TeamsError
 from lollo_outlook.tokens import LostAccess
 
 from .conftest import EMAIL, outlook_token, session

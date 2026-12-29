@@ -18,6 +18,7 @@ from lollo_common.screenclient import ScreenClient
 
 from lollo_outlook.config import Settings
 from lollo_outlook.service import Service
+from lollo_outlook.teams_pace import TeamsPace
 
 EMAIL = "alfred@gmail.com"
 ORIGIN = "https://alfred-lollo.example.com"
@@ -390,6 +391,13 @@ def fake_teams() -> Any:
 
 
 @pytest.fixture
+def teams_clock() -> Any:
+    from .teams import Clock
+
+    return Clock()
+
+
+@pytest.fixture
 def fake_planner() -> Any:
     from .planner import FakePlanner
 
@@ -404,14 +412,16 @@ def service(
     fake_sharepoint: Any,
     fake_teams: Any,
     fake_planner: Any,
+    teams_clock: Any,
 ) -> Service:
     http = httpx.AsyncClient(transport=fake_outlook.transport())
     sharepoint = httpx.AsyncClient(transport=fake_sharepoint.transport())
     teams = httpx.AsyncClient(transport=fake_teams.transport())
     planner = httpx.AsyncClient(transport=fake_planner.transport())
     svc = Service(
-        settings, http=http, screen=fake_screen.client(), sharepoint_http=sharepoint, teams_http=teams, planner_http=planner
-    )
+        settings, http=http, screen=fake_screen.client(), sharepoint_http=sharepoint, teams_http=teams, planner_http=planner,
+        teams_pace=TeamsPace(teams_clock, teams_clock.sleep),
+    )  # fmt: skip
 
     async def renew(connection: int) -> None:
         # What a renewal in the sign-in browser ends with: a new token, the same account.

@@ -11,7 +11,8 @@ import pytest
 
 from lollo_outlook import teams_client, teams_search
 from lollo_outlook.signin import Signin
-from lollo_outlook.teams_client import MAX_BYTES, NotThere, SlowDown, TeamsError, TooLarge
+from lollo_outlook.teams_client import MAX_BYTES, NotThere, TooLarge
+from lollo_outlook.teams_pace import SlowDown, TeamsError
 from lollo_outlook.teams_search import Search
 from lollo_outlook.tokens import LostAccess, SignInAgain
 

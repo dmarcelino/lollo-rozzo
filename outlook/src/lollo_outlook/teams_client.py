@@ -13,6 +13,8 @@ counted while it arrives and stopped above MAX_BYTES. What an answer means:
 | 429, 503     | an error with the wait Graph asked for; never repeated     |
 | a redirect   | an error, not followed                                     |
 
+Each request waits for its turn, and none goes out during a pause Graph asked for (teams_pace.py).
+
 Which chats an agent may have is NOT decided here (teams_rules.py), nor what of a message
 (teams_messages.py). What writes to the person is teams_writer.py, which uses this class only
 for the token (`with_token`). Nothing here logs an address, an id, a name or text.
@@ -37,13 +39,13 @@ from .graph_session import EXPIRY_WINDOW_SECONDS, GraphAccess
 from .levels import is_chat_id
 from .outlook_client import counted_renewal
 from .signinhosts import GRAPH_HOST
+from .teams_pace import GRAPH, TeamsError, TeamsPace
 from .tokens import LostAccess, SessionStore
 
 log = logging.getLogger("lollo_outlook.teams")
 
 ROOT = "/v1.0"
 MAX_BYTES = 4 * 1024 * 1024
-MAX_WAIT_SECONDS = 86_400
 AT_ONCE = 4
 # What Graph gives at most of chats and of messages in one answer.
 PAGE = 50
@@ -60,16 +62,8 @@ _MESSAGE_ID = re.compile(r"[0-9]{1,20}")
 Renewer = Callable[[int, str], Awaitable[None]]
 
 
-class TeamsError(Exception):
-    """An answer that is not what was asked for; the message is for the agent."""
-
-
 class NotThere(TeamsError):
     """400, 403 or 404: the same to an agent, which must not learn which."""
-
-
-class SlowDown(TeamsError):
-    pass
 
 
 class TooLarge(TeamsError):
@@ -106,10 +100,18 @@ def _chat_path(chat: str, end: str = "") -> str:
     return f"/chats/{quote(chat, safe='')}{end}"
 
 
+def _chat_of(path: str) -> str:
+    """The chat a request is for, as the pace counts it. The list of chats counts as one: Graph
+    allows one request a second for it too."""
+    _, kind, *rest = path.lower().split("/")
+    return f"{kind}/{rest[0]}" if kind in ("chats", "me") else ""
+
+
 class TeamsClient:
-    def __init__(self, store: SessionStore, session: GraphAccess, http: httpx.AsyncClient | None = None):
+    def __init__(self, store: SessionStore, session: GraphAccess, pace: TeamsPace, http: httpx.AsyncClient | None = None):
         self._store = store
         self._session = session
+        self._pace = pace
         self._renewer: Renewer | None = None
         # As for Outlook: never a proxy, and a redirect is never followed.
         self._http = http or httpx.AsyncClient(trust_env=False, follow_redirects=False)
@@ -132,6 +134,7 @@ class TeamsClient:
     @asynccontextmanager
     async def _send(self, path: str, query: str, token: str) -> AsyncIterator[httpx.Response]:
         """The one request there is, built here so that nothing a client adds goes with it."""
+        await self._pace.turn(GRAPH, _chat_of(path))
         headers = {"authorization": f"Bearer {token}", "accept": "application/json", "accept-encoding": "identity"}
         timeout = httpx.Timeout(TEAMS_HTTP_SECONDS).as_dict()
         url = f"https://{GRAPH_HOST}{ROOT}{path}" + (f"?{query}" if query else "")
@@ -148,6 +151,8 @@ class TeamsClient:
 
     async def _once(self, path: str, query: str, token: str) -> dict[str, Any]:
         async with self._send(path, query, token) as response:
+            if response.status_code in (429, 503):
+                raise self._pace.pause(GRAPH, response.headers.get("retry-after", ""))
             _check(response)
             body = bytearray()
             async for piece in response.aiter_bytes():
@@ -179,6 +184,7 @@ class TeamsClient:
         connection, token = self._store.connection, self._session.token
         if self._store.session is None:
             raise LostAccess("sign in to Outlook first")
+        self._pace.check(GRAPH)  # before a token is renewed for nothing
         if token and not self._session.expired(EXPIRY_WINDOW_SECONDS):
             try:
                 return await ask(connection, token)
@@ -287,17 +293,9 @@ def _check(response: httpx.Response) -> None:
         raise Expired
     if status in (400, 403, 404):
         raise NotThere("not there")
-    if status in (429, 503):
-        raise SlowDown(f"Teams asks to slow down; {wait(response.headers.get('retry-after', ''))}")
     if 300 <= status < 400:
         raise TeamsError("Teams sent the request elsewhere, which is not followed")
     raise TeamsError(f"Teams error (HTTP {status})")
-
-
-def wait(retry_after: str) -> str:
-    if re.fullmatch(r"[0-9]{1,6}", retry_after.strip()) and int(retry_after):
-        return f"try again in {min(int(retry_after), MAX_WAIT_SECONDS)} seconds"
-    return "try again in a minute"
 
 
 def _query(params: dict[str, str]) -> str:
