@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Outlook{% endblock %}
+{% block scripts %}<script src="{{ base }}/sharepoint.js" defer></script>{% endblock %}
 {% block content %}
 {% set policy = status_info.policy %}
 
@@ -173,6 +174,9 @@
 
   <form method="post" action="{{ base }}/sharepoint">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    {# Whose sites the list holds, so that none is kept for another address. #}
+    <input type="hidden" name="sharepoint_shown" value="{{ sharepoint_form.shown }}">
+    <input type="hidden" name="sharepoint_shown_for" value="{{ sharepoint_form.shown_for }}">
     <div class="field">
       <label for="sharepoint_level">What agents may do</label>
       <select id="sharepoint_level" name="sharepoint_level">
@@ -182,16 +186,21 @@
     </div>
     <div class="field">
       <label for="sharepoint_address">Your SharePoint address</label>
-      <p class="muted" id="sharepoint-address-hint">Only the name, as <code>example.sharepoint.com</code>. Your OneDrive's address follows
-        from it. Changing it signs out of the earlier one and empties the list below.</p>
-      <input id="sharepoint_address" name="sharepoint_address" type="text" value="{{ sharepoint_form.address }}"
+      <p class="muted" id="sharepoint-address-hint">Open SharePoint and copy the address from your browser: only the name is kept, as
+        <code>example.sharepoint.com</code>. Your OneDrive's address follows from it. Changing it signs out of the earlier one
+        and empties the list below.</p>
+      <input id="sharepoint_address" name="sharepoint_address" type="text" value="{{ sharepoint_form.address }}" data-saved="{{ sharepoint_saved }}"
         aria-describedby="sharepoint-address-hint" autocomplete="off" autocapitalize="off" spellcheck="false">
+      {# sharepoint.js says here what it made of a pasted link. #}
+      <p class="field-note" id="sharepoint-address-note" role="status"></p>
     </div>
     <div class="field">
       <label for="sharepoint_sites">Sites agents may read</label>
-      <p class="muted" id="sharepoint-sites-hint">One per line, at most {{ max_sites }}: <code>/sites/name</code>, <code>/teams/name</code>, or a
-        person's OneDrive as <code>/personal/name</code>. Each covers the sites below it. An empty list means none.</p>
+      <p class="muted" id="sharepoint-sites-hint">One per line, at most {{ max_sites }}: the site's address from your browser, or only
+        <code>/sites/name</code>, <code>/teams/name</code>, or a person's OneDrive as <code>/personal/name</code>. Each covers
+        everything in it and the sites below it. An empty list means none.</p>
       <textarea id="sharepoint_sites" name="sharepoint_sites" rows="4" aria-describedby="sharepoint-sites-hint" autocomplete="off" spellcheck="false">{{ sharepoint_form.sites }}</textarea>
+      <p class="field-note" id="sharepoint-sites-note" role="status"></p>
     </div>
     <button class="button">Save SharePoint</button>
   </form>

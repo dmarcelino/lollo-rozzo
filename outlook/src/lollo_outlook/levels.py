@@ -465,7 +465,8 @@ def _teams_update(
 
 def _sharepoint_update(current: Policy, body: dict[object, object]) -> tuple[str, tuple[str, ...]]:
     """The address and the sites after an update. Another address drops the earlier
-    one's sites, also where the update repeats them."""
+    one's sites, also where the update repeats them, unless it says that its sites are
+    the new address's (`sharepointSitesFor`: the page took the earlier ones out)."""
     address, sites = current.sharepoint_address, current.sharepoint_sites
     if "sharepointAddress" in body:
         raw = body["sharepointAddress"]
@@ -484,7 +485,7 @@ def _sharepoint_update(current: Policy, body: dict[object, object]) -> tuple[str
         if len({site_entry(entry).lower() for entry in raw if entry.strip()}) > MAX_SITES:
             raise InvalidPolicy(f"At most {MAX_SITES} sites can be listed.")
         sites = _sites_of(raw)
-    if address != current.sharepoint_address:
+    if address != current.sharepoint_address and body.get("sharepointSitesFor") != address:
         before = {site.lower() for site in current.sharepoint_sites}
         sites = tuple(site for site in sites if site.lower() not in before)
     return address, sites

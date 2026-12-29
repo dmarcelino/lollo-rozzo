@@ -116,6 +116,8 @@ The site is the first two segments. A file in a subsite may need the subsite's o
 
 The page's policy form sends every service, and a missing one means off. SharePoint therefore gets its own form and route, and the policy form's loop leaves it out.
 
+The form takes links from the address bar, since that is what people copy: `sharepoint_form.py` reads them into an address and sites, and `static/sharepoint.js` does the same as the person pastes. The policy itself stays strict. A link to a page or folder stands for its whole site, which the person is told before it is saved.
+
 Refused sites are kept in memory, at most 20, as refused sign-in hosts are, and shown as "an agent asked for". Anyone who mails a link can make one appear, so the page shows only the site's path and adds nothing by itself.
 
 *Alternative:* everything the person can open. Easier to set up, but people often have access to far more than they know.

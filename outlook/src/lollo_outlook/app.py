@@ -20,6 +20,7 @@ from lollo_common.auth import COOP, FETCH, FORM, PAGE, Authenticator, AuthError,
 from lollo_common.limits import BodyLimit
 from lollo_common.lollo import stylesheet
 from lollo_common.mailscreen import Finding, Part, Verdict, not_screened
+from lollo_common.text import one_line
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -50,6 +51,7 @@ from .planner_client import NotThere, PlannerError
 from .planner_reader import title_of
 from .screenstore import MAX_TRUSTED, TrustedError
 from .service import Service
+from .sharepoint_form import tidy
 from .sharepoint_tools import AfterAnswer
 from .signin import SHAREPOINT as SHAREPOINT_ALONE
 from .signin import SigninError
@@ -255,7 +257,10 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
                 "on": bool(service.policy.sharepoint_hosts),
                 "address": service.policy.sharepoint_address,
                 "sites": "\n".join(service.policy.sharepoint_sites),
+                "shown": "\n".join(service.policy.sharepoint_sites),
+                "shown_for": service.policy.sharepoint_address,
             },
+            sharepoint_saved=service.policy.sharepoint_address,
             max_sites=MAX_SITES,
             planner_error=planner_error,
             planner_levels=PLANNER_LEVELS,
@@ -295,11 +300,42 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         level, address, sites = (form.get(name) for name in ("sharepoint_level", "sharepoint_address", "sharepoint_sites"))
         on = level == "readonly"
         address = address if isinstance(address, str) else ""
+        sites = sites if isinstance(sites, str) else ""
+        shown, shown_for = form.get("sharepoint_shown"), form.get("sharepoint_shown_for")
+        if not isinstance(shown, str) or not isinstance(shown_for, str):
+            shown, shown_for = "\n".join(service.policy.sharepoint_sites), service.policy.sharepoint_address
+
+        async def refused(why: str) -> Response:
+            # As typed: a site that stands for part of it shows only with the words below.
+            typed = {"on": on, "address": address[:300], "sites": sites[:20_000]}
+            typed |= {"shown": shown[:20_000], "shown_for": shown_for[:300]}
+            return await show(email, 400, sharepoint_error=f"Nothing was changed. {why}", sharepoint_form=typed)
+
+        read = tidy(address, sites, shown, shown_for)
+        if read.elsewhere:
+            link, other = read.elsewhere[0]
+            return await refused(
+                f"{one_line(link, 80)} is on {other}, not on {read.address}. Only sites on your own SharePoint address can be listed."
+            )
+        if read.unnamed:
+            return await refused(
+                f"{one_line(read.unnamed[0], 80)} doesn't say which site it is. Open the site and copy the address from there."
+            )
+        if read.whole:
+            listed = "\n".join(read.sites)
+            corrected = {"on": on, "address": read.address, "sites": listed, "shown": listed, "shown_for": read.address}
+            return await show(
+                email,
+                400,
+                sharepoint_error="Nothing is saved yet. You gave a link to a page or folder, and only a whole site can be listed: "
+                f"{', '.join(read.whole)}. Agents may read all of it, not only that page or folder. "
+                "If that is right, press Save SharePoint again.",
+                sharepoint_form=corrected,
+            )
         try:
-            await service.update_sharepoint(on, address, _lines(sites))
+            await service.update_sharepoint(on, read.address, list(read.sites), sites_for=read.address)
         except InvalidPolicy as e:
-            typed = {"on": on, "address": address[:300], "sites": sites[:20_000] if isinstance(sites, str) else ""}
-            return await show(email, 400, sharepoint_error=f"Nothing was changed. {e}", sharepoint_form=typed)
+            return await refused(str(e))
         log.info("the SharePoint settings were saved on=%s", on)
         return signin_section("sharepoint")
 
@@ -697,6 +733,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         Route("/screening/trusted", page(set_trusted, post=True), methods=["POST"]),
         Route("/screening/release", page(release, post=True), methods=["POST"]),
         Route("/app.js", page(static_file("app.js", "text/javascript"), asset=True)),
+        Route("/sharepoint.js", page(static_file("sharepoint.js", "text/javascript"), asset=True)),
         Route("/lollo.css", page(static_bytes(stylesheet(), "text/css"), asset=True)),
         Route("/app.css", page(static_file("app.css", "text/css"), asset=True)),
         Route("/icon-192.png", page(icon(192), asset=True)),

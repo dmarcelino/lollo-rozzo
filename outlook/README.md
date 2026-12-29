@@ -34,6 +34,7 @@ An interactive version, [outlook-architecture.html](../docs/diagrams/outlook-arc
 | `src/lollo_outlook/sharepoint_session.py` | SharePoint's cookies, for each of its two hosts, sealed in `/data/sharepoint.enc` and tied to the connected account (`oid`, `tid`); a file of another account is deleted on load |
 | `src/lollo_outlook/sharepoint_client.py` | SharePoint's classic REST API: one method that sends, and it sends `GET`, over HTTPS to the two hosts, without redirects or a proxy, each request with only the cookies whose domain and path cover it; and what its answers mean |
 | `src/lollo_outlook/sharepoint_paths.py` | From a path, an address or a link an agent gives to one place on a site, or a refusal; and a place into the API's address. Parts ported from sharepoint-access (MIT, `NOTICE-sharepoint-access.txt`) |
+| `src/lollo_outlook/sharepoint_form.py` | What the person typed or pasted into the page's SharePoint form, a link from the address bar included, turned into the address and the sites `levels.py` takes. Pure |
 | `src/lollo_outlook/sharepoint_pages.py` | A page's visible text, whole, split into numbered parts of at most 12,000 characters, with a version |
 | `src/lollo_outlook/sharepoint_tools.py` | The `sharepoint_` tools. Each checks the policy and the site list when it runs (`_Rules`); page text comes through `gate.py`; one download at a time until its answer was sent (`AfterAnswer`) |
 | `src/lollo_outlook/graph_session.py` | `GraphSession`, the one token for Microsoft Graph that Teams and Planner share: taken only by its audience, its account and a permission one of the two that are on needs, sealed in `/data/teams.enc` (its name from before Planner) and tied to the connected account; a file of another account is deleted on load. `GraphAccess` is what one of the two sees of it: the token if it opens that service, and why not otherwise |
@@ -50,7 +51,7 @@ An interactive version, [outlook-architecture.html](../docs/diagrams/outlook-arc
 | `src/lollo_outlook/planner_write_tools.py` | The `planner_` tools that write: create, change and delete a task. They refuse an argument they don't know |
 | `src/lollo_outlook/freebusy.py` | The free/busy gap maths behind `find_free_time` |
 | `src/lollo_outlook/logs.py`, `icons.py` | Logging to stdout (scrubs the tokens as a backstop), and the app icons drawn as PNG |
-| `src/lollo_outlook/templates/`, `static/` | The page (Jinja), its stylesheet, and `app.js`, the stream's client: the canvas, pointer, wheel, keys, and a text field for phones and pasting |
+| `src/lollo_outlook/templates/`, `static/` | The page (Jinja), its stylesheet, `app.js`, the stream's client (the canvas, pointer, wheel, keys, and a text field for phones and pasting), and `sharepoint.js`, which does in the SharePoint form, as the person pastes, what `sharepoint_form.py` does on saving |
 | `signin/` | The sign-in browser's image, `lollo-outlook-signin` ([signin/README.md](signin/README.md)) |
 | `tests/` | pytest: the text agents get, going through mail page by page, the size of a full page, the gate, the sender check, the store, the page's screening section, the policy model, the allowed recipients, free/busy, the session and its seal, the client against a fake v2.0 API, sign-in and renewal against a fake DevTools peer, the stream, the proxy and guard, and the tools through the real app; SharePoint's settings, sign-in, paths, client, pages and tools against a fake SharePoint (`sharepoint.py`), and the `using-sharepoint` skill's helper; Teams' settings, review, sign-in, client, chat rules, messages and tools against a fake Graph and search (`teams.py`); Planner's settings, page, sign-in, client, reader and tools against a fake Planner (`planner.py`). `memory_downloads.py` is no pytest file: ten downloads, ten large Teams answers and ten large Planner answers at once in the service's own memory limit |
 
@@ -116,11 +117,13 @@ SharePoint is off until the person turns it on, and an empty list means no site.
 - **One place for what an agent names.** Every argument goes through `sharepoint_paths.py`, which gives a host, a site and a path, or refuses; no tool builds an address. A path is taken literally, an address decoded once, and `..` in any form refused. Then `_Rules.check` compares whole segments with the list.
 - **A search can't be talked out of the list.** The agent's words go in a group of their own, next to the listed sites; a query whose quotes or parentheses don't match is refused, since it could end that group. Every result is checked against the list again, and what was left out leaves no trace: no total, no excerpt, and `more` only for a result that may be shown.
 
+The page's form takes links from the address bar (`sharepoint_form.py`, and `sharepoint.js` as the person pastes; both run `tests/sharepoint_form_cases.json`, so change them together). `levels.py` stays strict behind it. Three things it never does silently: list a whole site for a link to a page or folder in it (the script says so next to the field; without it the server shows the corrected form and saves nothing until Save is pressed again), take a site on another tenant's address as the one of that name on the person's own, and keep a site listed for one address when the address changes (the form carries the sites it was shown with and their address, in two hidden fields).
+
 A refused site is offered on the page and never added by itself: a link in anyone's mail can put one there. It is kept in memory only, at most 20.
 
 One file is downloaded at a time, counted while it arrives and stopped above 8 MB, and the next waits until the answer was sent: its bytes, their base64 and the JSON are in memory at once, and ten together would pass the container's 256 MB and take mail down. `tests/memory_downloads.py` checks it.
 
-`tests/test_sharepoint_tools.py`, `tests/test_sharepoint_paths.py`, `tests/test_sharepoint_client.py`.
+`tests/test_sharepoint_tools.py`, `tests/test_sharepoint_paths.py`, `tests/test_sharepoint_client.py`, `tests/test_sharepoint_form.py`, `tests/sharepoint_form.test.mjs`.
 
 ### Teams is read only, and one gate decides which chats
 Teams is off until the person connects it, and agents are refused until the person has then seen their chats and lets them read, a step of its own. That holds for the account whose chats were reviewed: another mailbox starts over, with an empty list of private chats. Read-only is this service's own limit: the token it keeps can also send messages, and more.
@@ -186,7 +189,7 @@ Outlook REST v2.0 is retired by Microsoft and unsupported; it answers today, and
 ## Build and test
 From a clone, `lolloctl up` builds the image; a release pulls it. The tests need only Docker:
 ```bash
-tests/run-sidecar.sh outlook            # pytest in the image's test stage, plus ten downloads, ten large Teams answers and ten large Planner answers at once in 256 MB (tests/memory_downloads.py) and the sign-in browser's image tests (signin/tests/run.sh) when no args are given
+tests/run-sidecar.sh outlook            # pytest in the image's test stage, plus ten downloads, ten large Teams answers and ten large Planner answers at once in 256 MB (tests/memory_downloads.py), the SharePoint form's script (node --test) and the sign-in browser's image tests (signin/tests/run.sh) when no args are given
 tests/run.sh outlook                    # the CLI's checks, route and MCP group for this profile
 node --test tests/mcp-servers.test.mjs  # lib/mcp-servers.mjs, the outlook group included
 ```

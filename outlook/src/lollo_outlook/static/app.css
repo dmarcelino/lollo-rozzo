@@ -71,6 +71,15 @@ details summary {
 .field .muted {
   font-weight: normal;
 }
+/* What a script made of a pasted link. A site's name can be one long word. */
+.field-note {
+  margin: 6px 0 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.field-note:empty {
+  margin: 0;
+}
 
 /* Screening: the withheld items. A subject is a stranger's, and can be one long word. */
 .card h3 {

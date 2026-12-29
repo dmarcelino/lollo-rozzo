@@ -10,6 +10,7 @@
 # directory; the quoted glob is expanded by node inside the container. For
 # notifications, its service worker's tests (notifications/tests/*.test.mjs) also
 # run in that Node image, unless pytest arguments narrow the run; and so do
+# Outlook's test of the SharePoint form's script (outlook/tests/*.test.mjs) and
 # Mini Apps' shell, SDK and check-app.mjs tests (mini-apps/tests/*.test.mjs, with the skill's folder). For
 # code-server (the gate), the editor image's own tests also run, unless pytest
 # arguments narrow the run; its first build downloads code-server. For
@@ -105,6 +106,8 @@ if [[ $dir == browser && $# -eq 0 ]]; then
 fi
 
 if [[ $dir == outlook && $# -eq 0 ]]; then
+  docker run --rm --network none -v "$ROOT/outlook:/outlook:ro" \
+    "$NODE_IMAGE" node --test '/outlook/tests/*.test.mjs'
   docker run --rm --network none --memory 256m --memory-swap 256m "$image" python -m tests.memory_downloads
   "$ROOT/outlook/signin/tests/run.sh"
 fi

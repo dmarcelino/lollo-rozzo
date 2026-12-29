@@ -177,12 +177,14 @@ class Service:
         self.sharepoint.use_hosts(self._policy.sharepoint_hosts)
         return self._policy
 
-    async def update_sharepoint(self, on: bool, address: str, sites: list[str]) -> Policy:
+    async def update_sharepoint(self, on: bool, address: str, sites: list[str], sites_for: str = "") -> Policy:
         """SharePoint's own settings. Turning it off or another address deletes its
-        session and ends what opens it; turning it on tries the kept sign-in first."""
+        session and ends what opens it; turning it on tries the kept sign-in first.
+        `sites_for` is the address the sites are known to be on."""
         before = self._policy.sharepoint_hosts
         levels = {SHAREPOINT: "readonly" if on else None}
-        policy = self.update_policy({"levels": levels, "sharepointAddress": address, "sharepointSites": sites})
+        body = {"levels": levels, "sharepointAddress": address, "sharepointSites": sites, "sharepointSitesFor": sites_for}
+        policy = self.update_policy(body)
         if policy.sharepoint_hosts != before:
             self._refused_sites.clear()
             await self.signin.stop_sharepoint()

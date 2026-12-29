@@ -18,14 +18,14 @@ SharePoint SHALL be a service on the Outlook page with two choices, off and `rea
 - **THEN** SharePoint stays on, with its address and sites unchanged
 
 ### Requirement: The person enters one SharePoint address
-The page SHALL take exactly one tenant's address of the form `<tenant>.sharepoint.com`, and the sidecar SHALL derive the tenant's OneDrive host, `<tenant>-my.sharepoint.com`, from it. Anything else SHALL be refused with a message that shows the expected form. Changing the address SHALL delete the SharePoint session and the site list of the earlier one.
+The page SHALL take exactly one tenant's address of the form `<tenant>.sharepoint.com`, and the sidecar SHALL derive the tenant's OneDrive host, `<tenant>-my.sharepoint.com`, from it. From a link to that tenant's SharePoint or OneDrive host, the page SHALL keep the address alone and add the site the link names to the site list. Anything else SHALL be refused with a message that shows the expected form. Changing the address SHALL delete the SharePoint session and the site list of the earlier one.
 
 #### Scenario: An address with a path
 - **WHEN** the person enters `https://example.sharepoint.com/sites/finance`
-- **THEN** the page refuses it and shows `example.sharepoint.com` as the form to use
+- **THEN** the address becomes `example.sharepoint.com` and `/sites/finance` is added to the site list, at once where the page's script runs and on saving otherwise
 
 #### Scenario: A look-alike address
-- **WHEN** the person enters `example.sharepoint.com.example.net`, `example-my.sharepoint.com` or `sharepoint.com`
+- **WHEN** the person enters `example.sharepoint.com.example.net`, `example-admin.sharepoint.com` or `sharepoint.com`
 - **THEN** the page refuses it
 
 ### Requirement: A sign-in connects Outlook first, then SharePoint

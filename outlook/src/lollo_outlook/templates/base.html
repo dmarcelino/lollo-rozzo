@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="{{ base }}/lollo.css">
   <link rel="stylesheet" href="{{ base }}/app.css">
   <script src="{{ base }}/app.js" defer></script>
+  {% block scripts %}{% endblock %}
 </head>
 <body data-csrf="{{ csrf }}">
   <!--email_off-->

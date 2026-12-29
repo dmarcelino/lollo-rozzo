@@ -18,6 +18,7 @@ Tests use `example.sharepoint.com`, `alfred@example.com` and `hal@example.com`, 
 - [x] 2.2 Write the matching of a path to the list, by whole segments and ignoring case. Verify with tests for `/sites/fin` against `/sites/finance`, another case, a subsite, an empty list and a colleague's OneDrive.
 - [x] 2.3 Give SharePoint its own section and form on the page, with the read-only, IT-agreement and unchecked-files notes, and leave it out of the policy form's loop. Verify with page tests that saving the other levels leaves SharePoint as it was, that each form needs its token, and at phone and desktop width with the keyboard only.
 - [x] 2.4 Allow the two SharePoint hosts, by exact name, in the sign-in proxy while SharePoint is on. Verify in `tests/test_proxy.py` that they are refused while it is off, and that another tenant's host and a name under one of the two are refused.
+- [x] 2.5 Take links from the address bar in both fields (D7): `sharepoint_form.py` on saving and `static/sharepoint.js` as the person pastes, one table of cases for both. Verify that a link to a page or folder lists its site only after the page said so, and that another company's site is refused.
 
 ## 3. Connecting
 

@@ -25,6 +25,25 @@ Every SharePoint tool SHALL check, each time it runs, that SharePoint is on and 
 - **WHEN** the list holds only `/personal/alfred_example_com` and an agent opens a file under `/personal/hal_example_com`
 - **THEN** the tool refuses it
 
+### Requirement: The site list takes links, and widens nothing unseen
+The page SHALL take a link to a site on the person's own SharePoint or OneDrive host as that site. A link or path to something inside a site SHALL list the whole site, and only after the page has told the person, before anything is saved, that agents may read all of it. A link to another tenant SHALL never be listed as the site of that name on the person's own, also when the address is changed after the link was given.
+
+#### Scenario: A link to a folder
+- **WHEN** the person pastes `https://example.sharepoint.com/sites/finance/Shared Documents` into the list
+- **THEN** the list holds `/sites/finance`, and the page says that agents may read all of it
+
+#### Scenario: A link to a folder, without script
+- **WHEN** the form is sent with such a link
+- **THEN** nothing is saved, and the page shows the form with `/sites/finance`, says that agents may read all of it and asks to save again
+
+#### Scenario: Another company's site
+- **WHEN** the address is `example.sharepoint.com` and the person enters `https://supplier.sharepoint.com/sites/projects`
+- **THEN** the page refuses it, names `supplier.sharepoint.com`, and `/sites/projects` is not listed
+
+#### Scenario: The address is corrected afterwards
+- **WHEN** the person pastes `https://supplier.sharepoint.com/sites/projects` as the address, and then `https://example.sharepoint.com/sites/finance`
+- **THEN** the list holds `/sites/finance` alone
+
 ### Requirement: A site that isn't listed is offered to the person
 When a tool refuses a site because it isn't listed, it SHALL name the site and say the person can add it on the Outlook page. The page SHALL show the sites agents asked for lately, each with a way to add it, as something an agent asked for. Nothing SHALL be added without the person.
 

@@ -209,12 +209,84 @@ def test_saving_the_other_levels_leaves_sharepoint_as_it_was(page, service):
     assert service.policy.level("mail") == "send"
 
 
-@pytest.mark.parametrize("address", ["https://example.sharepoint.com/sites/finance", "example-my.sharepoint.com", ""])
+@pytest.mark.parametrize("address", ["https://example.sharepoint.com.example.net/", "example-admin.sharepoint.com", ""])
 def test_a_refused_address_changes_nothing_and_shows_the_form_to_use(page, service, address):
     r = save(page, address=address)
     assert r.status_code == 400 and "as example.sharepoint.com" in r.text and "Nothing was changed" in r.text
     assert f'value="{address}"' in r.text and "/sites/finance</textarea>" in r.text  # what was typed stays
     assert service.policy.sharepoint_hosts == () and service.connects == []
+
+
+@pytest.mark.parametrize(
+    "address", ["https://example.sharepoint.com/sites/hr", "https://example.sharepoint.com/", "example.sharepoint.com/"]
+)
+def test_an_address_as_the_browser_shows_it_saves_at_once(page, service, address):
+    assert save(page, address=address).status_code == 303
+    assert service.policy.sharepoint_hosts == (SITES, ONEDRIVE)
+    assert service.policy.sharepoint_sites == (("/sites/finance", "/sites/hr") if "/sites/" in address else ("/sites/finance",))
+
+
+def test_a_link_to_a_page_or_folder_lists_its_site_only_once_the_person_saw_it(page, service):
+    r = save(page, address=f"https://{SITES}/sites/hr/SitePages/Home.aspx", sites="/sites/finance/Shared Documents")
+    assert r.status_code == 400 and "Nothing is saved yet" in r.text and "Agents may read all of it" in r.text
+    assert service.policy.sharepoint_hosts == () and service.policy.sharepoint_sites == () and service.connects == []
+    # The form now holds what will be saved.
+    assert f'value="{SITES}"' in r.text and "/sites/finance\n/sites/hr</textarea>" in r.text
+    assert save(page, sites="/sites/finance\r\n/sites/hr").status_code == 303
+    assert service.policy.sharepoint_sites == ("/sites/finance", "/sites/hr")
+
+
+@pytest.mark.parametrize(
+    "link, why",
+    [
+        ("https://supplier.sharepoint.com/sites/finance", "is on supplier.sharepoint.com, not on example.sharepoint.com"),
+        ("https://example.sharepoint.com/:w:/s/finance/EaBcD", "say which site it is"),
+    ],
+)
+def test_a_link_to_another_company_or_to_no_site_is_refused_as_typed(page, service, link, why):
+    # With a folder too: its site must not be in the form without the words about it.
+    r = save(page, sites=f"{link}\n/sites/hr/Docs")
+    assert r.status_code == 400 and why in r.text and f"{link}\n/sites/hr/Docs</textarea>" in r.text
+    assert service.policy.sharepoint_sites == () and service.connects == []
+
+
+def hidden(html, name):
+    return re.search(rf'name="{name}" value="([^"]*)"', html)[1]
+
+
+def test_another_address_keeps_the_site_its_own_link_names(page, service):
+    save(page, sites="/sites/finance\n/sites/hr")
+    assert save(page, address="https://other.sharepoint.com/sites/finance", sites="/sites/finance\n/sites/hr").status_code == 303
+    assert service.policy.sharepoint_address == "other.sharepoint.com"
+    assert service.policy.sharepoint_sites == ("/sites/finance",)
+
+
+def test_a_folder_on_another_address_is_kept_once_the_person_saw_it(page, service):
+    save(page)
+    r = save(page, address="https://other.sharepoint.com/sites/finance/Docs")
+    assert r.status_code == 400 and service.policy.sharepoint_address == SITES
+    form = {name: hidden(r.text, name) for name in ("sharepoint_shown", "sharepoint_shown_for")}
+    assert form == {"sharepoint_shown": "/sites/finance", "sharepoint_shown_for": "other.sharepoint.com"}
+    again = {"sharepoint_level": "readonly", "sharepoint_address": "other.sharepoint.com", "sharepoint_sites": "/sites/finance"}
+    # With yet another address, it goes.
+    assert post(page, "sharepoint", **{**again, **form, "sharepoint_address": "third.sharepoint.com"}).status_code == 303
+    assert service.policy.sharepoint_sites == ()
+    assert post(page, "sharepoint", **again, **form).status_code == 303
+    assert (service.policy.sharepoint_address, service.policy.sharepoint_sites) == ("other.sharepoint.com", ("/sites/finance",))
+
+
+def test_every_site_a_folder_stands_for_is_named(page):
+    names = [f"/sites/a-rather-long-name-of-a-site-{i}" for i in range(MAX_SITES)]
+    r = save(page, sites="\n".join(f"{name}/Docs" for name in names))
+    banner = re.search(r'role="alert"><p>(.*?)</p>', r.text[r.text.index('id="sharepoint"') :], re.DOTALL)[1]
+    assert r.status_code == 400 and all(name in banner for name in names)
+
+
+def test_the_forms_script_is_served_and_knows_the_saved_address(page, service):
+    save(page)
+    assert f'data-saved="{SITES}"' in show(page) and "/outlook/sharepoint.js" in show(page)
+    r = page.get("/outlook/sharepoint.js")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/javascript")
 
 
 def test_each_form_needs_its_token_and_this_page(page, service):
