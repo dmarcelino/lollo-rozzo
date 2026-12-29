@@ -49,7 +49,7 @@ You have no need to open files under `stacks/*/state/` or in a backup: don't. Wh
 | Free to run | `profiles` (with no list) | the minimum, the default and every stack's list |
 | Free to run | `apply --dry-run` | what `apply` would change |
 | Free to run | `audit <target>` (`--verbose`) | where a stack departs from what lollo shipped; only reports |
-| Free to run | `receipts <name>` | verifies the egress proxy's signed receipts |
+| Free to run | `receipts <name>` (`--browser`) | verifies the egress proxy's signed receipts |
 | Free to run | `dns-preflight` | compares two nameservers before a domain moves |
 | Free to run | `compose <name> ps`, `compose <name> logs --tail 200 <service>` | a stack's containers; a service's recent logs |
 | Ask first | `init` | checks the Cloudflare setup, downloads Lettuce, caches ids |
@@ -64,6 +64,7 @@ You have no need to open files under `stacks/*/state/` or in a backup: don't. Wh
 | The person's | `users <name> <emails>` | replaces who may sign in to a stack |
 | The person's | `remove <name>` (`--purge`) | deletes a stack's Cloudflare resources (`--purge`: its data, for good) |
 | The person's | `restore <name> <backup>` | replaces a stack's data with a backup |
+| The person's | `receipts <name> --prune <days>` | deletes old receipts, the only record of where agents connected |
 | The person's | `audit <name> --accept`, `--unaccept` | accepts a finding, so it is no longer reported |
 | The person's | `self-upgrade vX.Y.Z-dev.<slug>.<N>` | installs a pull request's dev build |
 | The person's | `shell`, `toolbox`, `compose <name> exec`, `compose <name> run` | open a shell or run a program inside a stack |

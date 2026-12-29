@@ -6018,6 +6018,580 @@ test_receipts_fails_when_its_container_fails() {
   bad_rc
 }
 
+# ── receipts: crashes and removal ────────────────────────────────────────────
+# With $T/pipelock-data there, the docker stub runs lolloctl's own scripts on it
+# and answers each verification from $T/verify-<n>.
+# sid C -> a made-up session id; rid C -> its run's
+sid() { printf 'proxy.run.%s' "$(printf "%032d" 0 | tr 0 "$1")"; }
+rid() { printf '%s0' "$(printf "%031d" 0 | tr 0 "$1")"; }
+
+# pl_session C END_DAYS [START_DAYS] -> alfred's agents' pipelock has session C,
+# which started and ended that many days ago (start: a day before its end)
+pl_session() {
+  local s r e=$T/pipelock-data/evidence start=${3:-$(($2 + 1))}
+  s=$(sid "$1") r=$(rid "$1")
+  mkdir -p "$e/ael/$r/recorders" "$T/pipelock-data/keys"
+  echo key >"$T/pipelock-data/keys/receipt-signing.json"
+  printf '{"v":2,"seq":0,"ts":"%s.123456789Z","session_id":"%s","detail":{"action_record":{"run_nonce":"%s","session_control":{"open":{"run_nonce":"%s"}}}}}\n' \
+    "$(date -u -d "$start days ago" +%FT%T)" "$s" "$r" "$r" >"$e/evidence-$s-0.jsonl"
+  echo '{"v":2,"seq":1}' >"$e/evidence-$s-10000.jsonl"
+  echo '{}' >"$e/chain-link-$s.json"
+  : >"$e/writer-$s.lock"
+  echo '{}' >"$e/ael/$r/recorders/pipelock.jsonl"
+  touch -d "$start days ago" "$e/evidence-$s-0.jsonl"
+  touch -d "$2 days ago" "$e/evidence-$s-10000.jsonl"
+}
+# pl_sessions -> the session letters still in evidence/, sorted; whole_session C
+# fails unless all of session C is under DIR (evidence, pruning)
+pl_sessions() { find "$T/pipelock-data/evidence" -maxdepth 1 -name 'evidence-*-0.jsonl' -printf '%f\n' | sed -E 's/^evidence-proxy\.run\.(.).*/\1/' | sort | paste -sd' '; }
+whole_session() {
+  local d=$T/pipelock-data/${2:-evidence} f
+  for f in "evidence-$(sid "$1")-0.jsonl" "evidence-$(sid "$1")-10000.jsonl" "chain-link-$(sid "$1").json" \
+    "writer-$(sid "$1").lock" "ael/$(rid "$1")/recorders/pipelock.jsonl"; do
+    [[ -e $d/$f ]] || fail "session $1: no $f in ${2:-evidence}"
+  done
+}
+no_leftovers() { [[ ! -e $T/pipelock-data/pruning && ! -e $T/pipelock-data/pruned ]] || fail "a removal's folder is left"; }
+pl_files() { (cd "$T/pipelock-data" && find . -printf '%p %T@ %s\n' | sort); }
+
+# The lines of pipelock's report, as tests/run-pipelock.sh gets them from a real
+# one: torn C [AT] (a last line cut off), seal C D [AT] (D's seal for it), and
+# verify_report N FAILED FINDING... -> the N-th verification fails so
+torn() { printf '  - corrupt_chain: %s: reading evidence-%s-0.jsonl: reading evidence file: torn JSONL tail: /data/evidence/evidence-%s-0.jsonl at byte %s (last complete boundary %s)' "$(sid "$1")" "$(sid "$1")" "$(sid "$1")" "${2:-8915}" "${2:-8915}"; }
+seal() { printf '  - attested_discontinuity: %s: linked across attested discontinuity from %s: shard evidence-%s-0.jsonl byte %s; evidence remains damaged' "$(sid "$2")" "$(sid "$1")" "$(sid "$1")" "${3:-8915}"; }
+verify_report() {
+  local n=$1 c failed=""
+  for c in $2; do failed+="${failed:+, }$(sid "$c")"; done
+  shift 2
+  {
+    printf 'WHOLE-RECORDER: /data/evidence (session %s)\n  Entries:   8 recorder entries hash-chain-verified and in-taxonomy\n\n' "$(sid f)"
+    printf 'RESTART CONTINUITY FAILED: base "proxy": 4 chain(s), 1 linked, 1 unlinked, %d link finding(s)\n' $#
+    (($# == 0)) || printf '%s\n' "$@"
+    printf "  Note: an unlinked run claims no predecessor. That is normal for a first run or concurrent runs,\n"
+    printf 'INCOMPLETE RUNS (1): %s\n' "$(sid d)"
+    printf 'whole-recorder verification failed for %d of 4 chain(s): %s\n' "$(wc -w <<<"$failed")" "$failed"
+  } >"$T/verify-$n"
+}
+
+# Four sessions: a, b and c ended, d is the newest.
+four_sessions() {
+  added
+  pl_session a 120
+  pl_session b 100
+  pl_session c 10
+  pl_session d 0 9
+}
+
+test_receipts_names_a_session_a_crash_cut_off() {
+  four_sessions
+  verify_report 1 b "$(torn b)" "$(seal b c)"
+  ctl receipts alfred
+  ok_rc
+  eq "$(cat "$T/verifications")" 1
+  out_has "alfred: a crash cut off session $(sid b) at $(date -d "@$(stat -c %Y "$T/pipelock-data/evidence/evidence-$(sid b)-10000.jsonl")" '+%F %T'): its last line is incomplete, and whatever pipelock was writing then is lost"
+  out_has "the seal shows that the file has not changed since then, not that the crash was an accident"
+  out_lacks "do not verify"
+  eq "$(grep -oE '^[0-9-]+ [0-9:]+  proxy\.run\..' "$OUT" | grep -o '.$' | paste -sd' ')" "d c b a"
+}
+
+# The guide shows this output; only the session and the time differ.
+test_receipts_guide_shows_the_crash_output() {
+  four_sessions
+  verify_report 1 b "$(torn b)" "$(seal b c)"
+  ctl receipts alfred
+  ok_rc
+  local norm='s/proxy\.run\.[0-9a-f]{32}/SESSION/; s/[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}/TIME/'
+  sed -nE "/^alfred: a crash/,/verifies\$/ { $norm; p }" "$ROOT/docs/egress-firewall.md" >"$T/guide"
+  [[ $(wc -l <"$T/guide") == 3 ]] || fail "the guide lacks the crash output"
+  eq "$(grep '^alfred: ' "$OUT" | sed -E "$norm")" "$(cat "$T/guide")"
+}
+
+test_receipts_names_two_crashes() {
+  four_sessions
+  verify_report 1 "a c" "$(torn a 700)" "$(torn c)" "$(seal c d)" "$(seal a b 700)"
+  ctl receipts alfred
+  ok_rc
+  out_has "a crash cut off session $(sid a)"
+  out_has "a crash cut off session $(sid c)"
+  out_lacks "a crash cut off session $(sid b)"
+}
+
+# damaged NAME FAILED FINDING... -> the report counts as damage, not as a crash
+damaged() {
+  local what=$1
+  shift
+  verify_report 1 "$@"
+  rm -f "$T/verifications"
+  ctl receipts alfred
+  [[ $RC != 0 ]] || fail "$what: taken for a crash"
+  grep -qF "alfred: the receipts do not verify" "$OUT" || fail "$what: no message"
+  ! grep -qF "a crash cut off" "$OUT" || fail "$what: called a crash"
+  eq "$(cat "$T/verifications")" 3
+}
+
+test_receipts_takes_a_changed_file_for_damage() {
+  four_sessions
+  damaged "the cut-off file changed after the seal" b "$(torn b)" \
+    "  - invalid_recovery_seal: $(sid c): recovery seal shard or prefix binding mismatch"
+  damaged "a whole line rewritten" b \
+    "  - corrupt_chain: $(sid b): reading evidence-$(sid b)-0.jsonl: reading evidence file: evidence tail prefix hash mismatch" \
+    "  - invalid_recovery_seal: $(sid c): evidence tail prefix hash mismatch"
+  damaged "a closed session shortened" b "$(torn b)" "  - predecessor_unverified: $(sid c): predecessor \"$(sid b)\" did not verify"
+}
+
+test_receipts_takes_a_crash_and_other_damage_for_damage() {
+  four_sessions
+  damaged "another session's end cut off" "a b" "$(torn a)" "$(torn b)" "$(seal b c)" \
+    "  - predecessor_unverified: $(sid b): predecessor \"$(sid a)\" did not verify"
+  damaged "another session listed as failed" "a b" "$(torn b)" "$(seal b c)"
+  damaged "a missing session" b "$(torn b)" "$(seal b c)" "  - dangling_link: $(sid a): linked by nothing"
+}
+
+test_receipts_takes_an_unknown_report_for_damage() {
+  four_sessions
+  damaged "an unknown finding" b "$(torn b)" "$(seal b c)" "  - something_new: $(sid a): never seen"
+  damaged "no findings" b
+  damaged "a seal at another position" b "$(torn b)" "$(seal b c 8000)"
+  damaged "a seal for another session" b "$(torn b)" "$(seal a b)"
+  damaged "the same seal twice" b "$(torn b)" "$(seal b c)" "$(seal b d)"
+  # A finding in a form lolloctl does not know, which the count gives away.
+  damaged "a finding without its dash" b "$(torn b)" "$(seal b c)" "* corrupt_chain: $(sid a): x"
+}
+
+test_receipts_says_when_a_crash_is_not_sealed_yet() {
+  four_sessions
+  verify_report 1 d "$(torn d)"
+  ctl receipts alfred
+  bad_rc
+  out_has "alfred: the receipts do not verify yet: the newest session, $(sid d), ends in a half-written line, as after a crash, and pipelock has not started since to seal it; run lolloctl up alfred"
+  # The same end in an older session is damage: its successor should hold a seal.
+  damaged "an older session's end" c "$(torn c)"
+}
+
+# Of a stack's only session pipelock reports the error itself, not a list.
+test_receipts_says_when_the_only_session_is_not_sealed_yet() {
+  added
+  pl_session d 0 9
+  only() {
+    printf 'RESTART CONTINUITY FAILED: base "proxy": 1 chain(s), 0 linked, 1 unlinked, 1 link finding(s)\n  unlinked: %s\n%s\n%s\n' \
+      "$(sid d)" "$1" "reading recorder session: $2" >"$T/verify-1"
+  }
+  local line
+  line=$(torn d)
+  only "$line" "${line#*: *: }"
+  ctl receipts alfred
+  bad_rc
+  out_has "the receipts do not verify yet: the newest session, $(sid d), ends in a half-written line"
+  # Another error than the one in the list, or none, is not known to be a crash.
+  only "$line" "reading evidence file: evidence tail prefix hash mismatch"
+  ctl receipts alfred
+  bad_rc
+  out_lacks "do not verify yet"
+  out_has "the receipts do not verify"
+  sed -i '/^reading recorder session/d' "$T/verify-1"
+  ctl receipts alfred
+  bad_rc
+  out_lacks "do not verify yet"
+}
+
+test_receipts_prune_refuses_a_value_that_is_not_days() {
+  local v
+  four_sessions
+  for v in 0 00 -5 1.5 90d "$T/report.html" ""; do
+    ctl receipts alfred --prune "$v"
+    [[ $RC != 0 ]] || fail "--prune '$v' accepted"
+    out_has "--prune <days> [--dry-run|--yes]"
+  done
+  ctl receipts alfred --prune
+  bad_rc
+  out_has "usage:"
+  log_lacks "docker run"
+}
+
+test_receipts_prune_refuses_options_that_do_not_go_together() {
+  four_sessions
+  local a
+  for a in "--prune 90 $T/report.html" "$T/report.html --prune 90" "--dry-run" "--yes" "--prune 90 --yes --dry-run"; do
+    # shellcheck disable=SC2086 # the arguments, split
+    ctl receipts alfred $a
+    [[ $RC != 0 ]] || fail "'$a' accepted"
+    out_has "usage:"
+  done
+  log_lacks "docker run"
+}
+
+test_receipts_prune_removes_the_old_sessions() {
+  four_sessions
+  ctl receipts alfred --prune 90 --yes
+  ok_rc
+  eq "$(pl_sessions)" "c d"
+  whole_session c
+  whole_session d
+  no_leftovers
+  # Nothing of theirs is left, and the key is untouched.
+  eq "$(find "$T/pipelock-data" -name "*$(sid a)*" -o -name "*$(sid b)*" -o -name "$(rid a)" -o -name "$(rid b)")" ""
+  eq "$(cat "$T/pipelock-data/keys/receipt-signing.json")" key
+  eq "$(cat "$T/verifications")" 2
+  out_has "to remove: 2 session(s), from $(date -d "121 days ago" +%F)"
+  out_has "to keep:   2 session(s), from $(date -d "11 days ago" +%F)"
+  out_has "exist only in earlier backups"
+  out_has "alfred: removed 2 session(s)"
+  # The volume is writable only for lolloctl's script, in an otherwise equal container.
+  log_has "${PIPELOCK_RUN%:ro} --entrypoint sh lollo-pipelock:local -c set -eu"
+  eq "$(grep -c -- '-v lollo-alfred_pipelock-data:/data --entrypoint' "$T/calls.log")" 2
+}
+
+test_receipts_prune_keeps_a_session_that_ran_long() {
+  added
+  pl_session a 10 200
+  pl_session b 0
+  ctl receipts alfred --prune 90 --yes
+  ok_rc
+  eq "$(pl_sessions)" "a b"
+  out_has "nothing to remove"
+}
+
+test_receipts_prune_always_keeps_the_newest() {
+  added
+  pl_session a 200
+  ctl receipts alfred --prune 90 --yes
+  ok_rc
+  out_has "nothing to remove"
+  eq "$(pl_sessions)" a
+  pl_session b 150
+  ctl receipts alfred --prune 90 --yes
+  ok_rc
+  eq "$(pl_sessions)" b
+}
+
+test_receipts_prune_takes_a_huge_number_of_days() {
+  four_sessions
+  ctl receipts alfred --prune 99999999999999999999999 --yes
+  ok_rc
+  out_has "nothing to remove"
+}
+
+test_receipts_prune_only_touches_the_pipelock_it_is_told() {
+  four_sessions
+  ctl receipts alfred --prune 90 --yes
+  ok_rc
+  log_lacks "browser-pipelock-data"
+  : >"$T/calls.log"
+  pl_session a 120
+  ctl receipts alfred --browser --prune 90 --yes
+  ok_rc
+  log_lacks "alfred_pipelock-data"
+  log_has "-v lollo-alfred_browser-pipelock-data:/data --entrypoint sh"
+}
+
+test_receipts_prune_dry_run_changes_nothing() {
+  local before
+  four_sessions
+  before=$(pl_files)
+  ctl receipts alfred --prune 90 --dry-run
+  ok_rc
+  out_has "to remove: 2 session(s)"
+  out_lacks "Remove them?"
+  eq "$(pl_files)" "$before"
+  log_lacks "pipelock-data:/data --entrypoint"
+  [[ ! -e $D/stacks/alfred/.receipts.lock ]] || fail "a lock file was made"
+}
+
+test_receipts_prune_needs_a_terminal_or_yes() {
+  local before
+  four_sessions
+  before=$(pl_files)
+  ctl receipts alfred --prune 90 </dev/null
+  bad_rc
+  out_has "--yes"
+  out_has "--dry-run"
+  eq "$(pl_files)" "$before"
+  log_lacks "docker run"
+}
+
+# Release mode, where the wrapper can say that stdin is a terminal, so the
+# answer can come from a pipe here.
+test_receipts_prune_asks() {
+  local before a
+  four_sessions
+  release_on
+  before=$(pl_files)
+  for a in n "" "yes please"; do
+    LOLLOCTL_STDIN_TTY=1 ctl receipts alfred --prune 90 <<<"$a"
+    bad_rc
+    out_has "Remove them? [y/N]"
+    out_has "nothing was removed"
+    eq "$(pl_files)" "$before"
+  done
+  LOLLOCTL_STDIN_TTY=1 ctl receipts alfred --prune 90 <<<"y"
+  ok_rc
+  eq "$(pl_sessions)" "c d"
+}
+
+test_receipts_prune_refuses_damaged_records() {
+  local before
+  four_sessions
+  before=$(pl_files)
+  verify_report 1 b "$(torn b)" "  - invalid_recovery_seal: $(sid c): recovery shard is not torn"
+  ctl receipts alfred --prune 90 --yes
+  bad_rc
+  out_has "nothing was removed. Find out why"
+  eq "$(pl_files)" "$before"
+  log_lacks "pipelock-data:/data --entrypoint"
+}
+
+test_receipts_prune_goes_on_after_a_crash() {
+  four_sessions
+  verify_report 1 b "$(torn b)" "$(seal b c)"
+  echo "CHAIN VALID" >"$T/verify-2"
+  ctl receipts alfred --prune 90 --yes
+  ok_rc
+  out_has "a crash cut off session $(sid b)"
+  eq "$(pl_sessions)" "c d"
+}
+
+test_receipts_prune_puts_the_sessions_back_when_the_rest_does_not_verify() {
+  local s
+  four_sessions
+  echo "CHAIN VALID" >"$T/verify-1"
+  verify_report 2 "" "  - dangling_link: $(sid b): its successor is missing"
+  ctl receipts alfred --prune 90 --yes
+  bad_rc
+  out_has "they were put back and nothing was removed"
+  eq "$(pl_sessions)" "a b c d"
+  for s in a b c d; do whole_session "$s"; done
+  no_leftovers
+}
+
+# aside C... -> sessions C were set aside by a removal that was interrupted
+aside() {
+  local c f e=$T/pipelock-data/evidence p=$T/pipelock-data/pruning
+  mkdir -p "$p/ael"
+  for c in "$@"; do
+    for f in "$e"/*"$(sid "$c")"*; do mv "$f" "$p/"; done
+    mv "$e/ael/$(rid "$c")" "$p/ael/"
+  done
+}
+
+test_receipts_prune_puts_back_what_an_interrupted_run_set_aside() {
+  four_sessions
+  aside a b
+  # Interrupted halfway: b's folder had not moved yet.
+  mv "$T/pipelock-data/pruning/ael/$(rid b)" "$T/pipelock-data/evidence/ael/"
+  ctl receipts alfred --prune 365 --yes
+  ok_rc
+  out_has "alfred: put back 2 session(s)"
+  out_has "nothing to remove"
+  eq "$(pl_sessions)" "a b c d"
+  whole_session a
+  whole_session b
+  no_leftovers
+}
+
+test_receipts_prune_finishes_an_interrupted_deletion() {
+  four_sessions
+  aside a b
+  mv "$T/pipelock-data/pruning" "$T/pipelock-data/pruned"
+  rm "$T/pipelock-data/pruned/evidence-$(sid a)-0.jsonl"
+  ctl receipts alfred --prune 90 --yes
+  ok_rc
+  out_has "alfred: finished an earlier removal"
+  eq "$(pl_sessions)" "c d"
+  no_leftovers
+}
+
+test_receipts_says_when_sessions_are_set_aside() {
+  local before
+  four_sessions
+  aside a b
+  before=$(pl_files)
+  ctl receipts alfred
+  ok_rc
+  out_has "alfred: 2 session(s) are set aside"
+  out_has "'lolloctl receipts alfred --prune <days>' puts them back first"
+  ctl receipts alfred --prune 90 --dry-run
+  ok_rc
+  out_has "alfred: 2 session(s) are set aside"
+  eq "$(pl_files)" "$before"
+  mv "$T/pipelock-data/pruning" "$T/pipelock-data/pruned"
+  ctl receipts alfred --browser
+  ok_rc
+  out_has "while it deleted sessions"
+  out_has "'lolloctl receipts alfred --browser --prune <days>' finishes that"
+}
+
+test_receipts_prune_says_when_deleting_fails() {
+  four_sessions
+  stub STUB_RECEIPTS_FAIL=delete
+  ctl receipts alfred --prune 90 --yes
+  bad_rc
+  out_has "run the same command again to finish"
+  whole_session a pruning
+}
+
+test_receipts_prune_runs_once_at_a_time() {
+  local fd
+  four_sessions
+  exec {fd}>"$D/stacks/alfred/.receipts.lock"
+  flock -n "$fd"
+  ctl receipts alfred --prune 90 --yes
+  bad_rc
+  out_has "another removal of alfred's receipts, or a restore, is running"
+  eq "$(pl_sessions)" "a b c d"
+  exec {fd}>&-
+}
+
+# A copy made while sessions move could miss some that are then deleted.
+test_receipts_prune_does_not_run_beside_a_backup() {
+  local fd
+  four_sessions
+  exec {fd}>"$D/stacks/alfred/.receipts-moves.lock"
+  flock -sn "$fd"
+  ctl receipts alfred --prune 90 --yes
+  bad_rc
+  out_has "a backup of alfred is running; nothing was removed"
+  eq "$(pl_sessions)" "a b c d"
+  no_leftovers
+  aside a
+  ctl receipts alfred --prune 90 --yes
+  bad_rc
+  out_has "a backup of alfred is running; nothing was removed"
+  whole_session a pruning
+  exec {fd}>&-
+}
+
+test_backup_waits_for_a_removal_of_receipts() {
+  local holder
+  backed
+  flock "$D/stacks/alfred/.receipts-moves.lock" sleep 2 &
+  holder=$!
+  sleep 0.5
+  ctl backup alfred "$B"
+  ok_rc
+  out_has "alfred: waiting for a removal of old receipts to finish"
+  ! kill -0 "$holder" 2>/dev/null || fail "the backup did not wait"
+  # Two backups, to two places, do not wait for each other.
+  local fd
+  exec {fd}>"$D/stacks/alfred/.receipts-moves.lock"
+  flock -sn "$fd"
+  mkdir "$T/bk2"
+  ctl backup alfred "$T/bk2"
+  ok_rc
+  out_lacks "waiting for a removal"
+  exec {fd}>&-
+}
+
+test_restore_does_not_run_beside_a_removal_of_receipts() {
+  local fd
+  a_snapshot
+  exec {fd}>"$D/stacks/alfred/.receipts.lock"
+  flock -n "$fd"
+  ctl restore alfred "$S" --yes
+  bad_rc
+  out_has "alfred: a removal of alfred's receipts is running"
+  log_lacks "lolloctl.restore="
+  exec {fd}>&-
+}
+
+test_receipts_prune_stops_at_ctrl_c() {
+  four_sessions
+  stub STUB_RECEIPTS_INT=set-aside
+  ctl receipts alfred --prune 90 --yes
+  eq "$RC" 130
+  out_has "alfred: interrupted; lolloctl receipts alfred says if sessions are left set aside"
+  whole_session a pruning
+  whole_session b pruning
+  ctl receipts alfred --prune 90 --dry-run
+  out_has "2 session(s) are set aside"
+}
+
+# change ACTION [SESSION...] -> lolloctl's own script on $T/pipelock-data
+change() {
+  local script
+  script=$(bash -c '. <(sed -n "/^RECEIPTS_CHANGE=/,/^esac'"'"'$/p" "$1"); printf "%s" "$RECEIPTS_CHANGE"' _ "$H/lolloctl")
+  [[ -n $script ]] || fail "no RECEIPTS_CHANGE"
+  RC=0
+  sh -c "$script" sh "$T/pipelock-data" "$@" >"$OUT" 2>&1 || RC=$?
+}
+
+test_receipts_change_script_moves_whole_sessions() {
+  four_sessions
+  change set-aside "$(sid a)" "$(sid b)"
+  ok_rc
+  whole_session a pruning
+  whole_session b pruning
+  eq "$(pl_sessions)" "c d"
+  # Not twice, or two runs' sessions would mix.
+  change set-aside "$(sid c)"
+  bad_rc
+  whole_session c
+  change put-back
+  ok_rc
+  whole_session a
+  whole_session b
+  no_leftovers
+  change set-aside "$(sid a)"
+  change delete
+  ok_rc
+  eq "$(pl_sessions)" "b c d"
+  no_leftovers
+}
+
+test_receipts_change_script_refuses_other_names() {
+  local n before
+  four_sessions
+  before=$(pl_files)
+  for n in "" proxy "../keys" "proxy.run.*" "$(sid a)/../x" "$(sid a)0" "$(sid A)" "proxy.run.$(sid a)" "$(sid a)"$'\n'"x" "$(sid g)"; do
+    # A good name first: nothing moves when any is bad.
+    change set-aside "$(sid b)" "$n"
+    [[ $RC != 0 ]] || fail "took '$n'"
+    eq "$(pl_files)" "$before"
+  done
+  sed -i "s/$(rid a)/..\/..\/keys/g" "$T/pipelock-data/evidence/evidence-$(sid a)-0.jsonl"
+  before=$(pl_files)
+  change set-aside "$(sid b)" "$(sid a)"
+  bad_rc
+  out_has "its run is not 32 hex digits"
+  eq "$(pl_files)" "$before"
+}
+
+# A backup taken while sessions moved can hold one in both places.
+test_receipts_change_script_never_overwrites() {
+  local e=$T/pipelock-data/evidence p=$T/pipelock-data/pruning
+  four_sessions
+  aside a b
+  cp -a "$p/evidence-$(sid a)-0.jsonl" "$e/"
+  cp -a "$p/ael/$(rid a)" "$e/ael/"
+  change recover
+  ok_rc
+  whole_session a
+  whole_session b
+  no_leftovers
+  aside a
+  echo other >"$e/evidence-$(sid a)-0.jsonl"
+  change recover
+  bad_rc
+  eq "$(cat "$e/evidence-$(sid a)-0.jsonl")" other
+  [[ -s $p/evidence-$(sid a)-0.jsonl ]] || fail "the set-aside file is gone"
+}
+
+test_wrapper_mounts_nothing_for_receipts_prune() {
+  wrapper_in "$T/srv"
+  local run
+  mkdir "$T/90"
+  cd "$T"
+  wctl "$T/srv" receipts alfred --prune 90
+  ok_rc
+  run=$(grep '^docker run ' "$T/calls.log")
+  eq "$(grep -o ' -v ' <<<"$run" | wc -l)" 2
+  [[ $run == *" receipts alfred --prune 90" ]] || fail "arguments changed: $run"
+  : >"$T/calls.log"
+  mkdir "$T/reports"
+  wctl "$T/srv" receipts alfred --browser "$T/reports/r.html"
+  ok_rc
+  log_has "-v $T/reports:$T/reports"
+}
+
 # ── runtime audit ────────────────────────────────────────────────────────────
 # The stub runs the audit's scan with the host's bash on the letta-home it is
 # given, so these tests build a real one.
