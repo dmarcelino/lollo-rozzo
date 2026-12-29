@@ -425,7 +425,11 @@ case $args in
       case $p in
         search) printf '%s\n' searxng ddg-mcp ;;
         google) echo google-mcp ;;
-        telegram) echo channel-gateway ;;
+        telegram | slack | whatsapp)
+          # One container for every channel.
+          [[ -n ${gateway:-} ]] || echo channel-gateway
+          gateway=1
+          ;;
         cloudflared) echo cloudflared ;;
         lollo-vault) echo lollo-vault ;;
         lollo-gmail-triggers) echo lollo-gmail-triggers ;;

@@ -17,7 +17,8 @@ ARG PYTHON_VERSION=3.14.10
 
 FROM ghcr.io/astral-sh/uv:0.13.9 AS uv
 
-# Debian 12, like the app-server: what runs here runs there.
+# Debian 12, one release behind the app-server's 13: what is built against the
+# older glibc runs there.
 FROM debian:12-slim AS base
 ENV PIP_NO_CACHE_DIR=1 UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=manual UV_LINK_MODE=copy PYTHONDONTWRITEBYTECODE=1
 RUN apt-get update \
@@ -64,8 +65,18 @@ COPY tests ./tests
 ENV PATH=/opt/lollo-doc-tools/venv/bin:$PATH
 CMD ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
 
+# ICU for OfficeAgent's .NET, which the app-server's image lacks: only its three
+# libraries, for bin/officeagent alone.
+FROM base AS icu
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libicu72 \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir -p /opt/lollo-doc-tools/icu \
+ && for l in data i18n uc; do cp -L "$(find /usr/lib -name "libicu$l.so.72")" /opt/lollo-doc-tools/icu/ || exit 1; done
+
 FROM base AS assemble
 COPY --from=office /opt/lollo-doc-tools/office /opt/lollo-doc-tools/office
+COPY --from=icu /opt/lollo-doc-tools/icu /opt/lollo-doc-tools/icu
 COPY --from=python /opt/lollo-doc-tools/python /opt/lollo-doc-tools/python
 COPY --from=python /opt/lollo-doc-tools/venv /opt/lollo-doc-tools/venv
 COPY office/config.json /opt/lollo-doc-tools/office/config.json

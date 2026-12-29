@@ -84,7 +84,8 @@ RUN mkdir /opt/lollo-editor/no-extensions && echo '[]' >/opt/lollo-editor/no-ext
 FROM base AS test
 ARG CODE_SERVER_VERSION
 ENV CODE_SERVER_VERSION=$CODE_SERVER_VERSION
-# Real git for shell-git's tests, Debian 12's as in the shell, off PATH: the tests
+# Real git for shell-git's tests, off PATH. It is Debian 12's, one release behind the
+# shell's (Debian 13, from the app-server's image) until this image moves too: the tests
 # put /usr/lib/git-core on the fake shell's PATH, and the image itself has no git.
 RUN apt-get update && apt-get install -y --no-install-recommends git \
   && rm -rf /var/lib/apt/lists/* /usr/bin/git /usr/bin/git-*

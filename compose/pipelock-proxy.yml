@@ -33,8 +33,8 @@
 # settings.yml, which is not ours); it follows these variables because its
 # HTTP client (curl_cffi) does by default. The BFF's Bun follows them for
 # fetch, node:https and web-push with no other setting. channel-gateway's
-# Telegram client (grammy) ignores them, which is why `telegram` and
-# `lollo-pipelock` are refused together (profile_unmet). Upstream seams listed
+# Telegram, Slack and WhatsApp clients ignore them, which is why those profiles
+# are refused beside `lollo-pipelock` (profile_unmet). Upstream seams listed
 # in CONTRIBUTING.md, to check on every upgrade.
 #
 # Both spellings: curl reads only the lowercase http_proxy, other tools only

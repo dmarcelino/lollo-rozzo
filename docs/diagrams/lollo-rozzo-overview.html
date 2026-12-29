@@ -7280,6 +7280,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <li>google-creds: the BFF, google-mcp, and lollo-gmail-triggers read-only.</li>
           <li>code-server-sock, code-server-data, code-exec-keys: only the code editor&#39;s services.</li>
           <li>state/lollo/gmail-triggers: only lollo-gmail-triggers, outside every app-server mount.</li>
+          <li>state/whatsapp-auth: only channel-gateway, and the BFF read-only, outside every app-server mount. state/purge-queue: the BFF lists conversations to delete there, and the app-server removes them as it starts.</li>
         </ul>
       </div>
 
@@ -7292,7 +7293,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <li>lollo-*: this repo&#39;s extras; lollo starts with any lollo page profile, lollo-notifications with any sender&#39;s (lollo-vault, lollo-browser, lollo-gmail-triggers, lollo-news-radar, lollo-mini-apps). lollo-browser needs lollo-pipelock.</li>
           <li>lollo-mail-screen has no profile of its own: it runs with lollo-gmail-triggers or lollo-outlook, on the default network only, read-only and with no volume.</li>
           <li>search (searxng, ddg-mcp), google (google-mcp), cloudflared (required): upstream&#39;s.</li>
-          <li>Not drawn: channel-gateway (upstream&#39;s telegram profile, refused with lollo-pipelock until its client follows the proxy), which also shares the app-server&#39;s namespace.</li>
+          <li>Not drawn: channel-gateway (upstream&#39;s telegram, slack and whatsapp profiles, refused with lollo-pipelock until their clients follow the proxy), which also shares the app-server&#39;s namespace.</li>
         </ul>
       </div>
     </div>
