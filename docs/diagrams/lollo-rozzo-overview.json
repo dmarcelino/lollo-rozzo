@@ -10,7 +10,7 @@
       "url": "https://github.com/dmarcelino/lollo-rozzo.git",
       "provider": "github",
       "link_mode": "web",
-      "revision": "4a1b2b95d74a3701cc88ebf1b6c87f0c8299c2fe"
+      "revision": "af4e3d55c6f94ff06d8b370bf7011a34faad3e90"
     }
   },
   "components": [
@@ -1015,7 +1015,8 @@
       "from": "outlook",
       "to": "outlook-signin",
       "label": "DevTools; its only proxy",
-      "variant": "security"
+      "variant": "security",
+      "toSide": "left"
     }
   ],
   "cards": [
@@ -1040,7 +1041,7 @@
         "lollo-mail-screen (no page, no route) answers Gmail triggers and Outlook, which each post an email with a token only they and it hold, with a level and reason codes, never text from the email. It calls the operator's model, any OpenAI-compatible endpoint (host.docker.internal for one on the Docker host), directly, not through lollo-pipelock. Detection, not a boundary.",
         "With lollo-pipelock, the app-server's namespace is on internal networks only and lollo-pipelock is its one way out, SSH included; the browser's engine leaves only through its own pipelock, which reaches no private host.",
         "lollo-news-radar fetches public websites through lollo-pipelock, public addresses only (not drawn).",
-        "lollo-outlook calls Outlook REST v2.0 directly, never through pipelock (not drawn). Its sign-in browser's only way out is lollo-outlook's proxy, to Microsoft's sign-in hosts and those the person allowed.",
+        "lollo-outlook calls Outlook REST v2.0 and, only while the person has them on, SharePoint, Microsoft Graph and Microsoft's search directly, never through pipelock (not drawn). Its sign-in browser's only way out is lollo-outlook's proxy: to Microsoft's sign-in hosts, the person's two SharePoint hosts while SharePoint is on, Graph while Teams or Planner is on, and those the person allowed.",
         "Chromium's sandbox stays on in the browser's engine, which holds no data and obeys only lollo-browser."
       ]
     },
