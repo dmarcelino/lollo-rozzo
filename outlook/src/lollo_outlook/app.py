@@ -21,6 +21,7 @@ from lollo_common.limits import BodyLimit
 from lollo_common.lollo import stylesheet
 from lollo_common.mailscreen import Finding, Part, Verdict, not_screened
 from lollo_common.text import one_line
+from markupsafe import Markup
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -47,6 +48,7 @@ from .levels import (
 )
 from .mcp_tools import build_server
 from .paging import Page
+from .panels import HOSTS, SCREENING, Screening, panels
 from .planner_client import NotThere, PlannerError
 from .planner_reader import title_of
 from .screenstore import MAX_TRUSTED, TrustedError
@@ -139,19 +141,22 @@ Handler = Callable[[HttpRequest, str], Awaitable[Response]]
 # one means off. SharePoint, Teams and Planner have forms of their own, so saving the others
 # leaves them alone.
 PAGE_SERVICES = tuple(service for service in SERVICES if service not in (SHAREPOINT, TEAMS, PLANNER))
-# What each of Planner's levels adds, for the person who chooses one.
+# What each of Planner's levels adds, for the person who chooses one. What decides the choice
+# is said here and not behind an (i). Constants, never built from a value: Markup isn't escaped.
 PLANNER_LEVELS = {
-    "readonly": "read plans, buckets, tasks and their details",
-    "create": "also add tasks, for nobody or for you",
-    "edit": "also change your own tasks: agents can overwrite their title, description and checklist",
+    "readonly": Markup("read <strong>every plan your account can open</strong>, not only the ones you list"),
+    "create": Markup("also add tasks, for nobody or for you. Everyone in the plan sees them <strong>under your name</strong>"),
+    "edit": "also change tasks assigned only to you: agents can overwrite their title, description and checklist, for good",
     "manage": "also change anyone's tasks, so agents can overwrite your colleagues' too, assign them to the people "
     "listed below, and take people off them",
     "full": "also delete any task, for good",
 }
 # The same for Teams.
 TEAMS_LEVELS = {
-    "readonly": "list, read and search your chats, as said above",
-    "self-messages": "also write to you, in your own chat with yourself",
+    "readonly": "list, read and search those chats",
+    "self-messages": Markup(
+        "also write to you, in your own chat with yourself. Teams shows these messages <strong>as your own</strong>."
+    ),
 }
 # Why a chat is left out unless it is allowed (teams_rules.py), for the person whose chats they are.
 LEFT_OUT_WORDS = {
@@ -226,6 +231,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         refused: str = "",
         trusted_text: str | None = None,
         signin_error: str = "",
+        hosts_error: bool = False,
         sharepoint_error: str = "",
         sharepoint_form: dict[str, Any] | None = None,
         teams_error: str = "",
@@ -247,13 +253,27 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             }
             for w in store.withheld()
         ]
+        problem, status_info = await screen_problem(), service.status()
+        errors = {
+            HOSTS: hosts_error,
+            SCREENING: refused,
+            SHAREPOINT: sharepoint_error,
+            TEAMS: teams_error,
+            PLANNER: planner_error,
+        }
+        unscreened = store.unscreened_last_day()
         return render(
             "page.html",
             email,
             status=status,
-            status_info=service.status(),
+            status_info=status_info,
+            panels=panels(
+                status_info,
+                Screening(store.enabled, not problem, len(items), unscreened),
+                [name for name, said in errors.items() if said],
+            ),
             screen_on=store.enabled,
-            screen_problem=await screen_problem(),
+            screen_problem=problem,
             refused=refused,
             signin_error=signin_error,
             trusted_text="\n".join(store.trusted()) if trusted_text is None else trusted_text,
@@ -280,7 +300,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             planner_form=planner_form
             or {"level": service.policy.level(PLANNER) or "", "assignees": "\n".join(service.policy.planner_assignees)},
             withheld=items,
-            unscreened=store.unscreened_last_day(),
+            unscreened=unscreened,
         )
 
     async def index(request: HttpRequest, email: str) -> Response:
@@ -673,7 +693,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         try:
             service.hosts.allow(host if isinstance(host, str) else "")
         except HostError as e:
-            return await show(email, 400, signin_error=f"The host was not allowed. {e}")
+            return await show(email, 400, signin_error=f"The host was not allowed. {e}", hosts_error=True)
         return signin_section("hosts")
 
     async def remove_host(request: HttpRequest, email: str) -> Response:
@@ -763,6 +783,7 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
         Route("/screening/trusted", page(set_trusted, post=True), methods=["POST"]),
         Route("/screening/release", page(release, post=True), methods=["POST"]),
         Route("/app.js", page(static_file("app.js", "text/javascript"), asset=True)),
+        Route("/panels.js", page(static_file("panels.js", "text/javascript"), asset=True)),
         Route("/sharepoint.js", page(static_file("sharepoint.js", "text/javascript"), asset=True)),
         Route("/lollo.css", page(static_bytes(stylesheet(), "text/css"), asset=True)),
         Route("/app.css", page(static_file("app.css", "text/css"), asset=True)),

@@ -450,6 +450,7 @@ class Service:
                 "step": self.signin.step,
                 "message": self._signin_message(),
                 "refused": self.hosts.refused(),
+                "stopped_by": self.signin.stopped_by,
                 "allowed": self.hosts.allowed(),
             },
             "sharepoint": self._sharepoint_status(),

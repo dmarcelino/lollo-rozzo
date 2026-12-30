@@ -20,7 +20,7 @@ from lollo_outlook.levels import (
 from lollo_outlook.service import MAX_REFUSED_SITES
 from lollo_outlook.signin import SHAREPOINT_AGAIN, SigninError
 
-from .conftest import NAVIGATE, ORIGIN, PEER, connect, make_jwt
+from .conftest import NAVIGATE, ORIGIN, PEER, connect, in_view, make_jwt, panel
 from .sharepoint import ONEDRIVE, SITES, fedauth, turn_on
 
 ON = {"levels": {"sharepoint": "readonly"}, "sharepointAddress": SITES}
@@ -182,10 +182,13 @@ def save(page, level="readonly", address=SITES, sites="/sites/finance"):
 
 def test_the_section_says_what_it_is_and_saves(page, service):
     html = show(page)
-    section = html[html.index('id="sharepoint"') : html.index('id="screening"')]
+    section = panel(html, "sharepoint")
     for said in ("never change, share or delete", "own limit, not Microsoft's", "ask your IT", "Nothing checks the text inside a file"):
-        assert said in section
-    assert "Sign in to SharePoint" not in section
+        assert said in " ".join(section.split())
+    limits = " ".join(panel(section, "sharepoint-limits").split())
+    for said in ("own limit, not Microsoft's", "ask your IT department first", "Nothing checks the text inside a file"):
+        assert said in limits and said not in in_view(section)
+    assert "never change, share or delete" in in_view(section) and "Sign in to SharePoint" not in section
     r = save(page, sites="/sites/finance\r\n/personal/alfred_example_com")
     assert (r.status_code, r.headers["location"]) == (303, "/outlook/#sharepoint")
     assert service.policy.sharepoint_hosts == (SITES, ONEDRIVE) and service.connects == [True]
@@ -278,7 +281,7 @@ def test_a_folder_on_another_address_is_kept_once_the_person_saw_it(page, servic
 def test_every_site_a_folder_stands_for_is_named(page):
     names = [f"/sites/a-rather-long-name-of-a-site-{i}" for i in range(MAX_SITES)]
     r = save(page, sites="\n".join(f"{name}/Docs" for name in names))
-    banner = re.search(r'role="alert"><p>(.*?)</p>', r.text[r.text.index('id="sharepoint"') :], re.DOTALL)[1]
+    banner = re.search(r'role="alert"><p>(.*?)</p>', panel(r.text, "sharepoint"), re.DOTALL)[1]
     assert r.status_code == 400 and all(name in banner for name in names)
 
 
@@ -310,14 +313,14 @@ def test_every_control_has_a_label_and_works_without_script(page, service):
     save(page)
     service.note_refused_site("/sites/design")
     html = show(page)
-    section = html[html.index('id="sharepoint"') : html.index('id="screening"')]
+    section = panel(html, "sharepoint")
     controls = set(re.findall(r'<(?:input|select|textarea) id="([^"]+)"', section))
     assert controls == {"sharepoint_level", "sharepoint_address", "sharepoint_sites"}
     assert controls == set(re.findall(r'<label for="([^"]+)"', section))
     for hint in re.findall(r'aria-describedby="([^"]+)"', section):
         assert f'id="{hint}"' in section
     # Every action is a form's own button, so the keyboard reaches it; nothing sets an order.
-    assert section.count("<form") == section.count("<button") and "tabindex" not in section and "<script" not in section
+    assert section.count("<form") == section.count('<button class="button') and "tabindex" not in section and "<script" not in section
     assert 'aria-label="Add /sites/design"' in section
 
 

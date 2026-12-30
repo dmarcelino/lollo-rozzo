@@ -197,6 +197,22 @@ async def test_a_step_that_never_comes_back_ends_with_the_sign_ins_time(service,
     assert service.store.account == EMAIL and "in time" in states(service)[SITES][1]
 
 
+async def test_a_refused_host_that_stops_sharepoint_is_given(service, signin, browsers):
+    turn_on(service, "/sites/finance", connected=False)
+    signin.at = {SITES: "sso.example.com", ONEDRIVE: "form"}
+    await signin.begin()
+    service.hosts.note_refused("sso.example.com")
+    await until(lambda: browsers and ONEDRIVE in browsers[0].opened())
+    assert service.status()["signin"]["stopped_by"] == "", "it is not over yet"
+    await asyncio.sleep(0.1)  # its form is on screen by then
+    browsers[0].arrive(ONEDRIVE)
+    await finished(signin)
+    assert "sso.example.com" in states(service)[SITES][1] and states(service)[ONEDRIVE] == ("connected", "")
+    assert service.status()["signin"]["stopped_by"] == "sso.example.com"
+    service.hosts.allow("sso.example.com")
+    assert service.status()["signin"]["stopped_by"] == ""
+
+
 @pytest.mark.parametrize("person", [True, False])
 async def test_sharepoint_behind_defender_for_cloud_apps_is_refused_at_once(service, signin, person):
     signin.at = {host: f"{host}.mcas.ms" for host in NAMES}

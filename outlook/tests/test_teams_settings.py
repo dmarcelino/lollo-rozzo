@@ -22,7 +22,7 @@ from lollo_outlook.levels import (
     policy_to_json,
 )
 
-from .conftest import NAVIGATE, ORIGIN, PEER, call_tool, make_jwt, session
+from .conftest import NAVIGATE, ORIGIN, PEER, call_tool, in_view, make_jwt, panel, session
 from .teams import ALFRED, CUSTOMER, HAL, LUCIUS, TID, chat_id, graph_token, let_in, sign_in, turn_on
 
 ME = [ALFRED, TID]
@@ -145,8 +145,7 @@ def show(page, path=""):
 
 
 def section(page):
-    html = show(page)
-    return html[html.index('id="teams"') : html.index('id="screening"')]
+    return panel(show(page), "teams")
 
 
 def fields(html, name):
@@ -172,7 +171,7 @@ def test_connecting_lets_agents_read_and_turning_off_ends_it(page, service, fake
     fake_teams.chat("budget", HAL)
     customer = fake_teams.chat("customer", CUSTOMER)
     html = section(page)
-    assert "Connect Teams" in html and "Turn Teams off" not in html and "own limit, not Microsoft's" in html and "IT department" in html
+    assert "Connect Teams" in html and "Turn Teams off" not in html and "own, not Microsoft's" in html and "IT department" in html
     assert page.get("/outlook/teams", headers=NAVIGATE).status_code == 303, "there are no chats to show yet"
     assert fake_teams.requests == []
     r = post(page, "teams/connect")
@@ -187,7 +186,8 @@ def test_connecting_lets_agents_read_and_turning_off_ends_it(page, service, fake
 
 def test_what_agents_will_see_is_said_beside_the_button_that_connects(page):
     html = " ".join(section(page).split())
-    points = html[html.index("Before you connect") : html.index("Connect Teams</button>")]
+    assert "Before you connect" in in_view(html)
+    points = in_view(html)[in_view(html).index("Before you connect") : in_view(html).index("Connect Teams</button>")]
     for said in (
         "all your chats with colleagues", "new ones included", "outside your organization stays closed until you allow it",
         "not told", "Nothing checks chats", "paste text from outside", "taken over", "IT department has to agree",
@@ -405,14 +405,43 @@ def test_the_page_says_what_self_messages_adds(page, service, fake_teams):
     post(page, "teams/connect")
     assert checked(page) == ["readonly"]
     said = " ".join(level_form(page).split())
+    points = " ".join(panel(show(page), "self-messages-points").split())
     for point in (
-        "in your own Teams chat, the one with yourself, and to nobody else", "<strong>as your own</strong>",
-        "the name the agent gives itself", "Nothing checks that name", "Agents can't read that chat",
+        "Agents can write in that chat and to nobody else, and can't read it", "keeps or reviews these messages as yours",
+        "the name the agent gives itself; nothing checks that name", "shows as unread, but don't count on a notification",
     ):  # fmt: skip
-        assert point in said, point
+        assert point in points and point in said, point
+    # What decides the choice is in the level's own line, and the rest is read out with it.
+    line = in_view(said)[in_view(said).index('value="self-messages"') :].split("</label>")[0]
+    assert "in your own chat with yourself" in line and "Teams shows these messages <strong>as your own</strong>" in line
+    assert 'aria-describedby="self-messages-points"' in line
     assert "gives no access to write" not in said
     whole = " ".join(section(page).split())
     assert "nor write to anyone but you" in whole and "never write" not in whole and "Read-only is" not in whole
+
+
+@pytest.mark.parametrize("state", ["off", "connecting", "connected", "not connected", "closed", "only reads"])
+def test_every_state_says_whose_limits_these_are(page, service, fake_teams, state):
+    if state == "only reads":
+        fake_teams.token = graph_token(scp="Chat.Read")
+    if state != "off":
+        turn_on(service, fake_teams, allow=state != "closed", level="self-messages")
+    if state in ("connecting", "not connected"):
+        service.graph.clear()
+        service.teams.opening(state == "connecting")
+    html = section(page)
+    limits = " ".join(panel(html, "teams-limits").split())
+    for point in (
+        "never react or delete, nor write to anyone but you, and only if you allow that", "Channels are always left out",
+        "this service's own, not Microsoft's", "such as write to other people", "Nothing checks the text of chats",
+        "ask your IT department first",
+    ):  # fmt: skip
+        assert point in limits, point
+    assert html.count('popovertarget="teams-limits"') == 1 and "IT department first" not in in_view(html)
+    assert ("Agents can read your chats with colleagues" in in_view(html)) is (state in ("connected", "only reads"))
+    assert ("<strong>can't read</strong> any chat" in in_view(html)) is (state == "closed")
+    assert ("gives no access to write" in in_view(html)) is (state == "only reads")
+    assert ("Before you connect" in html) is (state == "off")
 
 
 def test_the_person_sets_the_level_and_takes_it_back(page, service, fake_teams):

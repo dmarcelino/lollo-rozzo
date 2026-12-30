@@ -37,15 +37,17 @@ How it is built and wired, for developers: [outlook/README.md](../outlook/README
    When Outlook has loaded, the picture closes and the page says **Connected as**
    your address. **Cancel** stops a sign-in; after 10 minutes it stops by itself.
 3. **If your company signs you in on its own site** (a page that isn't Microsoft's),
-   the first attempt stops there, and the page lists that site's host as **refused**.
-   If you recognise it, press **Allow** and sign in again. The page lists the hosts you
-   allowed, each with **Remove**. Allow only a host you know is your company's.
+   the first attempt stops there, and **Sign-in hosts** opens on the page with that
+   site's host as **refused**. If you recognise it, press **Allow** and sign in again.
+   The same place lists the hosts you allowed, each with **Remove**. Allow only a host
+   you know is your company's. A sign-in that works can refuse hosts too: **Sign-in
+   hosts** then says how many there are to review, and you can leave them refused.
    You stay connected without signing in again: the service renews its access on its
    own while your Microsoft sign-in lasts. When Microsoft asks for your password or
    code again, agents are told Outlook isn't connected, and the page shows **Sign in
    again**.
-4. **Choose what agents may do.** On the Outlook page, set a level per service and
-   save:
+4. **Choose what agents may do.** Under **Email** on the Outlook page, set a level for
+   mail, calendar and tasks, and save:
 
    | Service | Levels (least to most) |
    |---|---|
@@ -65,7 +67,22 @@ How it is built and wired, for developers: [outlook/README.md](../outlook/README
      them. Leave empty for no restriction.
    - **Shared mailboxes:** one address per line. Agents may *read* these mailboxes
      and never write to them.
-   - **SharePoint**, **Teams chats** and **Planner** have their own sections, further down the page ([SharePoint](#sharepoint), [Teams chats](#teams-chats), [Planner](#planner)).
+
+**The other panels.** Below **Email** come **Screen mail before agents read it** ([Screening mail](#screening-mail)), [SharePoint](#sharepoint), [Teams chats](#teams-chats) and [Planner](#planner). They start collapsed; press a title to open one. A collapsed panel says how it stands, such as **Off** or **Connected, readonly**. It stands out when it needs you:
+
+| It says | What to do |
+|---|---|
+| **On, not working** (screening) | open it to see why; until then agents get mail marked unscreened |
+| **3 withheld** (screening) | look at them, and release what is harmless |
+| **Sign-in needed** (SharePoint) | open it and sign in as it says |
+| **1 site asked for** (SharePoint) | an agent asked for a site you didn't list: add it only if you know it |
+| **No sites listed** (SharePoint) | agents can read nothing there: list the sites they may read |
+| **Not connected** (Teams chats, Planner) | open it to see why and what to do |
+| **Agents can't read** (Teams chats) | turn Teams off and connect it again |
+
+Two more say that agents get less than the setting suggests, and don't stand out. **On, 12 unscreened** (screening): that many items reached agents unchecked in the last day, because the mail screen or its model could not judge them. **Connected, edit, no plans listed** (Planner): agents can read, but write in no plan until you list one.
+
+An **(i)** on the page opens more about the setting next to it.
 
 **What agents get of a message, event or task** is the text you would see when you open it. Text the sender hid is left out: white on white, a size of zero, comments, the description of an image. Text quoted from earlier mail and a forwarded message come apart from what the sender wrote. A very long part (over 12,000 characters) keeps its start and its end; the middle is left out, and the agent is told.
 
@@ -205,10 +222,10 @@ The levels, each including the ones before it:
 | Level | What it is for |
 |---|---|
 | off | nothing |
-| readonly | read plans, buckets, tasks and their details |
-| create | also add tasks, for nobody or for you |
-| edit | also change your own tasks: title, bucket, dates, priority, progress, description and checklist |
-| manage | also change anyone's tasks, assign them to people you list, and take anyone off a task |
+| readonly | read every plan your account can open, not only the ones you list: its buckets, tasks and their details |
+| create | also add tasks, for nobody or for you; everyone in the plan sees them under your name |
+| edit | also change tasks assigned only to you: title, bucket, dates, priority, progress, description and checklist. What an agent overwrites is gone |
+| manage | also change anyone's tasks, so agents can overwrite your colleagues' too, assign them to people you list, and take anyone off a task |
 | full | also delete any task, for good |
 
 - **Your own task** is one with you as its only assignee, also when a colleague created it. A task assigned to nobody is not your own, so at `edit` an agent can't change one it just added for nobody. An agent is told of each task whether it is yours. If a colleague is added at the very moment an agent changes your task, the change can still go through.

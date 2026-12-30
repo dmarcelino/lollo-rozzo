@@ -234,6 +234,14 @@ class SigninError(Exception):
     """A sign-in or renewal that ended without a token; the message is for the person."""
 
 
+class RefusedHost(SigninError):
+    """A sign-in that went to a host the sign-in browser may not reach."""
+
+    def __init__(self, host: str):
+        super().__init__(refused_host(host))
+        self.host = host
+
+
 class RanOut(LostAccess):
     """A renewal that had all its time and got nothing: nobody refused, so it is no
     SignInAgain. Each service says what that means for it."""
@@ -660,6 +668,7 @@ class Signin:
         self.run: Run | None = None
         self._task: asyncio.Task[None] | None = None
         self.outcome = ""  # what the last sign-in ended with, for the page
+        self._stopped_by: tuple[str, ...] = ()  # the refused hosts that stopped it
         self._step = OUTLOOK  # which service a sign-in is opening
         self.agent = ""
         # The connection whose renewal Microsoft refused (it asked for the person), for
@@ -760,12 +769,20 @@ class Signin:
             raise
         self.run = run
         self.outcome = ""
+        self._stopped_by = ()
         self._step = service
         self._task = asyncio.create_task(self._sign_in(run, service))
         # Cleanup runs however the task ends, even cancelled before it started.
         self._task.add_done_callback(lambda task: self._after_sign_in(run, task))
         log.info("a sign-in started")
         return run
+
+    @property
+    def stopped_by(self) -> str:
+        """The host that stopped the last sign-in, or a part of it, while it is still
+        refused; "" for none. Many are refused in a sign-in that works."""
+        refused = self._hosts.refused()
+        return next((host for host in self._stopped_by if host in refused), "")
 
     def _release(self) -> None:
         self._holder = ""
@@ -793,6 +810,7 @@ class Signin:
             log.info("a sign-in ended after %d minutes without reaching Outlook", SIGNIN_SECONDS // 60)
         except SigninError as error:
             self.outcome = str(error)
+            self._stopped_by = (error.host,) if isinstance(error, RefusedHost) else ()
             log.info("a sign-in ended: %s", error)
 
     def _after_sign_in(self, run: Run, task: asyncio.Task[None]) -> None:
@@ -835,7 +853,7 @@ class Signin:
                 if not hold:
                     raise SigninError(SIGN_IN_AGAIN)
                 if off_site and off_site in self._hosts.refused():
-                    raise SigninError(refused_host(off_site))
+                    raise RefusedHost(off_site)
                 # A sign-in form, or a company's own sign-in site (whose second
                 # factor may show no form at all): never navigated away from.
                 held = True
@@ -1019,6 +1037,7 @@ class Signin:
             sharepoint.opening(())
             for host, error in failed.items():
                 sharepoint.note(host, str(error))
+            self._stopped_by = tuple(error.host for error in failed.values() if isinstance(error, RefusedHost))
             log.info("a sign-in connected %d of %d SharePoint hosts", len(hosts) - len(failed), len(hosts))
 
     def _keep(self, connection: int, session: Session, host: str, cookies: list[dict[str, Any]]) -> None:
@@ -1086,7 +1105,7 @@ class Signin:
                     if not hold:
                         raise NeedsPerson(SHAREPOINT_AGAIN)
                     if off_site and off_site in self._hosts.refused():
-                        raise SigninError(refused_host(off_site))
+                        raise RefusedHost(off_site)
                     quiet = 0.0
                 else:
                     quiet = quiet or now

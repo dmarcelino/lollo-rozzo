@@ -10,7 +10,7 @@
 # directory; the quoted glob is expanded by node inside the container. For
 # notifications, its service worker's tests (notifications/tests/*.test.mjs) also
 # run in that Node image, unless pytest arguments narrow the run; and so do
-# Outlook's test of the SharePoint form's script (outlook/tests/*.test.mjs) and
+# Outlook's tests of its page's scripts (outlook/tests/*.test.mjs) and
 # Mini Apps' shell, SDK and check-app.mjs tests (mini-apps/tests/*.test.mjs, with the skill's folder). For
 # code-server (the gate), the editor image's own tests also run, unless pytest
 # arguments narrow the run; its first build downloads code-server. For

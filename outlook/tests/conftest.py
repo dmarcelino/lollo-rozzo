@@ -432,6 +432,24 @@ def service(
     return svc
 
 
+def panel(html: str, name: str) -> str:
+    """One panel of the page, from its own tag to its end; it fails when there is none.
+    A panel may hold others of its kind."""
+    [start] = [found.start() for found in re.finditer(rf'<(?:section|details|div)\b[^>]*\bid="{name}"', html)]
+    kind = html[start + 1 :].split(maxsplit=1)[0]
+    depth = 0
+    for tag in re.finditer(rf"<(/?){kind}\b", html[start:]):
+        depth += -1 if tag[1] else 1
+        if depth == 0:
+            return html[start : start + tag.start()]
+    raise AssertionError(f"the panel {name} has no end")
+
+
+def in_view(html: str) -> str:
+    """The page's text without what is behind an (i)."""
+    return " ".join(re.sub(r"<div popover\b.*?</div>", "", html, flags=re.DOTALL).split())
+
+
 def call_raw(client: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
     """One MCP tool call over /mcp, as the bridge makes it, and its whole result."""
     r = client.post(

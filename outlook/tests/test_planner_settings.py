@@ -24,7 +24,7 @@ from lollo_outlook.levels import (
 )
 from lollo_outlook.recipients import AllowedRecipients
 
-from .conftest import NAVIGATE, ORIGIN, PEER, call_tool, make_jwt, session
+from .conftest import NAVIGATE, ORIGIN, PEER, call_tool, in_view, make_jwt, panel, session
 from .planner import PLANS_ONLY, planner_id, turn_on
 from .teams import ALFRED, HAL, TID, graph_token, sign_in
 
@@ -196,8 +196,7 @@ def show(page, path=""):
 
 
 def section(page):
-    html = show(page)
-    return " ".join(html[html.index('id="planner"') : html.index('id="screening"')].split())
+    return " ".join(panel(show(page), "planner").split())
 
 
 def fields(html, name):
@@ -253,19 +252,24 @@ def test_the_states_of_the_section(page, service, fake_planner):
 
 def test_the_section_says_what_agents_read_and_what_cannot_be_undone(page, service, fake_planner):
     turn_on(service, fake_planner, level=None)
-    html = section(page)
-    html = markup.unescape(html)
-    points = html[html.index("Before you set a level") : html.index("Save Planner</button>")]
+    html = markup.unescape(section(page))
+    assert "Before you set a level" not in html
+    points = html[html.index("<legend>What agents may do") : html.index("Save Planner</button>")]
     for said in (
         "every plan your account can open", "Nothing checks the text of plans for instructions meant for agents",
-        "shows to everyone in the plan", "under your name", "needs your IT department's agreement",
+        "Everyone in the plan sees them", "under your name", "needs your IT department's agreement", "own, not Microsoft's",
+        "Premium plans can't be used", "a task assigned to nobody is not",
         "Only <code>full</code> lets agents delete", "A deleted task can't be recovered", "can't be brought back either",
         "only assignee, also when a colleague created it", "Leave empty for nobody but you", "where empty means no restriction",
     ):  # fmt: skip
         assert said in points, said
+    # What decides a choice is in the level's line, in view.
+    points = in_view(points)
     choices = {level: points[points.index(f'value="{level}"') :].split("</label>")[0] for level in LEVELS["planner"]}
     assert [level for level, text in choices.items() if "Can't be undone" in text] == ["full"] and "for good" in choices["full"]
-    assert "overwrite" in choices["edit"] and "your own tasks" in choices["edit"]
+    assert "every plan your account can open" in choices["readonly"] and "not only the ones you list" in choices["readonly"]
+    assert "for nobody or for you" in choices["create"] and "under your name" in choices["create"]
+    assert "overwrite" in choices["edit"] and "tasks assigned only to you" in choices["edit"] and "for good" in choices["edit"]
     assert "overwrite" in choices["manage"] and "colleagues'" in choices["manage"]
 
 

@@ -519,7 +519,35 @@ async def test_a_sign_in_on_a_refused_host_ends_and_says_so(service, signin, bro
     await signin.begin()
     outcome = await finished(signin)
     assert "sso.example.com" in outcome and "allow it below" in outcome
-    assert service.status()["signin"]["refused"] == ["sso.example.com"]
+    status = service.status()["signin"]
+    assert status["refused"] == ["sso.example.com"] and status["stopped_by"] == "sso.example.com"
+    # A new sign-in ends it at once, and so would allowing the host.
+    signin.prepare = lambda fake: None
+    await signin.begin()
+    assert service.status()["signin"]["stopped_by"] == ""
+    await signin.cancel()
+    signin.prepare = refused
+    await signin.begin()
+    await finished(signin)
+    assert service.status()["signin"]["stopped_by"] == "sso.example.com"
+    service.hosts.allow("sso.example.com")
+    assert service.status()["signin"]["stopped_by"] == ""
+
+
+async def test_a_sign_in_that_works_is_stopped_by_no_refused_host(service, signin):
+    def prepare(fake):
+        def go(url):
+            for host in ("ads.example.com", "cdn.example.net"):
+                service.hosts.note_refused(host)
+            fake.page_request("https://outlook.office.com/api/v2.0/me", outlook_token())
+
+        fake.on_navigate = go
+
+    signin.prepare = prepare
+    await signin.begin()
+    assert await finished(signin) == "connected"
+    status = service.status()["signin"]
+    assert len(status["refused"]) == 2 and status["stopped_by"] == ""
 
 
 async def test_opening_waits_while_the_supervisor_is_still_stopping_the_last_chromium(monkeypatch):

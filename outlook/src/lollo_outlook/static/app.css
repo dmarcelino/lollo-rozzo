@@ -50,10 +50,124 @@ pre.code {
   white-space: pre-wrap;
   word-break: break-word;
 }
-details summary {
+
+/* A panel: its header is the summary, with a marker, the title and, while it is collapsed, a
+   status. A long status goes below the title. */
+.card.panel {
+  width: 100%; /* else a collapsed one is as wide as its title */
+  padding: 0;
+}
+.panel > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  min-height: 44px;
+  padding: 10px 18px;
+  list-style: none;
   cursor: pointer;
+}
+.panel > summary::-webkit-details-marker {
+  display: none;
+}
+.panel > summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 3px 0 1px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg);
+}
+.panel[open] > summary::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+.panel > summary:hover::before {
+  border-color: var(--text);
+}
+.panel > summary:focus-visible {
+  outline-offset: -2px;
+}
+.panel > summary > h2 {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+.panel-status {
+  min-width: 0;
+  margin-left: auto;
+  font-size: 14px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.panel-status.marked {
   font-weight: 600;
-  margin: 8px 0;
+  color: var(--warn);
+}
+/* Open, the panel says the same in full. */
+.panel[open] > summary > .panel-status {
+  display: none;
+}
+.card.panel > .panel-body {
+  padding: 0 18px 16px;
+}
+/* The sign-in hosts, inside the first card. */
+.card > .panel {
+  margin: 14px -18px -16px;
+  border-top: 1px solid var(--border);
+}
+.card > .panel > .panel-body {
+  padding: 0 18px 16px;
+}
+
+/* An explanation behind an (i). The button is 24px and more to the finger. A browser without
+   `popover` ignores the attribute and shows the text in place, so nothing here hides it. */
+.info {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  vertical-align: middle;
+  border: 1px solid var(--muted);
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text);
+  font: italic 600 14px / 1 Georgia, serif;
+  cursor: pointer;
+}
+.info::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+.info:hover {
+  background: var(--surface);
+  border-color: var(--text);
+}
+.note {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--text);
+}
+.note p + p {
+  margin-top: 10px;
+}
+.note:popover-open {
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 16px 18px;
+  overflow-y: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--muted);
+}
+.note::backdrop {
+  background: rgba(15, 17, 22, 0.25);
 }
 .banner {
   padding: 10px 12px;
@@ -106,13 +220,18 @@ details summary {
 /* Teams' chats to keep private or allow, Planner's plans and levels. A topic or a title is a
    colleague's, and can be one long word. */
 .chats,
+.levels,
 .choices {
   margin: 14px 0 0;
   padding: 0;
   border: 0;
   min-width: 0;
 }
+.choices {
+  margin-bottom: 14px;
+}
 .chats legend,
+.levels legend,
 .choices legend {
   padding: 0;
   font-weight: 600;
@@ -125,6 +244,15 @@ details summary {
   min-width: 0;
   padding: 4px 0;
   cursor: pointer;
+}
+/* A level with an (i) beside its label. */
+.choice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.choice > .info {
+  margin-top: 2px;
 }
 .item .check > span,
 .choices .check > span {
