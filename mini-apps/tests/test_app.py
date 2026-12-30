@@ -259,7 +259,40 @@ def test_the_api_round_trips_data_with_roles(people, service):
         "result": None
     }
     r = people[OWNER].call(a, "list", scope="submissions", collection="items")
-    assert r.status_code == 400 and "shared, mine" in r.json()["error"]["message"]
+    assert r.status_code == 400 and "shared, mine, each" in r.json()["error"]["message"]
+
+
+def test_the_api_stamps_entries_with_the_signed_in_person(people, service, caplog):
+    a = shared_app(service)
+    with caplog.at_level("DEBUG"):
+        r = people[VIEWER].call(
+            a, "put", scope="each", collection="answers", id="me", value={"by": OWNER, "n": "secret-value"}, rev=None,
+            by=OWNER, person=OWNER, email=OWNER,
+        )
+        assert r.status_code == 200
+        rec = r.json()["result"]
+        assert rec["by"] == VIEWER and rec["value"]["by"] == OWNER
+        people[EDITOR].call(a, "put", scope="each", collection="answers", id="me", value=2, rev=None)
+        listed = people[OWNER].call(a, "list", scope="each", collection="answers", by=OWNER).json()["result"]
+        assert [(x["id"], x["by"]) for x in listed] == [("me", EDITOR), ("me", VIEWER)]
+        # Nobody reads or deletes another's by naming them.
+        got = people[EDITOR].call(a, "get", scope="each", collection="answers", id="me", by=VIEWER).json()["result"]
+        assert got["by"] == EDITOR
+        r = people[OWNER].call(a, "delete", scope="each", collection="answers", id="me", rev=rec["rev"], by=VIEWER)
+        assert r.status_code == 409 and r.json()["error"]["current"] is None
+        r = people[EDITOR].call(a, "put", scope="each", collection="answers", id="me", value=3, rev=0)
+        assert r.status_code == 409 and r.json()["error"]["current"]["by"] == EDITOR
+        assert people[VIEWER].call(a, "delete", scope="each", collection="answers", id="me", rev=rec["rev"]).json() == {
+            "result": None
+        }
+        for scope in ("shared", "mine"):
+            r = people[EDITOR].call(a, "put", scope=scope, collection="answers", id="me", value=1, rev=None)
+            assert set(r.json()["result"]) == {"id", "rev", "value"}
+            [one] = people[EDITOR].call(a, "list", scope=scope, collection="answers").json()["result"]
+            assert set(one) == {"id", "rev", "value"}
+    # Logs carry no author, address or value.
+    for text in (OWNER, EDITOR, VIEWER, "secret-value"):
+        assert text not in caplog.text
 
 
 def test_the_api_takes_calls_only_from_the_shells_script(people, service):
@@ -344,6 +377,68 @@ def test_delete_says_how_many_people_have_data_then_deletes(people, lollo, servi
     assert people[OWNER].page(f"/a/{a}/").status_code == 403
 
 
+def test_delete_counts_people_with_only_entries(people, lollo, service):
+    a = shared_app(service)
+    for who in (EDITOR, VIEWER):
+        people[who].call(a, "put", scope="each", collection="answers", id="me", value=1, rev=None)
+    page = lollo[OWNER].page(f"/mini-apps/a/{a}/delete").text
+    assert "2 people have their own data in it" in page
+
+
+def test_the_sharing_section_says_addresses_show(lollo, service):
+    page = lollo[OWNER].page(f"/mini-apps/a/{new_app(service)}").text
+    sharing = page[page.index("<h2>Sharing</h2>") : page.index("<h2>Versions</h2>")]
+    assert "may see the email address of every person who writes to it" in sharing
+    assert "Remove entries" not in page  # nobody has any
+
+
+def test_owner_removes_one_persons_entries_after_a_confirmation(people, lollo, service, caplog):
+    a = shared_app(service)
+    for who, n in ((EDITOR, 1), (VIEWER, 2)):
+        for i in range(n):
+            people[who].call(a, "put", scope="each", collection="answers", id=f"r{i}", value=1, rev=None)
+    # Revoking keeps the entries, and the page still offers to remove them.
+    lollo[OWNER].form(f"/mini-apps/a/{a}/unshare", {"email": VIEWER})
+    page = lollo[OWNER].page(f"/mini-apps/a/{a}").text
+    assert "1 entry" in page and "2 entries" in page
+    link = f"/mini-apps/a/{a}/entries?person={VIEWER.replace('@', '%40')}"
+    assert f'href="{link}"' in page
+    with caplog.at_level("DEBUG", logger="lollo_mini_apps"):
+        confirm = lollo[OWNER].page(link).text
+        assert f"2 entries by {VIEWER}" in confirm and f'name="person" value="{VIEWER}"' in confirm
+        assert len(people[EDITOR].call(a, "list", scope="each", collection="answers").json()["result"]) == 3
+        r = lollo[OWNER].form(f"/mini-apps/a/{a}/entries", {"person": VIEWER})
+    assert r.status_code == 303 and r.headers["location"] == f"/mini-apps/a/{a}?done=entries-removed"
+    assert "Entries removed." in lollo[OWNER].page(r.headers["location"]).text
+    left = people[EDITOR].call(a, "list", scope="each", collection="answers").json()["result"]
+    assert [x["by"] for x in left] == [EDITOR]
+    assert f"entries removed app={a}" in caplog.text and VIEWER not in caplog.text
+    # Nothing left to remove: neither page nor form pretends there is.
+    assert lollo[OWNER].page(link).status_code == 404
+    assert lollo[OWNER].form(f"/mini-apps/a/{a}/entries", {"person": VIEWER}).status_code == 404
+    assert lollo[OWNER].page(f"/mini-apps/a/{a}/entries").status_code == 404
+
+
+def test_removing_entries_needs_the_owner_the_token_and_the_origin(people, lollo, service, owner_client):
+    a = shared_app(service)
+    people[VIEWER].call(a, "put", scope="each", collection="answers", id="me", value=1, rev=None)
+    owner, path, body = lollo[OWNER], f"/mini-apps/a/{a}/entries", {"person": VIEWER}
+    assert lollo[EDITOR].form(path, body).status_code == 403
+    assert lollo[EDITOR].page(f"{path}?person={VIEWER}").status_code == 403
+    assert owner.form(path, body, csrf="x").status_code == 403
+    evil = {"origin": "https://evil.example.com"}
+    for bad in (evil, {"sec-fetch-site": "cross-site"}, {"sec-fetch-site": "same-site"}):
+        r = owner_client.post(
+            path, headers=owner.h({**FORM, "origin": OWNER_ORIGIN, **bad}), data={"csrf": owner.csrf, **body}
+        )
+        assert r.status_code == 403, bad
+    # The apps host, where anyone signs in, has no such route.
+    for p in (f"/a/{a}/entries", path):
+        assert people[OWNER].page(f"{p}?person={VIEWER}").status_code in (404, 405)
+        assert people[OWNER].form(p, body).status_code in (404, 405)
+    assert service.entries(a, OWNER) == [(VIEWER, 1)]
+
+
 def test_export_downloads_shared_and_the_owners_own(people, lollo, service):
     a = shared_app(service)
     people[OWNER].call(a, "put", scope="shared", collection="items", id="milk", value=1, rev=None)
@@ -386,6 +481,15 @@ def test_the_tools_are_code_only(client):
     r = mcp(client, "tools/list", {})
     names = sorted(t["name"] for t in r.json()["result"]["tools"])
     assert names == ["app_create", "app_get", "app_list", "app_save_version", "app_versions"]
+
+
+def test_no_tool_shows_or_removes_entries(client, people, service):
+    a = shared_app(service)
+    people[VIEWER].call(a, "put", scope="each", collection="answers", id="me", value="viewer's answer", rev=None)
+    for name, args in (("app_list", {}), ("app_get", {"app_id": a}), ("app_versions", {"app_id": a})):
+        text = json.dumps(tool(client, name, **args))
+        assert VIEWER not in text and "answer" not in text and '"by"' not in text, name
+    assert service.entries(a, OWNER) == [(VIEWER, 1)]
 
 
 def test_mcp_refuses_the_tunnels_host_and_browsers(client):

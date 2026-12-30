@@ -17,8 +17,8 @@ open to anyone who signs in with Google or a one-time PIN):
 
 The owner listener (port 8001), on the lollo host under `/mini-apps/` (the
 lollo's own Access application, ALLOWED_USERS only): the owners' list of apps,
-each app's page and its forms (publish, share, restore, export, delete), and the
-access requests. It serves no app.
+each app's page and its forms (publish, share, remove a person's entries, restore,
+export, delete), and the access requests. It serves no app.
 
 Every route but /mcp and /healthz needs a verified Access JWT for its listener's
 audience; every form its origin and a CSRF token; the API Fetch Metadata, the
@@ -84,6 +84,7 @@ NOTICES = {
     "published": "Published: everyone with access now gets this version.",
     "shared": "Shared.",
     "unshared": "Access removed.",
+    "entries-removed": "Entries removed.",
     "restored": "Restored.",
     "approved": "Approved: they can open the app at their next visit.",
     "declined": f"Declined. They are not told, and can't ask for this app again for {DECLINE_DAYS} days.",
@@ -110,7 +111,11 @@ def check_frame(headers: Any) -> bool:
 
 
 def record_json(r: Record | None) -> dict[str, Any] | None:
-    return None if r is None else {"id": r.id, "rev": r.rev, "value": r.value}
+    """A record as the SDK gives it; `by`, its author, on `each` records only."""
+    if r is None:
+        return None
+    out = {"id": r.id, "rev": r.rev, "value": r.value}
+    return out if r.by is None else {**out, "by": r.by}
 
 
 class Pages:
@@ -400,6 +405,7 @@ def create_owner_app(service: Service, authenticator: Authenticator) -> Starlett
             app=a,
             plan=plan,
             grants=service.grants(app_id, email),
+            entries=service.entries(app_id, email),
             versions=store.versions(a.id),
             snapshots_kept=SNAPSHOTS_KEPT,
             max_grants=MAX_GRANTS,
@@ -428,6 +434,17 @@ def create_owner_app(service: Service, authenticator: Authenticator) -> Starlett
         service.unshare(request.path_params["app"], email, form.get("email"))
         log.info("unshared app=%s", request.path_params["app"])
         return done(request.path_params["app"], "unshared")
+
+    async def entries_page(request: Request, email: str) -> Response:
+        app_id = request.path_params["app"]
+        who, n = service.entries_of(app_id, email, request.query_params.get("person"))
+        return pages.render("entries.html", email, app=service.app(app_id), person=who, count=n)
+
+    async def remove_entries(request: Request, email: str) -> Response:
+        form = await request.form()
+        service.remove_entries(request.path_params["app"], email, form.get("person"))
+        log.info("entries removed app=%s", request.path_params["app"])
+        return done(request.path_params["app"], "entries-removed")
 
     async def restore_page(request: Request, email: str) -> Response:
         app_id = request.path_params["app"]
@@ -502,6 +519,8 @@ def create_owner_app(service: Service, authenticator: Authenticator) -> Starlett
             Route(f"{a}/publish", pages.page(publish, post=True), methods=["POST"]),
             Route(f"{a}/share", pages.page(share, post=True), methods=["POST"]),
             Route(f"{a}/unshare", pages.page(unshare, post=True), methods=["POST"]),
+            Route(f"{a}/entries", pages.page(entries_page)),
+            Route(f"{a}/entries", pages.page(remove_entries, post=True), methods=["POST"]),
             Route(f"{a}/restore/{{n}}", pages.page(restore_page)),
             Route(f"{a}/restore/{{n}}", pages.page(restore, post=True), methods=["POST"]),
             Route(f"{a}/delete", pages.page(delete_page)),

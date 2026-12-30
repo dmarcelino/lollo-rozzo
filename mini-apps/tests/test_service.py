@@ -22,7 +22,7 @@ def listed(service: Service, app_id: str, email: str, scope: str, coll: str):
 # -- data ------------------------------------------------------------------------
 def test_unknown_scope_is_refused_naming_the_scopes(service):
     app_id = new_app(service)
-    with pytest.raises(Problem, match="shared, mine"):
+    with pytest.raises(Problem, match="shared, mine, each"):
         put(service, app_id, OWNER, "submissions", "items", "a", {"x": 1})
     assert listed(service, app_id, OWNER, "shared", "items") == {}
 
@@ -33,6 +33,233 @@ def test_personal_data_is_private_to_its_person(service):
     put(service, app_id, EDITOR, "mine", "prefs", "p1", {"who": "editor"})
     assert listed(service, app_id, OWNER, "mine", "prefs") == {"p1": {"who": "owner"}}
     assert listed(service, app_id, EDITOR, "mine", "prefs") == {"p1": {"who": "editor"}}
+
+
+# -- entries: the `each` scope -----------------------------------------------------
+def entries(service: Service, app_id: str, email: str, coll: str = "answers"):
+    """What `list` on `each` gives this person: (id, by, value) in its order."""
+    recs = service.list(service.view(app_id, email), email, "each", coll)
+    return [(r.id, r.by, r.value) for r in recs]
+
+
+def test_the_store_reads_a_collection_across_people(store, service):
+    app_id = new_app(service)
+    for person, rid, text in ((VIEWER, "b", "3"), (EDITOR, "b", "2"), (VIEWER, "a", "1")):
+        store.write_record(app_id, LIVE, "each", person, "answers", rid, text, store.next_rev(app_id))
+    store.write_record(app_id, LIVE, "each", EDITOR, "other", "z", "9", store.next_rev(app_id))
+    store.write_record(app_id, LIVE, "mine", EDITOR, "answers", "z", "9", store.next_rev(app_id))
+    got = store.records_across(app_id, LIVE, "each", "answers", 10)
+    # by id, then person (EDITOR sorts before VIEWER)
+    assert [(r.id, r.by, r.value) for r in got] == [("a", VIEWER, 1), ("b", EDITOR, 2), ("b", VIEWER, 3)]
+    assert store.records_across(app_id, LIVE, "each", "answers", 2) == got[:2]
+
+
+def test_the_store_sizes_and_filters_by_person(store, service):
+    app_id = new_app(service)
+    for scope, person, coll, text in (
+        ("shared", "", "c", "1"),
+        ("each", EDITOR, "c", "22"),
+        ("each", EDITOR, "d", '"é"'),
+        ("each", VIEWER, "c", "4444"),
+        ("mine", EDITOR, "c", "55555"),
+        ("mine", OWNER, "c", "6"),
+    ):
+        store.write_record(app_id, LIVE, scope, person, coll, "r", text, store.next_rev(app_id))
+    assert store.person_size(app_id, LIVE, "each", EDITOR) == 2 + 4  # bytes, in every collection
+    assert store.person_size(app_id, LIVE, "each", STRANGER) == 0
+    kept = {(r.scope, r.person) for r in store.rows(app_id, LIVE, people=frozenset({OWNER}))}
+    assert kept == {("shared", ""), ("each", EDITOR), ("each", VIEWER), ("mine", OWNER)}
+    assert store.people_with_data(app_id) == 3
+    assert store.people_in(app_id, "each") == [(EDITOR, 2), (VIEWER, 1)]
+
+
+def test_one_id_in_three_scopes_is_three_records(service):
+    app_id = new_app(service)
+    for scope in ("shared", "mine", "each"):
+        put(service, app_id, OWNER, scope, "notes", "a", scope)
+    view = service.view(app_id, OWNER)
+    for scope in ("shared", "mine", "each"):
+        assert service.get(view, OWNER, scope, "notes", "a").value == scope
+
+
+def test_everyone_reads_every_entry_and_get_is_ones_own(service):
+    app_id = shared_app(service)
+    put(service, app_id, OWNER, "each", "answers", "me", "yes")
+    put(service, app_id, EDITOR, "each", "answers", "me", "no")
+    both = [("me", OWNER, "yes"), ("me", EDITOR, "no")]
+    for who in (OWNER, EDITOR, VIEWER):
+        assert entries(service, app_id, who) == both
+    own = service.get(service.view(app_id, EDITOR), EDITOR, "each", "answers", "me")
+    assert (own.value, own.by) == ("no", EDITOR)
+    assert service.get(service.view(app_id, VIEWER), VIEWER, "each", "answers", "me") is None
+
+
+def test_the_author_is_the_services_never_the_values(service):
+    app_id = shared_app(service)
+    r = put(service, app_id, EDITOR, "each", "answers", "me", {"by": OWNER})
+    assert r.by == EDITOR
+    assert entries(service, app_id, OWNER) == [("me", EDITOR, {"by": OWNER})]
+    for scope in ("shared", "mine"):
+        r = put(service, app_id, EDITOR, scope, "answers", "me", 1)
+        view = service.view(app_id, EDITOR)
+        assert r.by is None and service.get(view, EDITOR, scope, "answers", "me").by is None
+        assert [x.by for x in service.list(view, EDITOR, scope, "answers")] == [None]
+
+
+def test_every_role_writes_its_own_entries_and_nobody_elses(service):
+    app_id = shared_app(service)
+    mine = put(service, app_id, VIEWER, "each", "answers", "me", "viewer's")
+    with pytest.raises(Denied):
+        put(service, app_id, VIEWER, "shared", "answers", "me", "x")
+    # An editor and the owner reach only their own record of that id, which does not exist.
+    for who in (EDITOR, OWNER):
+        view = service.view(app_id, who)
+        with pytest.raises(Conflict) as e:
+            service.delete_record(view, who, "each", "answers", "me", mine.rev)
+        assert e.value.current is None
+        with pytest.raises(Conflict):
+            put(service, app_id, who, "each", "answers", "me", "taken over", rev=mine.rev)
+    assert entries(service, app_id, OWNER) == [("me", VIEWER, "viewer's")]
+    theirs = put(service, app_id, EDITOR, "each", "answers", "me", "editor's")
+    service.delete_record(service.view(app_id, EDITOR), EDITOR, "each", "answers", "me", theirs.rev)
+    assert entries(service, app_id, OWNER) == [("me", VIEWER, "viewer's")]
+
+
+def test_a_stale_entry_conflicts_with_ones_own_current_record(service):
+    app_id = shared_app(service)
+    first = put(service, app_id, VIEWER, "each", "answers", "me", 1)
+    second = put(service, app_id, VIEWER, "each", "answers", "me", 2, rev=first.rev)
+    with pytest.raises(Conflict) as e:
+        put(service, app_id, VIEWER, "each", "answers", "me", 3, rev=first.rev)
+    assert e.value.current == second and second.by == VIEWER
+
+
+def test_one_persons_entries_have_a_limit_of_their_own(service, monkeypatch):
+    import lollo_mini_apps.service as svc
+
+    assert config.MAX_EACH_PER_PERSON == 256 * 1024
+    monkeypatch.setattr(svc, "MAX_EACH_PER_PERSON", 2048)
+    app_id = shared_app(service)
+    first = put(service, app_id, VIEWER, "each", "answers", "a", "x" * 1500)
+    with pytest.raises(Limit, match="limit of 2 KiB of entries per person"):
+        put(service, app_id, VIEWER, "each", "other", "b", "x" * 1000)  # every collection counts
+    # Replacing a record counts its new size only.
+    put(service, app_id, VIEWER, "each", "answers", "a", "x" * 1900, rev=first.rev)
+    # Everyone else still writes, and the person's other scopes are not counted.
+    put(service, app_id, EDITOR, "each", "answers", "a", "x" * 1500)
+    put(service, app_id, VIEWER, "mine", "answers", "a", "x" * 3000)
+    assert [by for _, by, _ in entries(service, app_id, OWNER)] == [EDITOR, VIEWER]
+
+
+def test_one_person_has_a_limited_number_of_entries(service, monkeypatch):
+    import lollo_mini_apps.service as svc
+
+    assert config.MAX_EACH_RECORDS == 1000
+    monkeypatch.setattr(svc, "MAX_EACH_RECORDS", 3)
+    app_id = shared_app(service)
+    first = put(service, app_id, VIEWER, "each", "answers", "a", 1)
+    put(service, app_id, VIEWER, "each", "answers", "b", 1)
+    put(service, app_id, VIEWER, "each", "other", "a", 1)
+    for coll, rid in (("answers", "c"), ("other", None)):  # every collection counts, a new id too
+        with pytest.raises(Limit, match="limit of 3 entries per person"):
+            put(service, app_id, VIEWER, "each", coll, rid, 1)
+    # Changing one stays possible, and so do other people's and the person's other scopes.
+    first = put(service, app_id, VIEWER, "each", "answers", "a", "longer", rev=first.rev)
+    put(service, app_id, EDITOR, "each", "answers", "c", 1)
+    for i in range(4):
+        put(service, app_id, VIEWER, "mine", "answers", f"m{i}", 1)
+    service.delete_record(service.view(app_id, VIEWER), VIEWER, "each", "answers", "a", first.rev)
+    put(service, app_id, VIEWER, "each", "answers", "c", 1)
+
+
+def test_a_person_a_migration_took_past_the_limit_can_still_shorten_entries(service, monkeypatch):
+    import lollo_mini_apps.service as svc
+
+    monkeypatch.setattr(svc, "MAX_EACH_PER_PERSON", 1000)
+    app_id = shared_app(service)
+    for rid in ("a", "b"):
+        put(service, app_id, VIEWER, "each", "answers", rid, {"t": "x" * 400})
+    grow = [{"op": "set_default", "collection": "answers", "field": "f", "value": "y" * 300}]
+    service.save_version(app_id, PAGE_HTML, steps=grow)
+    service.publish(app_id, OWNER, 2)
+    rec = service.get(service.view(app_id, VIEWER), VIEWER, "each", "answers", "a")
+    longer, shorter = {**rec.value, "t": "x" * 401}, {**rec.value, "t": "x" * 399}
+    with pytest.raises(Limit):
+        put(service, app_id, VIEWER, "each", "answers", "a", longer, rev=rec.rev)
+    with pytest.raises(Limit):
+        put(service, app_id, VIEWER, "each", "answers", "c", 1)
+    put(service, app_id, VIEWER, "each", "answers", "a", shorter, rev=rec.rev)  # still past it, but smaller
+
+
+def test_one_persons_many_entries_never_hide_the_others(service, monkeypatch):
+    import lollo_mini_apps.service as svc
+
+    monkeypatch.setattr(svc, "MAX_LIST", 10)
+    app_id = shared_app(service)
+    for i in range(20):
+        put(service, app_id, VIEWER, "each", "answers", f"0{i:02}", 1)  # sorts before "me"
+    for who in (OWNER, EDITOR):
+        put(service, app_id, who, "each", "answers", "me", "yes")
+    got = entries(service, app_id, OWNER)
+    assert len(got) == 10 and [(rid, by) for rid, by, _ in got[-2:]] == [("me", OWNER), ("me", EDITOR)]
+    assert [rid for rid, by, _ in got if by == VIEWER] == [f"0{i:02}" for i in range(8)]
+
+
+def test_the_app_limit_counts_entries_too(service, monkeypatch):
+    import lollo_mini_apps.service as svc
+
+    monkeypatch.setattr(svc, "MAX_APP_DATA_BYTES", 100)
+    app_id = shared_app(service)
+    put(service, app_id, VIEWER, "each", "answers", "a", "x" * 60)
+    with pytest.raises(Limit, match="data limit"):
+        put(service, app_id, EDITOR, "each", "answers", "a", "x" * 60)
+
+
+def test_the_owner_removes_one_persons_entries(service, store):
+    app_id = shared_app(service)
+    for who in (OWNER, EDITOR, VIEWER):
+        put(service, app_id, who, "each", "answers", "me", who)
+        put(service, app_id, who, "mine", "prefs", "p", who)
+    put(service, app_id, VIEWER, "each", "notes", "n", 1)
+    put(service, app_id, OWNER, "shared", "items", "s", 1)
+    service.save_version(app_id, PAGE_HTML, steps=RENAME)
+    service.view(app_id, OWNER)  # makes the draft's preview copy
+    assert service.entries(app_id, OWNER) == [(OWNER, 1), (EDITOR, 1), (VIEWER, 2)]
+    for who in (EDITOR, VIEWER):
+        with pytest.raises(Denied):
+            service.remove_entries(app_id, who, VIEWER)
+        with pytest.raises(Denied):
+            service.entries(app_id, who)
+    before = {(r.scope, r.person, r.collection) for r in store.rows(app_id, LIVE)}
+    service.remove_entries(app_id, OWNER, f" {VIEWER.upper()} ")
+    gone = {("each", VIEWER, "answers"), ("each", VIEWER, "notes")}
+    assert {(r.scope, r.person, r.collection) for r in store.rows(app_id, LIVE)} == before - gone
+    assert all((r.scope, r.person) != ("each", VIEWER) for r in store.rows(app_id, PREVIEW))
+    assert {r.person for r in store.rows(app_id, PREVIEW) if r.scope == "each"} == {OWNER, EDITOR}
+    assert store.snapshots(app_id) == []
+    for target in (VIEWER, STRANGER, None):
+        with pytest.raises(Missing):
+            service.remove_entries(app_id, OWNER, target)
+
+
+def test_revoking_a_grant_keeps_the_persons_entries(service):
+    app_id = shared_app(service)
+    put(service, app_id, VIEWER, "each", "answers", "me", "yes")
+    service.unshare(app_id, OWNER, VIEWER)
+    assert entries(service, app_id, EDITOR) == [("me", VIEWER, "yes")]
+    assert service.entries(app_id, OWNER) == [(VIEWER, 1)]
+
+
+def test_export_holds_every_entry_with_its_author_and_nobodys_mine(service):
+    app_id = shared_app(service)
+    put(service, app_id, OWNER, "each", "answers", "me", "yes")
+    put(service, app_id, EDITOR, "each", "answers", "me", "no")
+    put(service, app_id, EDITOR, "mine", "answers", "me", "editor's private")
+    out = service.export(app_id, OWNER)
+    assert out["each"] == {
+        "answers": [{"id": "me", "by": OWNER, "value": "yes"}, {"id": "me", "by": EDITOR, "value": "no"}]
+    }
+    assert out["mine"] == {} and "private" not in str(out)
 
 
 def test_export_holds_shared_and_the_owners_own_mine_only(service):
@@ -212,6 +439,16 @@ def test_deleting_an_app_removes_everything_and_says_no_access(service, store):
     assert store.rows(app_id, LIVE) == [] and store.grants(app_id) == [] and store.snapshots(app_id) == []
 
 
+def test_people_with_only_entries_count_as_having_data(service, store):
+    app_id = shared_app(service)
+    put(service, app_id, EDITOR, "each", "p", "a", 1)
+    put(service, app_id, VIEWER, "each", "p", "a", 1)
+    put(service, app_id, VIEWER, "mine", "p", "a", 1)
+    assert store.people_with_data(app_id) == 2
+    service.delete(app_id, OWNER)
+    assert store.rows(app_id, LIVE) == []
+
+
 # -- versions ----------------------------------------------------------------------
 RENAME = [{"op": "rename_field", "collection": "products", "from": "price", "to": "cost"}]
 
@@ -336,6 +573,93 @@ def test_a_failing_step_changes_nothing(service, store):
     assert listed(service, app_id, EDITOR, "shared", "products") == {"p1": {"price": 3, "cost": 1}}
 
 
+def test_steps_change_every_entry_and_keep_its_author(service, store):
+    app_id = shared_app(service)
+    for who in (EDITOR, VIEWER):
+        put(service, app_id, who, "each", "answers", "me", {"price": who})
+    service.save_version(
+        app_id,
+        PAGE_HTML,
+        steps=[
+            {"op": "rename_collection", "from": "answers", "to": "rsvps"},
+            {"op": "rename_field", "collection": "rsvps", "from": "price", "to": "cost"},
+        ],
+    )
+    service.publish(app_id, OWNER, 2)
+    want = [("me", EDITOR, {"cost": EDITOR}), ("me", VIEWER, {"cost": VIEWER})]
+    assert entries(service, app_id, VIEWER, "rsvps") == want and entries(service, app_id, VIEWER) == []
+    assert service.get(service.view(app_id, VIEWER), VIEWER, "each", "rsvps", "me").value == {"cost": VIEWER}
+    assert store.snapshots(app_id)[0].people == 2
+    # Restoring puts the entries back as they were, authors included.
+    plan = service.restore_plan(app_id, OWNER, 1)
+    assert plan["people"] == 2
+    service.restore(app_id, OWNER, 1, plan["snapshot"])
+    assert entries(service, app_id, VIEWER) == [("me", EDITOR, {"price": EDITOR}), ("me", VIEWER, {"price": VIEWER})]
+
+
+def test_a_renamed_collection_collides_per_author(service):
+    app_id = shared_app(service)
+    put(service, app_id, EDITOR, "each", "answers", "me", 1)
+    put(service, app_id, VIEWER, "each", "rsvps", "me", 2)
+    rename = [{"op": "rename_collection", "from": "answers", "to": "rsvps"}]
+    service.save_version(app_id, PAGE_HTML, steps=rename)
+    service.publish(app_id, OWNER, 2)  # two authors: no collision
+    assert entries(service, app_id, OWNER, "rsvps") == [("me", EDITOR, 1), ("me", VIEWER, 2)]
+    put(service, app_id, EDITOR, "each", "answers", "again", 3)
+    service.save_version(app_id, PAGE_HTML, steps=rename)
+    with pytest.raises(Conflict, match="already has records"):  # one author with both
+        service.publish(app_id, OWNER, 3)
+
+
+def test_a_failing_step_leaves_every_entry_as_it_was(service, store):
+    app_id = shared_app(service)
+    put(service, app_id, EDITOR, "each", "products", "a", {"price": 1})
+    put(service, app_id, VIEWER, "each", "products", "a", {"price": 2, "cost": 3})
+    before = (store.rows(app_id, LIVE), store.revs(app_id, LIVE))
+    service.save_version(app_id, PAGE_HTML, steps=RENAME)
+    with pytest.raises(Conflict, match="both price and cost"):
+        service.publish(app_id, OWNER, 2)
+    assert (store.rows(app_id, LIVE), store.revs(app_id, LIVE)) == before
+    assert store.app(app_id).published == 1
+
+
+@pytest.mark.parametrize(
+    "steps,coll",
+    [(RENAME, "products"), ([{"op": "rename_collection", "from": "old", "to": "products"}], "old")],
+)
+def test_the_owner_learns_whose_entries_stop_a_migration(service, steps, coll):
+    app_id = shared_app(service)
+    put(service, app_id, OWNER, "each", "products", "a", {"price": 1})
+    put(service, app_id, VIEWER, "each", "products", "a", {"price": 1, "cost": 2})
+    if coll == "old":
+        put(service, app_id, VIEWER, "each", "old", "b", 1)
+    service.save_version(app_id, PAGE_HTML, steps=steps)
+    for blocked in (lambda: service.view(app_id, OWNER), lambda: service.publish(app_id, OWNER, 2)):
+        with pytest.raises(Conflict) as e:
+            blocked()
+        assert f"an entry of {VIEWER}" in str(e.value) and "Remove entries" in str(e.value)
+    service.remove_entries(app_id, OWNER, VIEWER)
+    assert service.view(app_id, OWNER).preview
+    service.publish(app_id, OWNER, 2)
+
+
+def test_only_an_entrys_author_is_named_and_never_to_the_agent(service):
+    app_id = shared_app(service)
+    put(service, app_id, EDITOR, "mine", "products", "a", {"price": 1, "cost": 2})
+    service.save_version(app_id, PAGE_HTML, steps=RENAME)
+    with pytest.raises(Conflict) as e:  # private data: whose is not told
+        service.publish(app_id, OWNER, 2)
+    assert "both price and cost" in str(e.value) and EDITOR not in str(e.value)
+    # Entries stay after a grant goes, so a private app's save, an agent's, can meet them.
+    app_id = shared_app(service)
+    put(service, app_id, VIEWER, "each", "products", "a", {"price": 1, "cost": 2})
+    for who in (EDITOR, VIEWER):
+        service.unshare(app_id, OWNER, who)
+    with pytest.raises(Problem, match="cannot apply") as told:
+        service.save_version(app_id, PAGE_HTML, steps=RENAME)
+    assert VIEWER not in str(told.value)
+
+
 def test_a_failing_step_on_a_private_app_refuses_the_save(service):
     app_id = new_app(service)
     put(service, app_id, OWNER, "shared", "products", "p1", {"price": 3, "cost": 1})
@@ -393,6 +717,24 @@ def test_a_draft_with_steps_runs_on_a_writable_preview_copy(service, store):
     assert all(r.person != EDITOR for r in store.rows(app_id, PREVIEW))
     service.publish(app_id, OWNER, 2)
     assert listed(service, app_id, OWNER, "shared", "products") == {"p1": {"cost": 3}}
+    assert store.rows(app_id, PREVIEW) == []
+
+
+def test_a_preview_holds_every_entry_and_the_owners_changes_there_go(service, store):
+    app_id = shared_app(service)
+    for who in (OWNER, EDITOR, VIEWER):
+        put(service, app_id, who, "each", "products", "me", {"price": 1})
+    put(service, app_id, EDITOR, "mine", "products", "me", {"price": 9})
+    service.save_version(app_id, PAGE_HTML, steps=RENAME)
+    seen = entries(service, app_id, OWNER, "products")
+    assert seen == [("me", who, {"cost": 1}) for who in (OWNER, EDITOR, VIEWER)]
+    assert all(r.scope == "each" for r in store.rows(app_id, PREVIEW) if r.person == EDITOR)
+    own = service.get(service.view(app_id, OWNER), OWNER, "each", "products", "me")
+    put(service, app_id, OWNER, "each", "products", "me", {"cost": 50}, rev=own.rev)
+    assert ("me", OWNER, {"cost": 50}) in entries(service, app_id, OWNER, "products")
+    assert ("me", OWNER, {"price": 1}) in entries(service, app_id, VIEWER, "products")
+    service.publish(app_id, OWNER, 2)
+    assert entries(service, app_id, VIEWER, "products") == seen
     assert store.rows(app_id, PREVIEW) == []
 
 

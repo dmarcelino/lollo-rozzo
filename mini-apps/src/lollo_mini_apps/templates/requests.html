@@ -13,7 +13,7 @@
     <span class="app-tags">
       <form method="post" action="{{ root }}/requests/{{ r.id }}/approve" class="share-form">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label>As <select name="role">{% for role in roles %}<option value="{{ role }}">{{ "viewer: uses the app, with data of their own" if role == "viewer" else "editor: also changes its shared data" }}</option>{% endfor %}</select></label>
+        <label>As <select name="role">{% for role in roles %}<option value="{{ role }}">{{ "viewer: uses the app, with private data and entries of their own" if role == "viewer" else "editor: also changes its shared data" }}</option>{% endfor %}</select></label>
         <button class="button" type="submit">Approve</button>
       </form>
       <form method="post" action="{{ root }}/requests/{{ r.id }}/decline">

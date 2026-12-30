@@ -27,6 +27,10 @@
   flex: 1;
   word-break: break-all;
 }
+/* On a phone the count and the button go below the address. */
+.entry-row span:first-child {
+  flex-basis: 12rem;
+}
 .app-main {
   display: flex;
   flex: 1;
