@@ -16,4 +16,4 @@ Tests come before the code they check. They use the fake Graph and search, with 
 
 ## 3. On a real account
 
-- [ ] 3.1 After a deploy, and with the person's OK: read a search to its third page, and use a cursor again after a longer wait. Record in design.md what was seen, without any word, name or id.
+- [ ] 3.1 (Partly done, see design.md, "Results on a real account".) After a deploy, and with the person's OK: read a search to its third page, and use a cursor again after a longer wait. Record in design.md what was seen, without any word, name or id.

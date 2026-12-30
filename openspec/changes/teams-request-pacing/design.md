@@ -33,6 +33,10 @@ A message waits for its turn before the check that the person allows it, so that
 ### D7: Calls wait longer for each other
 Two tool calls of Teams and Planner run at once (`GRAPH_CALLS_AT_ONCE`), so two long Teams searches can hold up a Planner call for longer than before. It is accepted: the memory limit needs it, and a search stops by itself.
 
+## Results on a real account
+
+On 2026-12-30, with the built sidecar, the person reported that searching Teams works. The log since the deploy held no pause, by Graph or by Microsoft's search. The longest search was read to 30 results. How many searches were made was not noted, so it doesn't show yet that four requests a second is low enough.
+
 ## Not known
 
 - Which of the two asked for the pause that was seen: it was not logged.

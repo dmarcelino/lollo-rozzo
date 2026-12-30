@@ -21,4 +21,4 @@ Tests come before the code they check, and use a clock of their own, so that no 
 
 ## 4. On a real account
 
-- [ ] 4.1 After a deploy, and with the person's OK: look at the log for pauses after a few ordinary searches. Record in design.md which service asked, if any, and after how many requests.
+- [ ] 4.1 (Partly done, see design.md, "Results on a real account".) After a deploy, and with the person's OK: look at the log for pauses after a few ordinary searches. Record in design.md which service asked, if any, and after how many requests.

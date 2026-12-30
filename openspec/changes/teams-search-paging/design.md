@@ -38,7 +38,11 @@ The new results can also be shorter than the cursor's row. A page that is empty 
 ### D4: Whole pages stay
 Pages still start at 0, 25, 50 and so on. That an uneven row was the reason for the 400 was a wrong guess, but 25 is the most a page holds, and Microsoft's answers were only seen for whole ones.
 
+## Results on a real account
+
+On 2026-12-30, with the built sidecar, the person reported that searching Teams works, which failed before this change. The log since the deploy held no refusal by Microsoft's search, so no results had to be made again. The longest was read to 30 results, so to the second page, the one that was refused before. The third page and a cursor used after a longer wait are still to be tried.
+
 ## Not known
 
 - How long Microsoft keeps results, and whether that depends on other searches.
-- Pages after the second, and a recovery on a real tenant. To check once it is deployed (task 3.1).
+- Pages after the second, and a recovery on a real tenant (task 3.1).
