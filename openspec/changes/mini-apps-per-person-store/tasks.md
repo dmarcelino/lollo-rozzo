@@ -26,7 +26,7 @@
 ## 4. The SDK comment, skill and example
 
 - [ ] 4.1 Update `sdk.js`'s header comment for `each` and `by`; verify the node tests still pass (`node --test 'mini-apps/tests/*.test.mjs'`)
-- [ ] 4.2 Move `agent-skills/mini-apps/examples/rsvp.html` to `each.put("answers", "me", ...)`, with viewers answering, typed names shown and `by` kept; verify it passes `node --check` and `lint.warnings` gives `[]` (the pytest case from `mini-apps-agent-feedback`)
+- [ ] 4.2 Move `agent-skills/mini-apps/examples/rsvp.html` to `each.put("answers", "me", ...)`, with viewers answering, typed names shown and `by` kept; verify it passes the skill's `check-app.mjs` and `lint.warnings` gives `[]` (the pytest case from `mini-apps-agent-feedback`)
 - [ ] 4.3 Update `agent-skills/mini-apps/SKILL.md`: the three scopes, `each` for one-answer-per-person apps, `by`, that authors' emails are visible and the agent tells the person, and identity by `whoami().email` or `by`; verify the text stays generic and `tests/run.sh test_skills_` passes
 
 ## 5. Integration checks
@@ -39,3 +39,4 @@
 
 - Archive `mini-apps-agent-feedback` before this change, so this change's `agent-tools` delta applies on top of it.
 - Release notes: removing `each` entries is needed before rolling the image back past this change.
+- Archive `mini-apps-access-requests` before this change too: both modify "Owner deletes an app" in `mini-apps/sharing`, and the one archived second replaces the other's text. Once it is archived, rewrite this change's block from the current spec (it adds "on the lollo host" and "requests") and add only `each`. `openspec validate` does not catch this.
