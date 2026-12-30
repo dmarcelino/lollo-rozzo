@@ -109,7 +109,7 @@ Nothing is stored and no address changes, so an upgrade or a rollback needs no s
 - **A marked status is also bold.** "2 to review" has the same words marked and not marked, and a person can collapse the hosts after a refused host opened them, so colour alone would tell them apart.
 - **The (i) opens in the middle of the screen, over a light scrim.** That is where a browser puts a popover by itself. It fits at 360 px and needs no script or anchor positioning, which not every browser has.
 - **The (i) of `self-messages` stands beside its label,** at the end of the line, since D6 keeps it out of the `<label>`.
-- **The level lines with bold words are `Markup` constants in `app.py`,** the second of D7's two ways, so both services' levels stay in one place.
+- **The template writes the level lines,** the first of D7's two ways, in one macro for each service. The second, `Markup` in `app.py`, is refused by `test_pages_opt_out_of_email_obfuscation`: no lollo page marks text as safe.
 - **The explanations are split into paragraphs** in the popover. Their words are D7's.
 - **Collapsed panels have a width of 100%.** `lollo.css` lays cards out in a flex column, and with `margin: auto` a collapsed one shrank to its title. Seen in the browser; no test in pytest can show it.
 - **The guide got a table of the marked statuses** and what to do about each, since they are new to people who know the page.

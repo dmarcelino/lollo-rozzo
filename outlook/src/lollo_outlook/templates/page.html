@@ -30,6 +30,21 @@
     <p>Premium plans can't be used.</p>
   </div>
 {% endmacro %}
+{# What each level adds, for the person who chooses one. What decides the choice is said here and
+   not behind an (i). #}
+{% macro teams_level(level) %}
+  {%- if level == "readonly" %}list, read and search those chats
+  {%- elif level == "self-messages" %}also write to you, in your own chat with yourself. Teams shows these messages <strong>as your own</strong>.
+  {%- endif %}
+{%- endmacro %}
+{% macro planner_level(level) %}
+  {%- if level == "readonly" %}read <strong>every plan your account can open</strong>, not only the ones you list
+  {%- elif level == "create" %}also add tasks, for nobody or for you. Everyone in the plan sees them <strong>under your name</strong>
+  {%- elif level == "edit" %}also change tasks assigned only to you: agents can overwrite their title, description and checklist, for good
+  {%- elif level == "manage" %}also change anyone's tasks, so agents can overwrite your colleagues' too, assign them to the people listed below, and take people off them
+  {%- elif level == "full" %}also delete any task, for good
+  {%- endif %}
+{%- endmacro %}
 {% set policy = status_info.policy %}
 
 {% set signin = status_info.signin %}
@@ -371,7 +386,7 @@
         {% for level in levels.teams %}
         <div class="choice">
           <label class="check"><input type="radio" name="teams_level" value="{{ level }}"{{ " checked" if teams.level == level }}{% if level == "self-messages" %} aria-describedby="self-messages-points"{% endif %}>
-            <span><strong>{{ level }}</strong>: {{ teams_levels[level] }}</span></label>
+            <span><strong>{{ level }}</strong>: {{ teams_level(level) }}</span></label>
           {% if level == "self-messages" %}{{ info("self-messages-points", "About self-messages") }}{% endif %}
         </div>
         {% endfor %}
@@ -444,7 +459,7 @@
           <span><strong>off</strong>: nothing</span></label>
         {% for level in levels.planner %}
         <label class="check"><input type="radio" name="planner_level" value="{{ level }}"{{ " checked" if planner_form.level == level }}>
-          <span><strong>{{ level }}</strong>: {{ planner_levels[level] }}{% if level == "full" %} <span class="danger">Can't be undone</span>{% endif %}</span></label>
+          <span><strong>{{ level }}</strong>: {{ planner_level(level) }}{% if level == "full" %} <span class="danger">Can't be undone</span>{% endif %}</span></label>
         {% endfor %}
       </fieldset>
       <p class="muted">Each level includes the ones above it. From <code>create</code> on, agents write only in the plans you list.</p>

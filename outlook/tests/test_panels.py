@@ -9,6 +9,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from lollo_outlook.app import create_app
+from lollo_outlook.levels import LEVELS
 from lollo_outlook.panels import Panel, Screening, panels
 from lollo_outlook.screenstore import Withheld
 
@@ -293,3 +294,11 @@ def test_the_page_loads_the_script_that_follows_links(page):
     assert '<script src="/outlook/panels.js" defer></script>' in show(page)
     r = page.get("/outlook/panels.js")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/javascript")
+
+
+def test_every_level_says_what_it_adds(page, both):
+    both()
+    html = show(page)
+    for name in ("teams", "planner"):
+        lines = re.findall(r"<span><strong>([a-z-]+)</strong>: *([^<]*)", panel(html, name))
+        assert [level for level, _ in lines if level != "off"] == list(LEVELS[name]) and all(said.strip() for _, said in lines)

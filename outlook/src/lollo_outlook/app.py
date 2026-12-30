@@ -21,7 +21,6 @@ from lollo_common.limits import BodyLimit
 from lollo_common.lollo import stylesheet
 from lollo_common.mailscreen import Finding, Part, Verdict, not_screened
 from lollo_common.text import one_line
-from markupsafe import Markup
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -141,23 +140,6 @@ Handler = Callable[[HttpRequest, str], Awaitable[Response]]
 # one means off. SharePoint, Teams and Planner have forms of their own, so saving the others
 # leaves them alone.
 PAGE_SERVICES = tuple(service for service in SERVICES if service not in (SHAREPOINT, TEAMS, PLANNER))
-# What each of Planner's levels adds, for the person who chooses one. What decides the choice
-# is said here and not behind an (i). Constants, never built from a value: Markup isn't escaped.
-PLANNER_LEVELS = {
-    "readonly": Markup("read <strong>every plan your account can open</strong>, not only the ones you list"),
-    "create": Markup("also add tasks, for nobody or for you. Everyone in the plan sees them <strong>under your name</strong>"),
-    "edit": "also change tasks assigned only to you: agents can overwrite their title, description and checklist, for good",
-    "manage": "also change anyone's tasks, so agents can overwrite your colleagues' too, assign them to the people "
-    "listed below, and take people off them",
-    "full": "also delete any task, for good",
-}
-# The same for Teams.
-TEAMS_LEVELS = {
-    "readonly": "list, read and search those chats",
-    "self-messages": Markup(
-        "also write to you, in your own chat with yourself. Teams shows these messages <strong>as your own</strong>."
-    ),
-}
 # Why a chat is left out unless it is allowed (teams_rules.py), for the person whose chats they are.
 LEFT_OUT_WORDS = {
     "": "",
@@ -292,8 +274,6 @@ def create_app(service: Service, authenticator: Authenticator, public_origin: st
             sharepoint_saved=service.policy.sharepoint_address,
             max_sites=MAX_SITES,
             planner_error=planner_error,
-            planner_levels=PLANNER_LEVELS,
-            teams_levels=TEAMS_LEVELS,
             teams_level_mark=service.teams_level_id(),
             teams_account=service.teams_connect_id(),
             planner_account=service.planner_plans_id(),
