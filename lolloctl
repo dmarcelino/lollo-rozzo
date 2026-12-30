@@ -3984,7 +3984,7 @@ prepare "$@"
 # Colima refuses to open, even to root. restore refused names outside DST.
 if [ "$mode" = tar ]; then tar -xzpPf "$src" --numeric-owner -C "$dst" ${keep_tools:+--exclude=./state/tools} $members; fi
 # A removal queued before its conversation was made is for an earlier one that had the same id
-# (Lettuce v0.68.2 queues a removal again once it is done), and the app-server would erase this one.
+# (Lettuce before v0.69.1 queued a removal again once it was done), and the app-server would erase this one.
 for marker in "$dst"/state/purge-queue/*.req; do
   conv=${marker##*/}
   conv=$dst/state/letta-data/local-backend/conversations/${conv%.req}/conversation.json

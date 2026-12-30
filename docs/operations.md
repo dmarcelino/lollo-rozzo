@@ -13,7 +13,6 @@ lolloctl compose alfred ps    # any docker compose command for one stack
 
 - Use `restart`, never `compose <name> restart app-server`. The BFF shares the app-server's network namespace and dies when the app-server is recreated on its own. `up` and `restart` always act on the whole stack. (`mcp` restarts the BFF alone, which is safe: the app-server keeps its namespace.)
 - **A conversation deleted in Lettuce leaves the disk at the next `lolloctl restart`.** It disappears from every device at once, but its transcript stays under `state/` until the app-server starts again (a reboot counts too). Its id can then go to a new conversation.
-- **With Lettuce v0.68.2, ask people to archive conversations rather than delete them.** Lettuce can queue a removal again after it was done. If the deleted conversation was the stack's newest, the next new one gets its id, and the restart after that erases the new one for good, unless a backup has it: `restore` brings it back and drops that old removal. Archiving removes nothing and is not affected.
 - After a host reboot, Docker brings the stacks back by itself (`restart: unless-stopped`).
 - With `lollo-pipelock` or `lollo-browser`, pipelock's receipts grow until you remove old ones: `lolloctl receipts <name> --prune <days>`, after a backup ([Removing old receipts](egress-firewall.md#removing-old-receipts)).
 - `up` is offline: no Cloudflare call, no DNS lookup.
