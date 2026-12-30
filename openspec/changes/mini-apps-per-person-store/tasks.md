@@ -39,4 +39,3 @@
 
 - Archive `mini-apps-agent-feedback` before this change, so this change's `agent-tools` delta applies on top of it.
 - Release notes: removing `each` entries is needed before rolling the image back past this change.
-- Archive `mini-apps-access-requests` before this change too: both modify "Owner deletes an app" in `mini-apps/sharing`, and the one archived second replaces the other's text. Once it is archived, rewrite this change's block from the current spec (it adds "on the lollo host" and "requests") and add only `each`. `openspec validate` does not catch this.

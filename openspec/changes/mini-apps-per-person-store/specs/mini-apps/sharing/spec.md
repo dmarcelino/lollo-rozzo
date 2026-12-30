@@ -18,7 +18,7 @@ A viewer SHALL read the app's `shared` data and every person's `each` records, a
 - **THEN** the service refuses it
 
 ### Requirement: Owner deletes an app
-Only an owner SHALL delete an app, on its page, after a confirmation that says how many people have data in it. Deleting SHALL remove its versions, grants, data (every person's `mine` and `each` included) and snapshots.
+Only an owner SHALL delete an app, on its page on the lollo host, after a confirmation that says how many people have data in it. Deleting SHALL remove its versions, grants, requests, data (every person's `mine` and `each` included) and snapshots.
 
 #### Scenario: Delete a shared app
 - **WHEN** the owner deletes an app in which three people have personal data
