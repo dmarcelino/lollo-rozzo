@@ -73,11 +73,11 @@ A tool SHALL answer the same for the id of a private chat, a chat with people fr
 - **WHEN** an agent gives `48:notifications`, `48:notes`, a channel's id, or a chat's id followed by `;messageid=1`
 - **THEN** the tool refuses it with that same answer
 
-### Requirement: The Teams tools only read
-The sidecar SHALL ask Microsoft Graph only with `GET`, and only for chats, their members and messages, and those members' sign-in names. The one other request SHALL be Microsoft's search, if it is used: a `POST` of a search to one fixed address. No tool SHALL send, change, delete, react or mark anything as read.
+### Requirement: The Teams reading tools only read
+To list, read and search chats, the sidecar SHALL ask Microsoft Graph only with `GET`, and only for chats, their members and messages, and those members' sign-in names. The one other request SHALL be Microsoft's search, if it is used: a `POST` of a search to one fixed address. No reading tool SHALL send, change, delete, react or mark anything as read or unread, whatever Teams' level.
 
 #### Scenario: Every tool against a recording Microsoft
-- **WHEN** each Teams tool runs with valid arguments
+- **WHEN** each Teams reading tool runs with valid arguments, at `readonly` and at `self-messages`
 - **THEN** Graph has received only `GET` requests for those things, and any `POST` went to the search address alone
 
 #### Scenario: An id that is a path
@@ -180,12 +180,67 @@ A Teams tool SHALL NOT change which messages count as read, nor show the person 
 - **THEN** the message is still unread for the person, and the colleague sees no read mark
 
 ### Requirement: Teams' limits are passed on
-When Microsoft asks to slow down, the tool SHALL answer with how long it asked to wait, and SHALL NOT repeat the request by itself. An answer larger than the sidecar's limit SHALL be stopped while it arrives. Neither SHALL stop mail from working.
+When Microsoft asks to slow down, the tool SHALL answer with how long it asked to wait, and SHALL NOT repeat the request by itself. Until that time is over, the sidecar SHALL send nothing more to that service for Teams, and a call that needs it SHALL say how long is left. An answer larger than the sidecar's limit SHALL be stopped while it arrives. None of these SHALL stop mail from working.
 
 #### Scenario: Too many requests
 - **WHEN** Graph answers 429 with a wait of 30 seconds
 - **THEN** that request is not repeated and the answer says to try again in 30 seconds
 
+#### Scenario: Called again too early
+- **WHEN** an agent calls a Teams tool again 10 seconds later
+- **THEN** nothing is sent to Graph and the answer says to try again in 20 seconds
+
+#### Scenario: Only the search is paused
+- **WHEN** Microsoft's search asked to slow down and an agent reads a chat
+- **THEN** the chat is read
+
 #### Scenario: A huge answer
 - **WHEN** Graph sends an answer over the limit while an agent reads mail
 - **THEN** the Teams tool says the answer was too large, the mail is read and the sidecar stays up
+
+### Requirement: A search can be read to its end
+A cursor of `teams_search_chats` SHALL go on with the search it came from, without a gap or a repeat, for as long as Microsoft keeps its results. What ties the pages of a search together SHALL NOT be given to an agent or logged, and two searches SHALL NOT share it.
+
+#### Scenario: More matches than a page holds
+- **WHEN** a search has 60 matches and an agent goes on with each cursor
+- **THEN** it gets all 60, each once
+
+#### Scenario: Two searches
+- **WHEN** an agent searches twice for the same words
+- **THEN** Microsoft is asked for two searches, each with an id of its own
+
+### Requirement: A search goes on after Microsoft dropped its results
+When Microsoft no longer has a search's results, the sidecar SHALL have the search made again and go on from the same place, once. The answer SHALL say that a few matches may be missing, and SHALL NOT repeat one that was given. When that fails too, the tool SHALL give what it found with the reason and a cursor, or the reason alone when it found nothing.
+
+#### Scenario: Microsoft dropped the results
+- **WHEN** an agent uses a cursor after Microsoft has dropped the results of that search
+- **THEN** the answer gives the next matches, none of those given before, and says that a few may be missing
+
+#### Scenario: The page is refused again
+- **WHEN** Microsoft refuses a later page also after the search was made again
+- **THEN** the page is not asked for a third time, and the matches already found are given with the reason and a cursor
+
+### Requirement: Teams is asked at a steady pace
+However many calls agents make, the sidecar SHALL send at most one request in any second for one chat, and at most four in any second for Teams as a whole. A search SHALL stop fetching matches once its answer is full.
+
+#### Scenario: Two searches at once
+- **WHEN** two agents search at the same time and all matches are in one chat
+- **THEN** no two requests for that chat are sent within a second
+
+#### Scenario: Ten of many matches
+- **WHEN** an agent asks for 10 results, 25 messages match and the agent may have all of them
+- **THEN** at most 11 messages are fetched, and the cursor goes on with the eleventh
+
+### Requirement: A search that is told to wait keeps its matches
+When Microsoft asks to slow down in the middle of a search, the tool SHALL give the matches it already has, with how long to wait and a cursor that goes on without a gap or a repeat.
+
+#### Scenario: A pause after some matches
+- **WHEN** Graph asks for a pause of 30 seconds after 8 matches were fetched
+- **THEN** the answer holds the 8, says that the search is incomplete and to try again in 30 seconds, and its cursor goes on with the ninth
+
+### Requirement: A pause can be looked into
+The sidecar SHALL log each request to slow down with the service that asked, the wait, and how many requests it got in the last minute, and SHALL NOT log a name, an id, a search word or text with it.
+
+#### Scenario: Looking for the cause
+- **WHEN** Microsoft's search answers 429
+- **THEN** one log line says that the search asked for a pause, how long, and after how many requests
