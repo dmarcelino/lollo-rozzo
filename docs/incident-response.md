@@ -30,7 +30,9 @@ It exits 0 when it finds nothing, 1 with findings and 2 when it could not run. `
 Then look at what the agents did:
 - the person's conversations and Lettuce's **Runs** pane (background commands and subagents);
 - the vault's audit page (`<lollo>/vault/audit`), which lists every value released and to which agent;
-- with `lollo-pipelock`, the hosts the agents reached: `lolloctl receipts alfred` ([egress-firewall.md](egress-firewall.md#reading-the-receipts)). With that profile pipelock is the only way out of the agents' container; for HTTPS it names the host, never what was sent. It is not every host agents reached when the code editor runs (its shell, where agent code can run, has a direct route out that pipelock does not record) or `google-mcp` does (the `google` profile: mail sent and attachments fetched through it go out on its own route). `lolloctl receipts alfred --browser` lists the browser's.
+- with `lollo-pipelock`, the hosts the agents reached: `lolloctl receipts alfred` ([egress-firewall.md](egress-firewall.md#reading-the-receipts)). With that profile pipelock is the only way out of the agents' container; for HTTPS it names the host, never what was sent. It is not every host agents reached when the code editor runs (its shell, where agent code can run, has a direct route out that pipelock does not record) or `google-mcp` does (the `google` profile: mail sent and attachments fetched through it go out on its own route). `lolloctl receipts alfred --browser` lists the browser's. If it names a session that a crash cut off, check that the host really went down then ([After a crash](egress-firewall.md#reading-the-receipts)).
+
+**Do not remove receipts** (`lolloctl receipts alfred --prune`) before the incident is closed: they are the only record of where the agents connected, and nothing shows afterwards that some were removed.
 
 An entry you recognise (a skill the person installed, a job they asked for) is accepted once, bound to its contents: `lolloctl audit alfred --accept skill:<name>` (or `cron:<file>`, `mcp:<server>`, `diff:<path>`). If it changes later, `audit` reports it again. Lollo's own skills and the executor are never accepted; `skills` and `up` put them back.
 
@@ -65,6 +67,8 @@ Rotate what the agents could read: anything in the app-server or the folders it 
 - **The browser's kept sign-ins**, if an agent may have used them to change something on a site: forget them on the browser's **Sites** page and sign out of that site's other sessions there.
 - **Apps with access to the person's Google account**, if the browser kept a Google sign-in: an agent could have used it to give an app access to the account ("Sign in with Google", an access request), which outlives every rotation here. The person reviews the third-party apps and services connected to their Google Account, in its **Security** settings *(may differ)*, and removes what they do not recognise.
 - **The Telegram bot**, with the `telegram` profile, if its token was in the agents' reach: make a new one with BotFather.
+- **The Slack app's tokens**, with the `slack` profile, for the same reason: rotate them in Slack.
+- **A linked WhatsApp device**, with the `whatsapp` profile: the person removes it under **Linked devices** on their phone, then links it again. The agents' container does not mount its keys (`state/whatsapp-auth`), but an agent in that account's chats could still have sent messages.
 
 What the agents could not read, and needs no rotation for this: `stack.env` and the Cloudflare tunnel token (on the host), the Cloudflare API token, the vault's data and passphrase, the browser's stored sign-ins, Lettuce's Google tokens (only the BFF, `google-mcp` and Gmail triggers mount them; agents use them only through those tools), and each notification sender's token. If you suspect the host itself, rotate those too, as in [Moving to another host](operations.md#moving-to-another-host).
 

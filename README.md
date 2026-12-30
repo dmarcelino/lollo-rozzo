@@ -60,7 +60,7 @@ With any of the vault, Gmail triggers, News Radar, the code editor or the browse
    $EDITOR ~/lollo-rozzo/stacks.conf  # one line per person: alfred alfred@gmail.com
    lolloctl apply                  # shows the plan, then creates and starts every stack
    ```
-   The example's `PROFILES=cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock` is Lettuce's suggested list plus each person's vault and the agents' egress proxy, which records where agents connect and refuses private addresses (it does not stop data going to a public site). So list a model server or SSH target on your LAN in `PIPELOCK_DIRECT` first, and set `PIPELOCK_HOST=yes` for a model server on this host ([egress proxy](docs/egress-firewall.md#turning-it-on)). Add the other [extras](#batteries-included) you want; `telegram` and `pi` cannot run beside `lollo-pipelock` yet, so drop it to use them. You can change the list later with `lolloctl profiles`.
+   The example's `PROFILES=cloudflared,google,search,codex,claude,lollo-vault,lollo-pipelock` is Lettuce's suggested list plus each person's vault and the agents' egress proxy, which records where agents connect and refuses private addresses (it does not stop data going to a public site). So list a model server or SSH target on your LAN in `PIPELOCK_DIRECT` first, and set `PIPELOCK_HOST=yes` for a model server on this host ([egress proxy](docs/egress-firewall.md#turning-it-on)). Add the other [extras](#batteries-included) you want; `telegram`, `slack`, `whatsapp` and `pi` cannot run beside `lollo-pipelock` yet, so drop it to use them. You can change the list later with `lolloctl profiles`.
 4. Each person opens their URL, signs in with Google, and connects a model provider in Lettuce under **Settings -> Providers & models**. One API key per person keeps spending separate. Send them **[docs/user-guide.md](docs/user-guide.md)**.
 
 Developing Lollo Rozzo runs `./lolloctl` from a clone instead, which builds every image itself and keeps its data in the clone's `data/`: [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -74,6 +74,7 @@ Developing Lollo Rozzo runs `./lolloctl` from a clone instead, which builds ever
 - [One-time Cloudflare and Google setup](docs/cloudflare-setup.md): the domain, Zero Trust, Google sign-in and the API token.
 - [Operations](docs/operations.md): everyday commands, people, profiles, upgrades, backups, troubleshooting and security notes.
 - [How it works](docs/architecture.md): the design, the two addresses per stack, what runs, where the data lives, limits.
+- [Running it with your agent](docs/operations.md#running-it-with-your-agent): the guide lolloctl keeps in the data directory for your own coding agent, and what it does and does not protect.
 - [After a suspected prompt injection](docs/incident-response.md): inspect a stack with `lolloctl audit`, contain it, clean it, and which secrets to rotate.
 - [Google for agents](docs/google-setup.md): Gmail, Calendar, Tasks and Contacts for the agents (`google` profile).
 - The guide of each extra, with how to run it and its security model: [vault](docs/vault.md), [Gmail triggers](docs/gmail-triggers.md), [News Radar](docs/news-radar.md), [Mini Apps](docs/mini-apps.md), [code editor](docs/code-server.md), [browser](docs/browser.md), [egress proxy](docs/egress-firewall.md), [document tools](docs/doc-tools.md).

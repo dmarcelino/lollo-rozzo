@@ -19,7 +19,8 @@
 //
 // Cron starts it through upstream's agent-env, so its environment (and letta's) is PID 1's.
 //
-// Overrides (tests only): LANDING_URL, GT_URL, NR_URL, GT_TOKEN_FILE, GT_LOCK, GT_LOG.
+// Overrides (tests only): LANDING_URL, GT_URL, NR_URL, GT_TOKEN_FILE, GT_LOCK, GT_LOG,
+// GT_PURGE_QUEUE.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -39,6 +40,12 @@ const TOKEN_FILE = process.env.GT_TOKEN_FILE || "/etc/lollo-rozzo/executor-token
 const LOCK = process.env.GT_LOCK || `${HOME}/.executor.lock`;
 const LOG = process.env.GT_LOG || `${HOME}/executor.log`;
 
+// letta-code's conversation store (LETTA_LOCAL_BACKEND_DIR comes with PID 1's
+// environment), and the folder where Lettuce queues deleted conversations until the
+// app-server's next start.
+const CONVERSATIONS = path.join(process.env.LETTA_LOCAL_BACKEND_DIR || "/data/local-backend", "conversations");
+const PURGE_QUEUE = process.env.GT_PURGE_QUEUE || "/var/lettuce/purge-queue";
+
 const LOG_MAX = 256 * 1024;
 const LOCK_STALE_MS = 10 * 60 * 1000;
 const TOKEN_FILE_MAX = 1024;
@@ -48,6 +55,7 @@ const STDOUT_MAX = 64 * 1024 * 1024;
 const STDERR_MAX = 64 * 1024;
 const COMMAND_TIMEOUT_MS = 60 * 1000;
 const ERROR_MAX = 500;
+const CONVERSATION_RECORD_MAX = 16 * 1024 * 1024;
 const AGENT_NAME_MAX = 200;
 const AGENTS_MAX = 1000;
 
@@ -392,6 +400,29 @@ function validate(req) {
   );
 }
 
+// Why a task may not go to the conversation a request names, or null. letta-code takes a
+// task for any id and only drops the turn a minute later, and a deleted conversation is
+// hidden while its files wait for the app-server's next start, so without this the
+// sidecar would count a report nobody sees as delivered. Lettuce also gives a deleted
+// conversation's id to a new one, which may be another agent's. A store that is not where
+// it was refuses nothing.
+function conversationProblem(req) {
+  if (req.conversation === "new" || req.conversation === "default") return null;
+  const dir = Buffer.from(`conversation:${req.conversation}`).toString("base64url");
+  if (fs.existsSync(path.join(PURGE_QUEUE, `${dir}.req`))) return "the conversation was deleted in Lettuce";
+  if (!fs.existsSync(CONVERSATIONS)) return null;
+  let record;
+  try {
+    record = JSON.parse(readRegular(path.join(CONVERSATIONS, dir, "conversation.json"), CONVERSATION_RECORD_MAX));
+  } catch (err) {
+    return err.code === "ENOENT" ? "the conversation does not exist in Lettuce (any more)" : null;
+  }
+  if (typeof record?.agent_id === "string" && record.agent_id !== req.agent_id) {
+    return "the conversation belongs to another agent";
+  }
+  return null;
+}
+
 async function handle(ctx, queue, req, seen) {
   const isObject = typeof req === "object" && req !== null && !Array.isArray(req);
   if (!isObject || typeof req.id !== "string" || !ID.test(req.id)) {
@@ -407,7 +438,7 @@ async function handle(ctx, queue, req, seen) {
 
   let result;
   try {
-    const invalid = validate(req);
+    const invalid = validate(req) || conversationProblem(req);
     if (invalid) {
       result = { ok: false, error: invalid };
       log(`request ${id}: refused, ${invalid}`);

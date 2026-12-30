@@ -1,4 +1,7 @@
+import time
+
 from gmail_triggers.matcher import (
+    MAX_ADDRESS_HEADER,
     Message,
     RuleView,
     dmarc_verified,
@@ -145,3 +148,21 @@ def test_sender_address_parsing():
 def test_parse_ignores_everything_but_the_three_headers():
     m = parse_message({"id": "m1", "labelIds": ["INBOX"], "headers": [("Subject", "Hi"), ("X-Body", BODY)]})
     assert BODY not in repr(m)
+
+
+def test_an_apostrophe_is_part_of_an_address():
+    m = msg(sender="Pat O'Brien <O'Brien@example.com>")
+    assert m.sender == "o'brien@example.com" and m.verified
+    assert match([m], [rule(senders=["o'brien@example.com"], verified=True)], EMAIL) == {"r1": [m]}
+    # Quotes around the whole address are not part of it, nor of its domain.
+    assert sender_address("'hal@example.com'") == ""
+
+
+def test_a_long_from_is_not_parsed():
+    """Python's parser takes seconds for a long group; a stranger can send one."""
+    tail = " <hal@example.com>"
+    assert sender_address("H" * (MAX_ADDRESS_HEADER - len(tail)) + tail) == "hal@example.com"
+    assert sender_address("H" * MAX_ADDRESS_HEADER + tail) == ""
+    start = time.process_time()
+    assert msg(sender="g:" + "a@example.com," * 30_000).sender == ""
+    assert time.process_time() - start < 0.5

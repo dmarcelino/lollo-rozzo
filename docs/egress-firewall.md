@@ -2,8 +2,8 @@
 
 The `lollo-pipelock` profile gives each stack its own [pipelock](https://github.com/pipelab-org/pipelock),
 an egress proxy for AI agents, and makes it **the agents' only way out**. The app-server, where
-letta-code, the agents' shells and subagents run (and Lettuce's BFF and Telegram gateway, which
-share its network), loses its direct route to the internet. Whatever leaves it goes through
+letta-code, the agents' shells and subagents run (and Lettuce's BFF and messaging gateway,
+which share its network), loses its direct route to the internet. Whatever leaves it goes through
 pipelock, which checks where each connection goes, blocks some destinations, and writes a
 **signed receipt** for every decision. That covers web requests, model calls, package installs
 and SSH alike. A tool that ignores the proxy simply gets no route and no DNS answer. New
@@ -135,10 +135,11 @@ pipelock lacks them. A stack you add reaches the other stacks' lists at their ne
   it was this key; they don't prove the operator honest.
 
 ## What stops working
-- **The Telegram channel.** Its client ignores the proxy, so it cannot reach Telegram through
-  pipelock: `lolloctl profiles` and `up` refuse the `telegram` profile together with
-  `lollo-pipelock` until it can ([tracking issue](https://github.com/dmarcelino/lollo-rozzo/issues/111)). Keep one of the two;
-  since each stack has its own list, only the stack that needs Telegram has to go without pipelock.
+- **The messaging channels: Telegram, Slack and WhatsApp.** Their clients ignore the proxy, so
+  they cannot reach their services through pipelock: `lolloctl profiles` and `up` refuse the
+  `telegram`, `slack` and `whatsapp` profiles beside `lollo-pipelock` until they can
+  ([tracking issue](https://github.com/dmarcelino/lollo-rozzo/issues/111)). Keep the channel or pipelock; since each
+  stack has its own list, only the stack that needs a channel has to go without pipelock.
 - **Lettuce's remote pi worker.** The BFF runs it over SSH, and Lettuce's BFF image has no tool
   to open the pipelock tunnel yet, so its runs fail while the profile is on. lolloctl cannot see
   whether you use it. The fix belongs in Lettuce's image; once it lands, the SSH setting above
@@ -166,7 +167,7 @@ without it. What that costs:
   model server on the Docker host until you set `PIPELOCK_HOST=yes` (see "A model server or a
   machine on your network").
 - **While pipelock is down, model calls and web requests stop** (see "What stops working").
-- **`telegram` and `pi` cannot run beside it yet**: to use either on one stack, remove
+- **`telegram`, `slack`, `whatsapp` and `pi` cannot run beside it yet**: to use one on a stack, remove
   `lollo-pipelock` from `REQUIRED_PROFILES` in `config.env`, then give that stack a list without
   it, `lolloctl profiles <name> <list>`; the other stacks keep pipelock.
 
@@ -191,8 +192,8 @@ its direct route back, removes the container and the proxy settings, and keeps t
 **Stacks without it are named.** `lolloctl status`, `up` and `check` warn, once per stack, when a
 stack runs `lollo-vault`, `google`, `lollo-gmail-triggers` or `lollo-news-radar` without
 `lollo-pipelock`: its agents' connections are not recorded and the host's network is reachable.
-The warning gives the `lolloctl profiles` command to run, or, on a stack with `telegram`, says
-that Telegram cannot run beside pipelock yet. It only reports: the stack still passes `check` and
+The warning gives the `lolloctl profiles` command to run, or, on a stack with `telegram`,
+`slack` or `whatsapp`, says that these cannot run beside pipelock yet. It only reports: the stack still passes `check` and
 starts, and it is not one of `check`'s rules. A stack with none of those four profiles gets no
 warning.
 
@@ -209,6 +210,7 @@ lolloctl receipts alfred                        # verify every receipt, list the
 lolloctl receipts alfred ~/alfred-receipts.html # HTML report of the newest session
 lolloctl receipts alfred ~/r.html proxy.run.... # ... or of a listed session
 lolloctl receipts alfred --browser              # the browser's own pipelock's receipts
+lolloctl receipts alfred --prune 90 --dry-run   # which old sessions --prune 90 would remove
 ```
 Pipelock refuses to verify a file that changes while it reads it, which a running pipelock
 does with every request, so `receipts` tries three times. If it still fails while pipelock is
@@ -216,7 +218,28 @@ running, retry when the stack is quiet, or after `lolloctl down alfred`.
 
 Pipelock seals a session when it stops. The running session, and any session whose pipelock
 was killed rather than stopped, has no seal: `receipts` verifies it as far as it goes and labels
-it `VALID PREFIX, END UNPROVEN`, since receipts lost at its end could not be noticed.
+it `VALID PREFIX, END UNPROVEN`, since receipts lost at its end could not be noticed. A session that
+was closed properly gets the same label when only its closing lines were removed: pipelock cannot
+tell the two apart. While a later session follows, a lost receipt still shows, as damage.
+
+**After a crash.** When the host or Docker's VM stops abruptly, pipelock can leave a half-written
+last line. At its next start it signs a seal of the cut-off file as it found it. Pipelock's own
+report then says `RESTART CONTINUITY FAILED` for good, so `receipts` adds what happened, and goes
+on to list the sessions:
+```
+alfred: a crash cut off session proxy.run.00112233445566778899aabbccddeeff at 2026-01-31 23:59:58: its last line is incomplete, and whatever pipelock was writing then is lost
+alfred: pipelock sealed what the crash left when it started again: the seal shows that the file has not changed since then, not that the crash was an accident
+alfred: everything else verifies
+```
+Someone who cut the file off before pipelock started again would leave the same picture, so when
+you look into an incident, check that the host really went down at that time. Until pipelock has
+started again there is no seal: `receipts` then says that the records do not verify yet, and to run
+`lolloctl up alfred`. For any other damage it says `the receipts do not verify` and fails: a file
+changed after the seal, a closed session that has a later one and lost receipts at its end, a
+session missing between two others. It says so too after two crashes in a row, when pipelock
+crashed again in the very session that held the seal: pipelock does not accept a seal from a session
+that is itself cut off. Such records never verify again;
+[Records that no longer verify](#records-that-no-longer-verify) says what you can do.
 
 Each start of pipelock is a session. The report shows each decision with its time, destination
 and reason, and checks the signatures against the stack's public key. Both run in a one-off
@@ -228,11 +251,52 @@ refuses (an SSRF block on `pipelock` itself) before the search goes through norm
 
 The signing key and the receipts live on the volume `lollo-<name>_pipelock-data`, which only
 pipelock mounts; the browser's pipelock keeps its own on `lollo-<name>_browser-pipelock-data`.
-Receipts are never pruned (removing one would break the chain); they grow by one line of about
-1.5 KB per request, model calls included, so a busy stack adds several MB a day. `backup`
-copies both, and `remove` deletes them with the stack. To start over, take a `backup`, then
-remove the volume with the stack down: pipelock makes a new signing key and chain at its next
-start, and the old receipts verify only from the backup.
+`backup` copies both, and `remove` deletes them with the stack.
+
+### Removing old receipts
+Receipts are kept until you remove them; nothing does it for you. How fast they grow:
+- **An idle pipelock** signs a "still running" entry every 15 minutes: about 2 KB each, so 0.2 MB a
+  day. A stack with the browser has two pipelocks. These entries are also how closely you can date a
+  pipelock that stopped without a word.
+- **A busy one** adds about 3.5 KB per connection, model calls included: 1,000 connections a day
+  are about 3.5 MB a day.
+
+(Measured with pipelock 3.8.0. Older lollo-rozzo releases wrote that entry every minute, about 3 MB
+a day for an idle pipelock. Those records stay as they are.)
+
+```bash
+lolloctl backup alfred /mnt/backup              # first: afterwards only a backup has them
+lolloctl receipts alfred --prune 90 --dry-run   # what would go, and what stays
+lolloctl receipts alfred --prune 90             # remove the sessions that ended more than 90 days ago
+lolloctl receipts alfred --browser --prune 90   # the same for the browser's pipelock
+```
+- **Whole sessions, oldest first.** Each start of pipelock writes a chain of its own, so the rest
+  still verifies without the oldest ones. A session that ran for months stays until it has ended
+  that long ago, and the newest one always stays. The stack can keep running.
+- **It checks before and after.** `--prune` verifies everything first and refuses damaged records
+  (a sealed crash does not stop it). It sets the old sessions aside, verifies the rest, and only then
+  deletes them; if the rest does not verify, it puts them back. If it is interrupted, `receipts` says
+  that sessions are set aside, and the next `--prune` puts them back, or finishes deleting them.
+- **It asks first.** From cron, add `--yes`.
+- **No record shows it.** Nothing in the receipts says that sessions were removed, by you or by
+  anyone else who can write to the volume: a backup is the only copy of what they held. Do not
+  prune while you look into an incident ([incident-response.md](incident-response.md)).
+
+A backup and a removal keep out of each other's way: `--prune` refuses while a backup of the stack
+copies, and a backup waits until sessions have been moved and deleted.
+
+#### Records that no longer verify
+`--prune` refuses damaged records however old the damage is, so they keep growing. First find out
+what happened: unless you can explain the damage (two crashes in a row, say), treat it as an
+[incident](incident-response.md), and keep everything. If you can, start over. This removes **all**
+receipts of that pipelock and its signing key; only the backup has them afterwards, with the key to
+check them:
+```bash
+lolloctl backup alfred /mnt/backup
+lolloctl down alfred
+docker volume rm lollo-alfred_pipelock-data     # the browser's: lollo-alfred_browser-pipelock-data
+lolloctl up alfred                              # pipelock makes a new key and a new chain
+```
 
 ### A model server or a machine on your network
 Pipelock refuses private addresses, and everything agents reach goes through it, so a model

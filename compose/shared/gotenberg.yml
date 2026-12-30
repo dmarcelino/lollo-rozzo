@@ -63,9 +63,11 @@ services:
     pids_limit: 512
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/health"]
-      interval: 30s
+      # Rarely once it is up: compose/healthchecks.yml has the reasons.
+      interval: 5m
       timeout: 5s
-      start_period: 10s
+      start_period: 60s
+      start_interval: 2s
     restart: unless-stopped
     networks: [internal]
 

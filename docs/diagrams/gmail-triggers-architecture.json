@@ -150,7 +150,7 @@
       "id": "triggers",
       "type": "backend",
       "label": "lollo-gmail-triggers",
-      "sublabel": "pages, poller, /executor/v1/",
+      "sublabel": "pages, poller, screening, /executor/v1/",
       "pos": [
         790,
         220
@@ -252,7 +252,7 @@
       "id": "rules",
       "type": "database",
       "label": "state/lollo/gmail-triggers",
-      "sublabel": "triggers.db: rules, request queue",
+      "sublabel": "triggers.db: rules, queue, verdicts",
       "pos": [
         790,
         580
@@ -280,7 +280,7 @@
       "id": "gmail",
       "type": "external",
       "label": "Google APIs",
-      "sublabel": "Gmail metadata, token refresh",
+      "sublabel": "Gmail, token refresh",
       "pos": [
         1390,
         400
@@ -303,6 +303,34 @@
           "label": "the poll loop"
         }
       ]
+    },
+    {
+      "id": "mail-screen",
+      "type": "security",
+      "label": "lollo-mail-screen",
+      "sublabel": "no page, no volume, keeps nothing",
+      "pos": [
+        1145,
+        580
+      ],
+      "size": [
+        180,
+        64
+      ]
+    },
+    {
+      "id": "screen-model",
+      "type": "external",
+      "label": "Operator's model",
+      "sublabel": "MAIL_SCREEN_URL",
+      "pos": [
+        1390,
+        580
+      ],
+      "size": [
+        180,
+        64
+      ]
     }
   ],
   "boundaries": [
@@ -316,7 +344,8 @@
         "triggers",
         "executor",
         "google-creds",
-        "rules"
+        "rules",
+        "mail-screen"
       ]
     },
     {
@@ -401,10 +430,24 @@
       "id": "poll-gmail",
       "from": "triggers",
       "to": "gmail",
-      "label": "poll every 2 min",
+      "label": "poll; bodies, labels, Spam when screening",
       "variant": "dashed",
       "fromSide": "bottom",
       "toSide": "left"
+    },
+    {
+      "id": "screen-check",
+      "from": "triggers",
+      "to": "mail-screen",
+      "label": "/screen/v1/check (own token)",
+      "variant": "security"
+    },
+    {
+      "id": "screen-judge",
+      "from": "mail-screen",
+      "to": "screen-model",
+      "label": "direct, not pipelock",
+      "variant": "dashed"
     }
   ],
   "cards": [
@@ -413,9 +456,20 @@
       "title": "lollo-gmail-triggers (stack network)",
       "items": [
         "Pages at /gmail-triggers/ on the lollo host: an Access JWT of the lollo's own application on every request, Fetch Metadata on every page and form, CSRF and Origin on every POST",
-        "Polls Gmail every 2 minutes, metadata only; agents never see email bodies through it",
+        "Polls Gmail every 2 minutes, metadata only with screening off; agents never see email bodies through it",
+        "With screening on (the person's switch): reads each new inbox email's text only to send it to lollo-mail-screen, never stores or logs it; labels Lollo/Suspect or moves to Spam (Lollo/Quarantined) when Settings -> Google allows organize; holds a flagged stranger's runs for the person; puts the verdict in each request row",
         "Its only bind mount is state/lollo/gmail-triggers, which the app-server does not mount",
         "Never connects to the app-server; shares no directory with it"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "lollo-mail-screen (stack network)",
+      "items": [
+        "Started with the lollo-gmail-triggers profile; no page, no route, no volume",
+        "Answers a level and reason codes, never email text; calls only the operator's model, directly, not through pipelock",
+        "Only Gmail triggers holds its token (SCREEN_TOKEN_GMAIL_TRIGGERS); agents can't call it",
+        "Down, slow or over its cap: mail runs unscreened, never held up"
       ]
     },
     {
@@ -446,7 +500,8 @@
         "compose/gmail-triggers.yml behind the lollo-gmail-triggers profile (needs google)",
         "Tunnel route ^/gmail-triggers(/|$) on the lollo host to lollo-gmail-triggers:8000; / to the lollo landing page",
         "Generates LOLLO_EXECUTOR_TOKEN once per stack; installs and removes the executor with the profile",
-        "check_gmail_triggers: one bind mount, no symlinks on its path, Google volumes read-only, hardened"
+        "check_gmail_triggers: one bind mount, no symlinks on its path, Google volumes read-only, hardened",
+        "Generates SCREEN_TOKEN_GMAIL_TRIGGERS once per stack; passes the model settings and key to lollo-mail-screen only"
       ]
     },
     {
@@ -455,6 +510,7 @@
       "items": [
         "Lettuce's Google token is read, never written: the access token is refreshed in memory only",
         "A claimed request is never offered twice: a lost turn beats a duplicate",
+        "Screening is detection, not a boundary: an unflagged email is not safe",
         "Left out: google-mcp, the lollo landing page, the vault, the code editor"
       ]
     }

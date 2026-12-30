@@ -13,6 +13,8 @@
 #            entrypoint writes can refuse that one.
 #   browser  as lollo-browser-pipelock: the same names are private addresses
 #            it refuses, whatever is listed for agents.
+# A third one is killed and started again, for lolloctl's own code behind
+# `receipts` (loaded from lolloctl): what it calls a crash, and --prune.
 #   tests/run-pipelock.sh
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,8 +24,8 @@ image=lollo-pipelock:test
 id=lollo-pipelock-test-$$
 # An explicit template, so TMPDIR is honoured on macOS too (Colima sees only the home folder).
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lollo-pipelock-test.XXXXXX")
-trap 'docker rm -f "$id-web" "$id-web2" "$id" "$id-b" >/dev/null 2>&1; docker network rm "$id" >/dev/null 2>&1
-  docker volume rm "$id" "$id-b" >/dev/null 2>&1; rm -rf "$tmp"' EXIT
+trap 'docker rm -f "$id-web" "$id-web2" "$id" "$id-b" "$id-r" >/dev/null 2>&1; docker network rm "$id" >/dev/null 2>&1
+  docker volume rm "$id" "$id-b" "$id-r" "$id-t" >/dev/null 2>&1; rm -rf "$tmp"' EXIT
 
 docker build -q -t "$image" "$ROOT/pipelock" >/dev/null
 
@@ -179,4 +181,185 @@ check "the live receipts verify as a prefix" "$(verify_receipts --allow-prefix)"
 # when it stops, and the whole chain then verifies with its end proven.
 docker stop "$id" >/dev/null
 check "the receipts verify once pipelock stops" "$(verify_receipts)" 'VERIFIED$'
+
+# How often an idle pipelock writes, both roles: the config loads, and the
+# session's first line says every how many seconds.
+for c in "$id" "$id-b"; do
+  role=agents
+  [[ $c == "$id" ]] || role=browser
+  # The agents' instance is stopped by now: its config and records in new containers.
+  loads=$(docker run --rm --network none -e PIPELOCK_ROLE=$role --entrypoint sh "$image" -c '
+    timeout 5 entrypoint.sh >/tmp/log 2>&1; pipelock check --config /tmp/pipelock.yaml' 2>&1 && echo LOADS || true)
+  check "$role: pipelock check accepts the written config" "$loads" 'LOADS$'
+  first=$(docker run --rm --network none -v "$c:/data:ro" --entrypoint sh "$image" -c 'head -qn 1 /data/evidence/evidence-*-0.jsonl')
+  check "$role: an idle pipelock writes every 15 minutes" "$first" '"kind":"session_open".*"heartbeat_seconds":900[,}]'
+done
+
+# ── lolloctl receipts ────────────────────────────────────────────────────────
+# lolloctl's functions, with what they need from the rest of it, on the
+# throwaway volumes $id-r (whose pipelock runs) and $id-t (copies of it).
+# shellcheck source=/dev/null
+. <(sed -n '/^# ── receipts ─/,/^# ── restore ─/p' "$ROOT/lolloctl")
+# shellcheck disable=SC2034 # read by the functions above
+PIPELOCK_IMAGE=$image RECEIPTS_SVC=lollo-pipelock RECEIPTS_VOL=pipelock-data
+# shellcheck disable=SC2329 # called by the functions above
+{
+  info() { printf '%s\n' "$*"; }
+  warn() { printf 'warning: %s\n' "$*"; }
+  die() {
+    printf 'error: %s\n' "$*"
+    exit 1
+  }
+  host_docker() { docker "$@"; }
+  compose() { :; }
+  compose_label_mask() { :; }
+  stack_dir() { printf '%s' "$tmp"; }
+  receipts_volume() { printf '%s' "$volume"; }
+  sleep() { command sleep "${fast:-$1}"; }
+  # macOS has neither GNU date nor flock.
+  if ! date -d @0 >/dev/null 2>&1; then
+    date() {
+      case "$*" in
+        "-d @"*) command date -r "${2#@}" "$3" ;;
+        "-d "*) command date -j -u -f %Y-%m-%dT%H:%M:%SZ "$2" "$3" ;;
+        *) command date "$@" ;;
+      esac
+    }
+  fi
+  command -v flock >/dev/null || flock() { :; }
+}
+
+# on VOLUME SCRIPT ARGS... -> SCRIPT in a container with VOLUME, in its evidence folder
+on() {
+  local v=$1 script=$2
+  shift 2
+  docker run --rm --network none -v "$v:/data" --entrypoint sh "$image" -c "cd /data/evidence && $script" sh "$@"
+}
+# r_start -> starts the third pipelock, waits, has it refuse one page; its session in $session
+r_start() {
+  docker rm -f "$id-r" >/dev/null 2>&1 || true
+  docker run -d --name "$id-r" --network none -v "$id-r:/data" -e PIPELOCK_ROLE=browser "$image" >/dev/null
+  for _ in $(seq 60); do
+    docker exec "$id-r" pipelock healthcheck >/dev/null 2>&1 && break
+    sleep 0.5
+  done
+  docker exec "$id-r" wget -qO /dev/null 'http://127.0.0.1:8888/fetch?url=http://10.0.0.1/' 2>/dev/null || true
+  sleep 1
+  # The one session that was not there before.
+  # shellcheck disable=SC2016 # expanded by sh in the container
+  session=$(on "$id-r" 'for f in evidence-*-0.jsonl; do s=${f#evidence-}; s=${s%-0.jsonl}
+    case " $* " in *" $s "*) ;; *) echo "$s" ;; esac; done' "${known[@]}")
+  known+=("$session")
+}
+# on_volume VOLUME -> the functions work on VOLUME
+on_volume() {
+  volume=$1
+  pipelock_setup test
+  receipts_list test
+}
+# verdict -> what receipts_check makes of the volume, then pipelock's findings
+verdict() {
+  local rc=0
+  receipts_check || rc=$?
+  printf 'rc=%s crashed=%s unsealed=%s\n' "$rc" "${RECEIPTS_CRASHED[*]}" "$RECEIPTS_UNSEALED"
+  grep -E '^  - |^whole-recorder' <<<"$RECEIPTS_REPORT" || true
+}
+# copy -> the second volume holds what the first one does
+copy() { docker run --rm --network none -v "$id-r:/from:ro" -v "$id-t:/data" --entrypoint sh "$image" -c 'rm -rf /data/evidence /data/keys && cp -a /from/evidence /from/keys /data/'; }
+known=()
+docker volume create "$id-r" >/dev/null
+docker volume create "$id-t" >/dev/null
+r_start
+closed=$session
+docker stop "$id-r" >/dev/null
+# shellcheck disable=SC2016 # expanded by sh in the container
+CUT='f=evidence-$1-0.jsonl; s=$(stat -c %s "$f"); head -c "$((s - $2))" "$f" >/tmp/x && cat /tmp/x >"$f"'
+# While it is the only session: pipelock words that report differently.
+copy
+on "$id-t" "$CUT" "$closed" 100
+fast=0
+on_volume "$id-t"
+check "receipts: the only session cut off, not sealed yet" "$(verdict)" "^rc=1 crashed= unsealed=$closed\$"
+fast=""
+r_start
+crashed=$session
+docker kill "$id-r" >/dev/null
+on "$id-r" "$CUT" "$crashed" 200
+fast=0
+on_volume "$id-r"
+check "receipts: a crash that is not sealed yet" "$(verdict)" "^rc=1 crashed= unsealed=$crashed\$"
+fast=""
+r_start
+middle=$session
+docker stop "$id-r" >/dev/null
+r_start
+running=$session
+on_volume "$id-r"
+torn="  - corrupt_chain: $crashed: reading evidence-$crashed-0\\.jsonl: reading evidence file: torn JSONL tail: "
+check "receipts: a sealed crash is called a crash" "$(verdict)" "^rc=0 crashed=$crashed unsealed=\$" \
+  "^$torn/data/evidence/evidence-$crashed-0\\.jsonl at byte ([0-9]+) \\(last complete boundary [0-9]+\\)\$" \
+  "^  - attested_discontinuity: $middle: linked across attested discontinuity from $crashed: shard evidence-$crashed-0\\.jsonl byte [0-9]+; evidence remains damaged\$" \
+  "^whole-recorder verification failed for 1 of 4 chain\\(s\\): $crashed\$"
+
+# tampered NAME SCRIPT SESSION BYTES PATTERN... -> SCRIPT changes a copy, which then counts as damage
+tampered() {
+  local name=$1
+  copy
+  on "$id-t" "$2" "$3" "$4"
+  shift 4
+  on_volume "$id-t"
+  check "receipts: $name counts as damage" "$(verdict)" '^rc=1 crashed= unsealed=$' "$@"
+}
+# Copies of a running pipelock's folder: no writes happen here, since nothing connects.
+fast=0
+tampered "a cut-off file shortened later" "$CUT" "$crashed" 50 "^$torn" \
+  "^  - invalid_recovery_seal: $middle: "
+# shellcheck disable=SC2016 # expanded by sh in the container
+tampered "a cut-off file rewritten at the same size" \
+  'f=evidence-$1-0.jsonl; s=$(stat -c %s "$f"); { head -c "$((s - $2))" "$f"; printf "#"; tail -c "$(($2 - 1))" "$f"; } >/tmp/x
+  [ "$(stat -c %s /tmp/x)" = "$s" ] && ! cmp -s /tmp/x "$f" && cat /tmp/x >"$f"' "$crashed" 50 "^$torn" \
+  "^  - invalid_recovery_seal: $middle: "
+tampered "a closed session shortened" "$CUT" "$closed" 100 \
+  "^  - corrupt_chain: $closed: .*torn JSONL tail" "^  - predecessor_unverified: $crashed: "
+
+# --prune. ends VOLUME SESSION DAYS... -> SESSION ended DAYS days ago
+ends() {
+  local v=$1
+  shift
+  # shellcheck disable=SC2016 # expanded by sh in the container
+  on "$v" 'while [ $# -gt 0 ]; do touch -d "@$(($(date +%s) - $2 * 86400))" "evidence-$1-0.jsonl"; shift 2; done' "$@"
+}
+# files VOLUME -> every file and folder but the lock pipelock keeps, with its hash
+# shellcheck disable=SC2016 # expanded by sh in the container
+files() { on "$1" 'cd .. && find . | sort | while read -r f; do [ -d "$f" ] && echo "$f" || sha256sum "$f"; done'; }
+# Without a session in the middle the rest cannot verify, so it goes back.
+copy
+ends "$id-t" "$closed" 10 "$crashed" 10 "$middle" 200
+before=$(files "$id-t")
+on_volume "$id-t"
+out=$( (receipts_prune test 90 yes) 2>&1) && out+=$'\nrc=0' || out+=$'\nrc=1'
+check "receipts --prune: a rest that does not verify" "$out" \
+  "^  - invalid_recovery_seal: $middle: " 'they were put back and nothing was removed' 'rc=1$'
+if [[ $(files "$id-t") == "$before" ]]; then same=same; else same=differs; fi
+check "receipts --prune: then everything is back" "$same" '^same$'
+fast=""
+# The real one, under the running pipelock; the crashed session goes too.
+ends "$id-r" "$closed" 120 "$crashed" 100 "$middle" 10
+on_volume "$id-r"
+out=$( (receipts_prune test 90 yes) 2>&1) && out+=$'\nrc=0' || out+=$'\nrc=1'
+check "receipts --prune: removes the old sessions while pipelock runs" "$out" \
+  'to remove: 2 session\(s\)' 'removed 2 session\(s\)' 'rc=0$'
+left=$(on "$id-r" 'ls; ls ael; ls ..')
+check "receipts --prune: the others stay" "$left" "evidence-$middle-0" "evidence-$running-0"
+gone=$(grep -cE "$closed|$crashed|prun" <<<"$left" || true)
+runs=$(on "$id-r" 'ls ael | wc -l')
+check "receipts --prune: nothing of the old ones stays" "$gone $runs" '^0 2$'
+on_volume "$id-r"
+check "receipts --prune: the rest verifies" "$(verdict)" '^rc=0 crashed= unsealed=$'
+docker stop "$id-r" >/dev/null
+r_start
+on_volume "$id-r"
+check "receipts --prune: and after another start of pipelock" "$(verdict)" '^rc=0 crashed= unsealed=$'
+sessions=$(wc -l <<<"$RECEIPT_SESSIONS" | tr -d ' ')
+check "receipts --prune: which writes its own session" "$sessions" '^3$'
 exit "$failed"

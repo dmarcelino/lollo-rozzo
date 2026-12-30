@@ -146,11 +146,11 @@ mount_same() {
 }
 
 # positional ARGS... -> the arguments that are not options, one per line
-# (backup's --keep takes a value)
+# (backup's --keep and receipts' --prune take a value)
 positional() {
   while (($#)); do
     case $1 in
-      --keep) shift ;;
+      --keep | --prune) shift ;;
       -*) ;;
       *) printf '%s\n' "$1" ;;
     esac

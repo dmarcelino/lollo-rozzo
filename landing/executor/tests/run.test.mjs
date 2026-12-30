@@ -308,6 +308,61 @@ test("a conversation id reaches letta as the task's conversation", async () => {
   assert.equal(results(t)[0].ok, true);
 });
 
+// letta-code's conversation store and Lettuce's purge queue, as in the app-server.
+const conversationDir = (id) => Buffer.from(`conversation:${id}`).toString("base64url");
+function addConversation(t, id, record) {
+  const dir = path.join(t.store, conversationDir(id));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "conversation.json"), typeof record === "string" ? record : JSON.stringify(record));
+}
+async function setupStore() {
+  const t = await setup();
+  t.store = path.join(t.root, "backend", "conversations");
+  t.purge = path.join(t.root, "purge-queue");
+  fs.mkdirSync(t.store, { recursive: true });
+  fs.mkdirSync(t.purge);
+  Object.assign(t.env, { LETTA_LOCAL_BACKEND_DIR: path.dirname(t.store), GT_PURGE_QUEUE: t.purge });
+  return t;
+}
+
+test("a task for a conversation that is gone, deleted or another agent's is refused", async () => {
+  const t = await setupStore();
+  const { agent_id } = request();
+  addConversation(t, "local-conv-1", { id: "local-conv-1", agent_id });
+  addConversation(t, "local-conv-2", { id: "local-conv-2", agent_id });
+  addConversation(t, "local-conv-3", { id: "local-conv-3", agent_id: "agent-other" });
+  // Deleted in Lettuce, its files still there until the app-server starts again.
+  fs.writeFileSync(path.join(t.purge, `${conversationDir("local-conv-2")}.req`), "");
+  const targets = ["local-conv-1", "local-conv-2", "local-conv-3", "local-conv-4", "new", "default"];
+  const ids = targets.map((_, i) => i.toString(16).padStart(32, "a"));
+  t.sidecar.requests = targets.map((conversation, i) => request({ conversation }, ids[i]));
+  assert.equal((await run(t)).status, 0);
+  assert.deepEqual(
+    results(t).map((r) => (r.ok ? "ok" : r.error)),
+    [
+      "ok",
+      "the conversation was deleted in Lettuce",
+      "the conversation belongs to another agent",
+      "the conversation does not exist in Lettuce (any more)",
+      "ok",
+      "ok",
+    ],
+  );
+  assert.deepEqual(
+    cronCalls(t).map((c) => c.argv.at(-1)),
+    ["--conversation=local-conv-1", "--conversation=new", "--conversation=default"],
+  );
+});
+
+test("a conversation record the executor can't read stops no task", async () => {
+  const t = await setupStore();
+  addConversation(t, "local-conv-1", "not json");
+  addConversation(t, "local-conv-2", {});
+  t.sidecar.requests = [request({ conversation: "local-conv-1" }), request({ conversation: "local-conv-2" }, ID2)];
+  assert.equal((await run(t)).status, 0);
+  assert.deepEqual(results(t).map((r) => r.ok), [true, true]);
+});
+
 const INVALID = [
   ["agent id", { agent_id: "agent-x;rm" }, "agent_id is invalid"],
   ["agent id prefix", { agent_id: "--help" }, "agent_id is invalid"],

@@ -26,7 +26,7 @@ Within one stack there is no such separation: agents run as root in the same con
 Lettuce's and the lollo's Access applications share the stack's one Access policy, so `lolloctl users` changes who may sign in to both; the apps address has an open policy of its own, and nothing else accepts its sign-in. The lollo pages accept only the lollo's sign-in, never Lettuce's, which agents could catch inside their own container. Anything else on the lollo address gets a 404. When that name is already taken in the zone, `add` picks a numbered one (`-lollo-2` to `-lollo-9`); `lolloctl list` shows each stack's addresses.
 
 ## What runs in each stack
-One stack with every lollo profile on, its networks and volumes, and how they reach each other (`channel-gateway`, the Telegram channel, is left out):
+One stack with every lollo profile on, its networks and volumes, and how they reach each other (`channel-gateway`, the messaging channels, is left out):
 
 ![One stack with every lollo profile on: its containers, networks, volumes and routes](diagrams/lollo-rozzo-overview.svg)
 
@@ -37,7 +37,7 @@ An interactive version, [lollo-rozzo-overview.html](diagrams/lollo-rozzo-overvie
 | `cloudflared` | connects the stack to Cloudflare, outbound only | `cloudflared` (required) |
 | `app-server` | letta-code: the agents, their shell and tools, memory and workspaces | always |
 | `bff` | Lettuce's web app and its server, the only connection to the agents | always |
-| `channel-gateway` | the Telegram channel | `telegram` |
+| `channel-gateway` | the messaging channels: Telegram, Slack, WhatsApp | `telegram`, `slack`, `whatsapp` |
 | `searxng`, `ddg-mcp` | web search and the page reader for the agents | `search` |
 | `google-mcp` | Gmail, Calendar, Tasks and Contacts for the agents | `google` |
 | `landing` | the lollo's landing page | any of `lollo-vault`, `lollo-gmail-triggers`, `lollo-news-radar`, `lollo-code-server`, `lollo-browser` |
@@ -49,9 +49,10 @@ An interactive version, [lollo-rozzo-overview.html](diagrams/lollo-rozzo-overvie
 | `lollo-code-server`, `lollo-code-server-editor`, `lollo-code-server-exec` | the code editor's gate, the editor, and the shell its terminals run in | `lollo-code-server` |
 | `lollo-browser`, `lollo-browser-engine` | the agents' browser: the tools agents use and your page at `/browser/`, and the engine, where Chromium loads pages on a network whose only way out is its own pipelock (`lollo-browser-pipelock`) | `lollo-browser` (needs `lollo-pipelock`) |
 | `lollo-notifications` | the lollo's notifications: it sends the vault's, the browser's, Gmail triggers' and News Radar's to every device enrolled on its page at `/notifications/`, and is the only service with the lollo's push key ([notifications.md](notifications.md)) | `lollo-vault`, `lollo-browser`, `lollo-gmail-triggers` or `lollo-news-radar` (none of its own) |
+| `lollo-mail-screen` | the mail screen: Gmail triggers asks it, for each email arriving in the inbox once a person turns screening on, whether the email tries to steer an assistant or trick the reader, and gets back a level and reason codes, never text from the email. It sends the email to the model the admin chose (any OpenAI-compatible endpoint, or a model server on the host), never through pipelock, and keeps nothing. It has no page and no address. Detection, not a boundary ([gmail-triggers.md](gmail-triggers.md#security-model)) | `lollo-gmail-triggers` (none of its own) |
 | `gotenberg` | document conversions, **one per host** for every stack with the profile (Compose project `lollo_shared`); it runs while one stack has it | `lollo-doc-tools` |
 
-Every service runs with `no-new-privileges` and a memory cap. The memory caps are 8 GiB for each app-server and for the code editor's shell, 2 GiB for the editor, for Gotenberg and for the browser's engine, 1 GiB for upstream's other services, 512 MiB for the vault, pipelock and `lollo-browser`, 384 MiB for News Radar and Mini Apps, 256 MiB for cloudflared, Gmail triggers and the code editor's gate, and 128 MiB for the landing page and the notifications service. These are caps, not reservations; measure idle use with `docker stats`. The lollo's services, pipelock, the browser's engine, and the code editor's gate and editor also run read-only with every capability dropped; the engine keeps Chromium's own sandbox on, which needs a seccomp profile of ours and, on the host, unprivileged user namespaces. The code editor's shell is the exception: it is as strong as an agent, so it keeps Docker's default capabilities except `NET_RAW`, and a writable root. Each stack runs its own profile list, or the default, so a stack runs (and its memory holds) only the services its people use; the app-server's image is the same whatever the profiles.
+Every service runs with `no-new-privileges` and a memory cap. The memory caps are 8 GiB for each app-server and for the code editor's shell, 2 GiB for the editor, for Gotenberg and for the browser's engine, 1 GiB for upstream's other services, 512 MiB for the vault, pipelock and `lollo-browser`, 384 MiB for News Radar and Mini Apps, 256 MiB for cloudflared, Gmail triggers, the mail screen and the code editor's gate, and 128 MiB for the landing page and the notifications service. These are caps, not reservations; measure idle use with `docker stats`. The lollo's services, pipelock, the browser's engine, and the code editor's gate and editor also run read-only with every capability dropped; the engine keeps Chromium's own sandbox on, which needs a seccomp profile of ours and, on the host, unprivileged user namespaces. The code editor's shell is the exception: it is as strong as an agent, so it keeps Docker's default capabilities except `NET_RAW`, and a writable root. Each stack runs its own profile list, or the default, so a stack runs (and its memory holds) only the services its people use; the app-server's image is the same whatever the profiles.
 
 ## Where the data lives
 Paths are in the data directory: `~/lollo-rozzo` for a release install, `data/` in a clone ([operations.md](operations.md#files-on-the-host)).
@@ -63,6 +64,8 @@ Paths are in the data directory: `~/lollo-rozzo` for a release install, `data/` 
 | the agents' workspaces | `stacks/<name>/state/workspaces` | yes | `remove --purge` |
 | the tools agents installed | `stacks/<name>/state/tools` | yes, unless `--no-tools` | `remove --purge` |
 | background commands' output, subagent runs' logs (Runs -> subagent runs), agents' temporary files | `stacks/<name>/state/task-logs` | no | Lettuce, a run's folder after 14 days; `remove --purge` |
+| conversations deleted in Lettuce, waiting to be removed | `stacks/<name>/state/purge-queue` | yes | the app-server's next start |
+| a linked WhatsApp device's keys | `stacks/<name>/state/whatsapp-auth` | no | `remove --purge` |
 | Gmail trigger rules | `stacks/<name>/state/lollo` | yes | `remove --purge` |
 | the stack's secrets and Cloudflare ids | `stacks/<name>/stack.env` | yes | `remove --purge` |
 | the installation's settings and cached Cloudflare ids | `config.env` | yes, in every stack's backup | never |
