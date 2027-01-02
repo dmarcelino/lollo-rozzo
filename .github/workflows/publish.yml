@@ -2,8 +2,7 @@
 # passes, in one of two ways:
 # - A release: on a vX.Y.Z or vX.Y.Z-rc.N tag on a commit of main or of a
 #   hotfix/* branch. Its GitHub release carries the wrapper.
-# - A dev build: on a pull request from a branch of this repository (Renovate's
-#   excepted), when it opens or gets commits, or by hand on any branch but
+# - A dev build: by hand only (Actions, "Run workflow"), on any branch but
 #   main. Only the lolloctl image's tag vX.Y.Z-dev.<slug>.<N> (release/dev-tag),
 #   which `lolloctl self-upgrade` installs: no git tag, no GitHub release.
 # Every tag is new and never moves, and there is no `latest`: the lolloctl image
@@ -39,40 +38,28 @@ name: Publish
 on:
   push:
     tags: ['v*']
-  pull_request:
-    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# One run at a time per tag, or per branch of a repository (a fork's apart),
-# so two dev builds of a branch never take the same number and nothing outside
-# shares a release's group. A run is never cancelled once it has started: one
-# stopped between tagging an image and attesting it would leave the image
-# unattested for good, since later runs reuse it. A new push replaces only a
-# build still waiting.
+# One run at a time per tag or branch, so two dev builds of a branch never take
+# the same number. A run is never cancelled once it has started: one stopped
+# between tagging an image and attesting it would leave the image unattested for
+# good, since later runs reuse it. A new run replaces only one still waiting.
 concurrency:
-  group: publish-${{ github.event_name == 'push' && 'tag' || 'branch' }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  group: publish-${{ github.ref }}
   cancel-in-progress: false
 
-# The commit to publish: a pull request's head, not the merge commit GitHub
-# would check out.
+# The commit to publish: the tag's, or the branch's when the run was started.
 env:
-  SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  SHA: ${{ github.sha }}
 
 jobs:
-  # A fork's pull request gets no token that can publish, and Renovate's would
-  # publish one dev build per dependency: both are skipped, and every job after
-  # this one with them. A Renovate branch can still be built by hand.
   checks:
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
-      !startsWith(github.head_ref, 'renovate/'))
     uses: ./.github/workflows/ci.yml
     with:
-      ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      ref: ${{ github.sha }}
 
   plan:
     needs: checks
@@ -102,7 +89,6 @@ jobs:
         id: tag
         env:
           EVENT: ${{ github.event_name }}
-          BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           set -euo pipefail
           v=$(cat VERSION)
@@ -118,9 +104,9 @@ jobs:
               { echo "::error::$tag is not on main or a hotfix/* branch: a release is tagged there"; exit 1; }
             kind=release
           else
-            [[ $EVENT == pull_request || $GITHUB_REF_TYPE == branch ]] || { echo "::error::a dev build is of a branch, not of $GITHUB_REF_NAME"; exit 1; }
-            [[ $BRANCH != main ]] || { echo "::error::main gets releases, not dev builds: tag an RC"; exit 1; }
-            base=$(release/dev-tag "$BRANCH")
+            [[ $GITHUB_REF_TYPE == branch ]] || { echo "::error::a dev build is of a branch, not of $GITHUB_REF_NAME"; exit 1; }
+            [[ $GITHUB_REF_NAME != main ]] || { echo "::error::main gets releases, not dev builds: tag an RC"; exit 1; }
+            base=$(release/dev-tag "$GITHUB_REF_NAME")
             name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/lolloctl
             # The first number not published yet; only "not found" counts as
             # free, so a registry error never reuses a number.

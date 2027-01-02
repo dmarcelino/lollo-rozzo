@@ -89,7 +89,7 @@ node --test 'landing/executor/tests/*.test.mjs'  # the executor's side of the re
 tests/run.sh news_radar                          # the CLI's checks, executor flag, backup and settings (stubbed docker)
 node --test tests/mcp-servers.test.mjs          # the News Radar group in Settings -> MCP
 ```
-Run them before changing this directory; a change to `lollo-common/` runs the suites listed in [its Build and test](../lollo-common/README.md#build-and-test).
+Run the first once before you push a change to this directory, and the others for a change to what they cover ([`lollo-common/`](../lollo-common/README.md#build-and-test) says which suites cover a change there).
 
 ## Upstream seams
 These are the Lettuce behaviours News Radar depends on (all of them are listed in [CONTRIBUTING.md](../CONTRIBUTING.md#upstream-seams)):
