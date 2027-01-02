@@ -60,7 +60,7 @@ An interactive version, [mail-screen-flow.html](../docs/diagrams/mail-screen-flo
 tests/run-sidecar.sh mail-screen              # pytest in the image's test stage
 tests/run-sidecar.sh mail-screen -k judge     # extra args go to pytest
 ```
-Run them before changing this directory, `lollo_common.mailtext` (whose tests are here: `tests/test_checks.py`, `tests/test_hiding.py` and `tests/test_prompt.py`) or `lollo_common.mailscreen` (whose own tests run with Gmail triggers: `tests/run-sidecar.sh gmail-triggers tests/test_mailscreen.py`). `tests/prompts.json` holds the prompts the judge is sent for a set of synthetic emails: a change there changes what the model is asked, so [measure it](#measuring-it) again.
+Run them once before you push a change to this directory, `lollo_common.mailtext` (whose tests are here: `tests/test_checks.py`, `tests/test_hiding.py` and `tests/test_prompt.py`) or `lollo_common.mailscreen` (whose own tests run with Gmail triggers: `tests/run-sidecar.sh gmail-triggers tests/test_mailscreen.py`). `tests/prompts.json` holds the prompts the judge is sent for a set of synthetic emails: a change there changes what the model is asked, so [measure it](#measuring-it) again.
 
 The tests never use the network: the model is an `httpx.MockTransport` (`FakeModel` in `tests/conftest.py`, which can answer prose, fail, time out or refuse a response format), and a fake clock drives the daily cap. Every email is synthetic, with placeholder addresses. A known sender, subject, body and model answer are asserted never to reach the logs, and screening is asserted to open no file for writing.
 

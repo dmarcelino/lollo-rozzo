@@ -43,7 +43,7 @@ The agent side, `vault-run`, `vault-fill`, `vault-wait` and their skill, lives i
 tests/run-sidecar.sh vault            # pytest in the image's test stage
 tests/run-sidecar.sh vault -k vault   # extra args go to pytest
 ```
-Run them before changing this directory or `lollo-common/`.
+Run them once before you push a change to this directory ([`lollo-common/`](../lollo-common/README.md#build-and-test) says which suites cover a change there).
 
 The tests never use the network: notices go through a real `Notifier` to `FakeTransport`, which stands in for `lollo-notifications` (up, down, or up from a given time), so every payload passes the client's checks; `Sleeper` advances the fake clock between a notice's tries. Access tokens come from `make_jwt` with a test RSA key, `FAST_KDF` makes scrypt cheap, and a fake `Clock` drives time. Fake values (`TEST_SECRET_DO_NOT_USE_938742`, a card number, a street) are asserted never to reach the vault file on disk, logs or notices, nor pages before Show when they are masked (the card number). `test_vault_run.py` runs `agent-skills/using-vault-secrets/vault-run` against a loopback stub of `/redeem`, and `test_vault_fill.py` runs `vault-fill` (alone, and piped inside `vault-run`), and `test_vault_wait.py` runs `vault-wait` against a stub of the wrapper answering `get_result` from a state file; `tests/run-sidecar.sh vault` mounts `agent-skills/` into the test container for them. `test_bitwarden.py` reads a fake export of every item type.
 

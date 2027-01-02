@@ -216,7 +216,9 @@ tests/run-sidecar.sh outlook            # pytest in the image's test stage, plus
 tests/run.sh outlook                    # the CLI's checks, route and MCP group for this profile
 node --test tests/mcp-servers.test.mjs  # lib/mcp-servers.mjs, the outlook group included
 ```
-Run them before changing this directory or `lollo-common/`.
+Run them once before you push a change to this directory ([`lollo-common/`](../lollo-common/README.md#build-and-test) says which suites cover a change there).
+
+pytest runs in four processes (`pytest-xdist`), so the tests can't rely on each other or on their order. `tests/run-sidecar.sh outlook -n 0` runs them in one, for a debugger or to compare; `-n 0` goes with other pytest arguments too.
 
 The tests never use the network: Outlook's API is an `httpx.MockTransport` that answers as v2.0 does, Graph and Microsoft's search one that fails on any request they must never get, the sign-in browser is a fake DevTools peer, Access tokens follow the vault's `make_jwt` pattern, and a canary mail body and a canary password are asserted never to reach the logs. The sign-in browser's own image tests need Docker on Linux with unprivileged user namespaces ([signin/README.md](signin/README.md#build-and-test)).
 
