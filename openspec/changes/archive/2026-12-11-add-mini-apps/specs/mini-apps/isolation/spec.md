@@ -1,0 +1,129 @@
+# Spec Delta
+
+## Purpose
+
+Keeps agent-written Mini Apps contained: they run on a host and under an Access audience of their own, in a sandboxed frame that reaches only its own app's data through our shell, and `lolloctl check` refuses a stack that loosens any of it.
+
+## ADDED Requirements
+
+### Requirement: Opt-in profile
+Mini Apps SHALL run only in stacks whose profile list holds `lollo-mini-apps`. With the profile off, no `lollo-mini-apps` container, apps host route or Mini Apps MCP entry SHALL exist for the stack.
+
+#### Scenario: Profile off
+- **WHEN** a stack's profiles do not include `lollo-mini-apps`
+- **THEN** no `lollo-mini-apps` container runs, the shared MCP list has no Mini Apps entry, and the apps host has no route
+
+#### Scenario: Profile turned on
+- **WHEN** an operator runs `lolloctl profiles alfred cloudflared,lollo-pipelock,lollo-mini-apps`
+- **THEN** the stack gets the apps host `alfred-apps.example.com`, its Access application and route, the `lollo-mini-apps` service and its MCP entry
+
+### Requirement: A host and audience of their own
+Apps SHALL be served only on `<name>-apps.<domain>`, behind an Access application of its own whose audience is `CF_APPS_AUD`. The apps host SHALL route only to `lollo-mini-apps`. No app document, shell or Mini Apps route SHALL be served on Lettuce's host or the lollo host.
+
+#### Scenario: Apps host routes
+- **WHEN** the tunnel's routes for a stack with the profile are listed
+- **THEN** every route on `alfred-apps.example.com` goes to `lollo-mini-apps`, and no route on the other two hosts does
+
+#### Scenario: Agents' endpoint not tunnelled
+- **WHEN** someone requests `https://alfred-apps.example.com/mcp` or `/healthz`
+- **THEN** the tunnel answers 404 and the request never reaches the service
+
+### Requirement: The apps audience opens nothing else
+`lollo-mini-apps` SHALL accept only tokens whose audience is `CF_APPS_AUD` and requests whose origin is the apps origin. Every other lollo service SHALL refuse a token with that audience, and `lolloctl check` SHALL refuse a stack where any other lollo service is configured with it.
+
+#### Scenario: Apps token at the vault
+- **WHEN** a person signed in to the apps host only sends that token to `/vault/` on the lollo host
+- **THEN** the vault refuses it as an invalid sign-in
+
+#### Scenario: Lollo token at the apps service
+- **WHEN** a request carries a token whose audience is `CF_LOLLO_AUD`
+- **THEN** `lollo-mini-apps` refuses it as an invalid sign-in
+
+#### Scenario: Misconfigured audience
+- **WHEN** `lollo-news-radar`'s audience is set to `CF_APPS_AUD`
+- **THEN** `lolloctl check` refuses the stack, naming the service
+
+### Requirement: Each app runs in an opaque-origin sandbox
+Every app document SHALL be served with a policy that sandboxes it without same-origin rights, so the browser gives it an opaque origin. The policy SHALL allow scripts, deny pop-ups, top-level navigation, modal dialogs and downloads, and allow framing only by the apps origin.
+
+#### Scenario: App reads the shell
+- **WHEN** an app's script reads `parent.document` or `document.cookie`
+- **THEN** the browser refuses it, and the app gets no cookie and no part of the shell
+
+#### Scenario: App opens a window or leaves the page
+- **WHEN** an app's script calls `window.open` or sets `top.location`
+- **THEN** the browser blocks it
+
+#### Scenario: Another site frames an app
+- **WHEN** a page on another origin frames an app document
+- **THEN** the browser refuses to render it
+
+### Requirement: An app has no network of its own
+The app document's policy SHALL allow no connections (`fetch`, XHR, WebSocket, EventSource, beacons), no form submission, no `base` element, and scripts, styles and fonts only inline. Images SHALL be limited to `data:` and `blob:` URLs. The guide SHALL name the channels browsers leave outside any policy: WebRTC, and the frame navigating itself to another address.
+
+#### Scenario: App calls an outside server
+- **WHEN** an app's script calls `fetch("https://attacker.example.com/")`
+- **THEN** the browser blocks the request
+
+#### Scenario: App calls the service directly
+- **WHEN** an app's script calls the service's JSON routes on the apps host
+- **THEN** the browser blocks the request, and the service would refuse it anyway as not coming from the shell
+
+#### Scenario: App navigates its own frame away
+- **WHEN** an app's script sets its own `location` to another site
+- **THEN** the shell closes the frame on its second load, says so, and answers no further call
+
+#### Scenario: App loads a script from a CDN
+- **WHEN** an app document has `<script src="https://cdn.example.com/lib.js">`
+- **THEN** the browser does not load it
+
+### Requirement: Libraries come inlined with the app
+The service SHALL build each app document with the SDK and the libraries its version names (`preact`, `chart`) inlined, from copies pinned in the image by version and hash. A version SHALL name only libraries the service ships.
+
+#### Scenario: App uses charts
+- **WHEN** a version names the `chart` library
+- **THEN** its document carries Chart.js inline, and the app draws a chart with no request for a script
+
+#### Scenario: Unknown library
+- **WHEN** an agent saves a version naming the library `jquery`
+- **THEN** the save fails, naming the libraries that exist
+
+### Requirement: App documents load only inside the shell
+The service SHALL serve an app document only when the request is for a frame and comes from the apps origin. A top-level request for an app document SHALL get the app's shell page instead, never the document itself.
+
+#### Scenario: Direct visit to an app document
+- **WHEN** a person opens an app document's URL in the address bar
+- **THEN** the service does not serve the document and points to the app's shell page
+
+### Requirement: The shell is the app's only channel
+The shell SHALL accept a message only from its own app frame, only for the SDK's fixed calls, and SHALL make each call to the service itself, with the signed-in person's rights. The service's JSON routes SHALL accept calls only from the shell's own script on the apps origin.
+
+#### Scenario: Message from another window
+- **WHEN** a window other than the shell's own app frame posts a storage call to the shell
+- **THEN** the shell ignores it
+
+#### Scenario: Unknown call
+- **WHEN** the app frame posts a call the SDK does not define
+- **THEN** the shell refuses it and makes no request
+
+### Requirement: The shell labels what runs inside it
+The shell SHALL always show, outside the app's frame, the app's name, that an agent made it, the version shown and, for the owner, whether that version is a draft not yet published. Agent-written text in the shell or the Mini Apps area SHALL be shown escaped and cleaned of invisible characters.
+
+#### Scenario: Owner opens a draft
+- **WHEN** the owner opens an app whose newest version is not published
+- **THEN** the frame says "draft, not published" with the version number
+
+#### Scenario: Name with hidden characters
+- **WHEN** an agent names an app with Unicode tag characters or a right-to-left override
+- **THEN** the shell and the Mini Apps area show the name without them
+
+### Requirement: Hardened service with no way out
+`lollo-mini-apps` SHALL keep the lollo sidecar hardening (read-only root, every capability dropped, `no-new-privileges`, a memory cap), mount only `mini-apps-data`, join only `default` and `agents`, and make no outbound request. `lolloctl check` SHALL refuse a stack that departs from this.
+
+#### Scenario: Extra mount
+- **WHEN** an overlay mounts `vault-data` or a host path into `lollo-mini-apps`
+- **THEN** `lolloctl check` refuses the stack
+
+#### Scenario: Extra network
+- **WHEN** an overlay adds `lollo-mini-apps` to the `browser` network
+- **THEN** `lolloctl check` refuses the stack

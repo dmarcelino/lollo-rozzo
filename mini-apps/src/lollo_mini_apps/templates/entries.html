@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Remove entries from {{ app.name }}{% endblock %}
+{% block content %}
+<p class="crumb"><a href="{{ root }}/a/{{ app.id }}">{{ app.name }}</a></p>
+<h1>Remove the entries of {{ person }}?</h1>
+<div class="banner bad">
+  <p>{{ count }} {{ "entry" if count == 1 else "entries" }} by {{ person }} in {{ app.name }} {{ "goes" if count == 1 else "go" }}, for everyone. No copy is made first. Everyone else's entries, the shared data and {{ person }}'s private data stay.</p>
+  <p>If they still have access, they can add entries again. Copies of the data kept before earlier versions may still hold these entries: restoring such a version can bring them back.</p>
+</div>
+<form method="post" action="{{ root }}/a/{{ app.id }}/entries">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="person" value="{{ person }}">
+  <div class="form-actions"><a class="button ghost" href="{{ root }}/a/{{ app.id }}">Cancel</a><button class="button danger" type="submit">Remove entries</button></div>
+</form>
+{% endblock %}
