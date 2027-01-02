@@ -6401,15 +6401,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <text data-detail="fine" x="150" y="516" class="t-backend" font-size="7" text-anchor="middle">proxy + SSH drop-in</text>
         </g>
 
-        <g id="node-services" data-node-id="services" data-node-label="services agents call" tabindex="0" role="button" aria-label="Focus services agents call, vault, triggers, news-radar, browser, landing, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="vault, triggers, news-radar, browser, landing" data-node-tag="agents network" data-node-context="Architecture component">
-          <title>services agents call · vault, triggers, news-radar, browser, landing · Architecture component · agents network</title>
+        <g id="node-services" data-node-id="services" data-node-label="services agents call" tabindex="0" role="button" aria-label="Focus services agents call, vault, triggers, radar, outlook, browser, landing, Architecture component" aria-pressed="false" data-node-kind="backend" data-node-sublabel="vault, triggers, radar, outlook, browser, landing" data-node-tag="agents network" data-node-context="Architecture component">
+          <title>services agents call · vault, triggers, radar, outlook, browser, landing · Architecture component · agents network</title>
           <rect x="40" y="640" width="220" height="64" rx="8" class="c-mask"/>
           <rect x="40" y="640" width="220" height="64" rx="8" class="c-backend" data-animate="node" style="--step:10" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(46 646) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="150" y="670" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">services agents call</text>
-        <text data-detail="context" x="150" y="686" class="t-muted" font-size="7.8" text-anchor="middle">vault, triggers, news-radar, browser, landing</text>
+        <text data-detail="context" x="150" y="686" class="t-muted" font-size="7.2" text-anchor="middle">vault, triggers, radar, outlook, browser, landing</text>
         <text data-detail="fine" x="150" y="696" class="t-backend" font-size="7" text-anchor="middle">agents network</text>
         </g>
 
@@ -6793,7 +6793,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <ul>
           <li>Checks hosts, not content: no TLS interception, so data sent to an allowed public site is recorded, not stopped</li>
           <li>Ports in PIPELOCK_DIRECT are not enforced: a listed host is reachable on any port</li>
-          <li>The services agents call inside the stack are reached directly on the agents network, so pipelock never sees the vault&#39;s values or the executor&#39;s token</li>
+          <li>The services agents call inside the stack are reached directly on the agents network, so pipelock never sees the vault&#39;s values, the executor&#39;s token or Outlook&#39;s mail; lollo-outlook calls Microsoft directly, never through pipelock</li>
           <li>Telegram is refused with lollo-pipelock (its client ignores the proxy); the BFF&#39;s remote pi worker cannot connect until Lettuce ships nc (issue #111)</li>
           <li>Without the lollo-pipelock profile none of this applies: the app-server keeps the default network and no proxy is set. New installs start with the profile on; lolloctl status, up and check warn about a stack with the vault, Google, Gmail triggers or News Radar but without it</li>
         </ul>

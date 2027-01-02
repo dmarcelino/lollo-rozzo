@@ -829,6 +829,13 @@ class Store:
             for r in self._db.execute("SELECT message_id, queued_at FROM screen_queue ORDER BY queued_at, rowid")
         ]
 
+    def queue_for_screening(self, message_ids: Sequence[str]) -> None:
+        with self._db:
+            self._db.executemany(
+                "INSERT OR IGNORE INTO screen_queue (message_id, queued_at) VALUES (?, ?)",
+                [(m, self.now()) for m in message_ids],
+            )
+
     def _in(self, sql: str, ids: Iterable[str], *args: Any) -> list[sqlite3.Row]:
         """Rows of `sql`, whose last placeholder is a list of `ids`, 500 at a time."""
         ids = list(dict.fromkeys(ids))
@@ -872,14 +879,13 @@ class Store:
     def record_screening(
         self,
         *,
-        queued: Sequence[str] = (),
         done: dict[str, Outcome] | None = None,
         quarantined: Sequence[Held] = (),
         gone: Sequence[str] = (),
         calls: int = 0,
         day: int = 0,
     ) -> int:
-        """One screening stage, in one transaction: queues `queued`, takes the
+        """One screening stage, in one transaction: takes the
         `done` messages out of the queue with their outcome, adds quarantine
         entries, counts `calls` against day `day`, and settles the matches that
         waited for these messages (run: sendable; hold: held for the person;
@@ -890,9 +896,6 @@ class Store:
         done = done or {}
         new_review = 0
         with self._db:
-            self._db.executemany(
-                "INSERT OR IGNORE INTO screen_queue (message_id, queued_at) VALUES (?, ?)", [(m, now) for m in queued]
-            )
             self._db.executemany("DELETE FROM screen_queue WHERE message_id = ?", [(m,) for m in done])
             self._db.executemany(
                 "INSERT OR REPLACE INTO verdicts (message_id, level, codes, complete, outcome, why, at) "

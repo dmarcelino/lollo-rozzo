@@ -1,0 +1,487 @@
+{% extends "base.html" %}
+{% block title %}Outlook{% endblock %}
+{% block scripts %}<script src="{{ base }}/panels.js" defer></script>
+  <script src="{{ base }}/sharepoint.js" defer></script>{% endblock %}
+{% block content %}
+{# A panel's header. The status is for while it is collapsed (panels.py). #}
+{% macro header(name, title) %}
+  <summary><h2>{{ title }}</h2>{% if panels[name].text %} <span class="panel-status{{ " marked" if panels[name].marked }}">{{ panels[name].text }}</span>{% endif %}</summary>
+{% endmacro %}
+{# An explanation behind a button: never inside a <label>, where the click would also choose. A
+   browser without `popover` shows the text in place. #}
+{% macro info(id, about) %}<button type="button" class="info" popovertarget="{{ id }}" aria-label="{{ about }}">i</button>{% endmacro %}
+{% macro teams_limits() %}
+  <div popover class="note" id="teams-limits">
+    <p>Agents can never react or delete, nor write to anyone but you, and only if you allow that. Channels are always left out.</p>
+    <p>These limits are this service's own, not Microsoft's: what it keeps could do more, such as write to other people.</p>
+    <p>Nothing checks the text of chats before an agent reads it.</p>
+    <p>It uses your own sign-in and not an app your company approved, so for a company account ask your IT department first.</p>
+  </div>
+{% endmacro %}
+{% macro planner_limits() %}
+  <div popover class="note" id="planner-limits">
+    <p>Every limit here is this service's own, not Microsoft's: what it keeps could do far more than Planner. It uses your own
+      sign-in and not an app your company approved, so a company account needs your IT department's agreement.</p>
+    <p>Nothing checks the text of plans for instructions meant for agents, also when screening is on: anyone who can write in one
+      of those plans can put text in front of an agent.</p>
+    <p>A task is your own when you are its only assignee, also when a colleague created it; a task assigned to nobody is not.</p>
+    <p>Only <code>full</code> lets agents delete. A deleted task can't be recovered, and text an agent overwrites can't be
+      brought back either.</p>
+    <p>Premium plans can't be used.</p>
+  </div>
+{% endmacro %}
+{# What each level adds, for the person who chooses one. What decides the choice is said here and
+   not behind an (i). #}
+{% macro teams_level(level) %}
+  {%- if level == "readonly" %}list, read and search those chats
+  {%- elif level == "self-messages" %}also write to you, in your own chat with yourself. Teams shows these messages <strong>as your own</strong>.
+  {%- endif %}
+{%- endmacro %}
+{% macro planner_level(level) %}
+  {%- if level == "readonly" %}read <strong>every plan your account can open</strong>, not only the ones you list
+  {%- elif level == "create" %}also add tasks, for nobody or for you. Everyone in the plan sees them <strong>under your name</strong>
+  {%- elif level == "edit" %}also change tasks assigned only to you: agents can overwrite their title, description and checklist, for good
+  {%- elif level == "manage" %}also change anyone's tasks, so agents can overwrite your colleagues' too, assign them to the people listed below, and take people off them
+  {%- elif level == "full" %}also delete any task, for good
+  {%- endif %}
+{%- endmacro %}
+{% set policy = status_info.policy %}
+
+{% set signin = status_info.signin %}
+<section class="card" id="signin">
+  <h1>Outlook</h1>
+  {% if signin.signing_in %}
+    {# app.js shows the texts of the step the sign-in is at, when that changes. #}
+    {% set at_sharepoint = signin.step == "sharepoint" %}
+    {% set at_teams = signin.step == "teams" %}
+    <p>Sign in to <span data-step="outlook teams"{{ " hidden" if at_sharepoint }}>Outlook</span><span data-step="sharepoint"{{ " hidden" if not at_sharepoint }}>SharePoint</span> in the picture below, as you would in your own browser. Check the address above the
+      picture before you type a password. Press <kbd>Esc</kbd> to leave the picture with the keyboard.</p>
+    <div class="stream" id="signin-stream" data-path="{{ base }}/signin">
+      <p class="address"><span class="muted">Address:</span> <span id="signin-address">starting…</span></p>
+      <canvas id="signin-screen" tabindex="0" width="1280" height="900"
+        aria-label="The sign-in page. Click it, then type; Esc leaves it."></canvas>
+      <div class="stream-tools">
+        <label class="keyboard" for="signin-text">Type here (phones, or to paste)</label>
+        <input id="signin-text" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+          enterkeyhint="send">
+      </div>
+      <p id="signin-status" class="muted" role="status"></p>
+    </div>
+    <div role="status">
+      <p class="muted" data-step="sharepoint"{{ " hidden" if not at_sharepoint }}>Outlook is connected. Now SharePoint opens; Cancel ends only that.</p>
+      {# One step for the token Teams and Planner share. #}
+      {% set both = status_info.teams.on and status_info.planner.on %}
+      <p class="muted" data-step="teams"{{ " hidden" if not at_teams }}>Outlook is connected. Now {{ "Teams and Planner connect by themselves" if both else "Planner connects by itself" if status_info.planner.on else "Teams connects by itself" }}, in up to half a minute; Cancel leaves Outlook connected.</p>
+    </div>
+    <form method="post" action="{{ base }}/signin/cancel">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button ghost">Cancel</button>
+    </form>
+  {% else %}
+    {% if status_info.connected %}
+      <div class="banner good"><p>Connected as <strong>{{ status_info.account }}</strong>.</p></div>
+    {% else %}
+      <div class="banner"><p>Not connected.</p></div>
+    {% endif %}
+    {% if signin_error or signin.message %}
+      <div class="banner warn" role="alert"><p>{{ signin_error or signin.message }}</p></div>
+    {% endif %}
+    {% if signin.available %}
+      <form method="post" action="{{ base }}/signin/start" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="button">{% if status_info.connected %}Sign in again{% else %}Sign in to Outlook{% endif %}</button>
+      </form>
+      <p class="muted">You sign in to Microsoft in a browser that runs on your Lettuce's server and is shown here.
+        It keeps your Outlook sign-in, sealed, until you disconnect, and renews it without you.</p>
+    {% else %}
+      <p class="muted">The sign-in browser isn't set up on this stack yet. Ask whoever runs your Lettuce to run
+        <code>lolloctl up</code>.</p>
+    {% endif %}
+    {% if status_info.connected %}
+      <form method="post" action="{{ base }}/disconnect" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="button ghost">Disconnect</button>
+      </form>
+    {% endif %}
+  {% endif %}
+
+  {% if signin.refused or signin.allowed %}
+  <details class="panel" id="hosts"{{ " open" if panels.hosts.open }}>
+    {{ header("hosts", "Sign-in hosts") }}
+    <div class="panel-body">
+    {% if signin.refused %}
+      <p class="muted">The sign-in browser reaches only Microsoft. If your company signs you in on its own site, allow
+        that host and sign in again. Allow only a host you recognise.</p>
+      <ul class="hosts">
+        {% for host in signin.refused %}
+        <li><code>{{ host }}</code> was refused.
+          <form method="post" action="{{ base }}/signin/hosts/allow" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="host" value="{{ host }}">
+            <button class="button small">Allow</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    {% if signin.allowed %}
+      <p class="muted">Hosts you allowed besides Microsoft's:</p>
+      <ul class="hosts">
+        {% for host in signin.allowed %}
+        <li><code>{{ host }}</code>
+          <form method="post" action="{{ base }}/signin/hosts/remove" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="host" value="{{ host }}">
+            <button class="button ghost small">Remove</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    {% endif %}
+    </div>
+  </details>
+  {% endif %}
+</section>
+
+<details class="card panel" id="email"{{ " open" if panels.email.open }}>
+  {{ header("email", "Email") }}
+  <div class="panel-body">
+  <form method="post" action="{{ base }}/policy">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <fieldset class="levels">
+    <legend>What agents may do</legend>
+    {% for service in services %}
+    <div class="field">
+      <label for="level_{{ service }}">{{ service|capitalize }}</label>
+      <select id="level_{{ service }}" name="level_{{ service }}">
+        <option value="">off</option>
+        {% for level in levels[service] %}
+        <option value="{{ level }}" {% if policy.levels[service] == level %}selected{% endif %}>{{ level }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endfor %}
+    </fieldset>
+
+    <div class="field">
+      <label for="allowed_recipients">Allowed recipients</label>
+      <p class="muted">One address or <code>@domain</code> per line. Agents may only send to, or invite, these
+        (your own address is always allowed). Leave empty for no restriction.</p>
+      <textarea id="allowed_recipients" name="allowed_recipients" rows="4">{{ policy.allowedRecipients|join("\n") }}</textarea>
+    </div>
+
+    <div class="field">
+      <label for="shared_mailboxes">Shared mailboxes (read-only)</label>
+      <p class="muted">One address per line. Agents may read these mailboxes, never write to them.</p>
+      <textarea id="shared_mailboxes" name="shared_mailboxes" rows="3">{{ policy.sharedMailboxes|join("\n") }}</textarea>
+    </div>
+
+    <button class="button">Save</button>
+  </form>
+  </div>
+</details>
+
+<details class="card panel" id="screening"{{ " open" if panels.screening.open }}>
+  {{ header("screening", "Screen mail before agents read it") }}
+  <div class="panel-body">
+  {% if refused %}<div class="banner bad" role="alert"><p>{{ refused }}</p></div>{% endif %}
+  <p>Screening is <strong>{{ "on" if screen_on else "off" }}</strong>.
+    {% if screen_on %}Agents don't get an email or invitation that looks like an attack, unless you trust its sender or release it below.
+    {% else %}Agents get every email they may read, without the text hidden from you.{% endif %}</p>
+  {% if screen_on and screen_problem %}
+    <div class="banner bad" role="status"><p>{{ screen_problem }} Until then, agents get mail marked unscreened.</p></div>
+  {% elif screen_problem and not refused %}
+    <div class="banner"><p>{{ screen_problem }}</p></div>
+  {% endif %}
+  <p class="muted">{{ "Each" if screen_on else "When it is on, each" }} email and invitation an agent lists or reads, and each part of a SharePoint page it reads, goes to the model that whoever runs your Lettuce chose for the mail screen.
+    It is detection, not a guarantee: a careful attack can get past it, and some harmless mail is withheld.</p>
+  <form method="post" action="{{ base }}/screening/switch">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="on" value="{{ '0' if screen_on else '1' }}">
+    <button class="button{% if screen_on %} ghost{% endif %}">{{ "Turn screening off" if screen_on else "Turn screening on" }}</button>
+  </form>
+  {% if unscreened %}<p class="muted">{{ unscreened }} item{{ "s" if unscreened != 1 }} reached agents unscreened in the last day, because the mail screen or its model could not judge {{ "them" if unscreened != 1 else "it" }}.</p>{% endif %}
+
+  <h3 id="withheld">Withheld from agents</h3>
+  {% if withheld %}
+  <p class="muted">Release an item only if you know what it is. If an agent asks you to release one, look at it in Outlook first.</p>
+  <ul class="items">
+    {% for item in withheld %}
+    <li class="item">
+      <p class="item-subject">{{ item.subject or "(no subject)" }}</p>
+      {% if item.is_page %}
+      <p class="muted">{{ item.kind }} {{ item.mailbox }}, {{ item.date }}</p>
+      {% else %}
+      <p class="muted">{{ item.kind }} from {{ item.sender or "an unreadable address" }}, {{ item.date }}{% if item.mailbox %}, in {{ item.mailbox }}{% endif %}</p>
+      {% endif %}
+      <p>{{ "Very suspicious" if item.level == "high" else "Suspicious" }}: {{ item.reasons|join("; ") }}.</p>
+      <form method="post" action="{{ base }}/screening/release">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="key" value="{{ item.key }}">
+        <button class="button ghost" aria-label="Release: {{ item.subject or '(no subject)' }}, {% if item.is_page %}at {{ item.mailbox }}{% else %}from {{ item.sender or 'an unreadable address' }}{% endif %}">Release to agents</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Nothing is withheld.</p>
+  {% endif %}
+
+  <h3 id="trusted">Trusted senders</h3>
+  <form method="post" action="{{ base }}/screening/trusted">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field">
+      <label for="trusted-senders">Never withhold mail from</label>
+      <p class="muted" id="trusted-hint">One full address per line, not a whole domain; at most {{ max_trusted }}. It counts only when Microsoft verified the sender.
+        Agents still see what was found. Your own address is always trusted; an invitation's organizer never is.</p>
+      <textarea id="trusted-senders" name="trusted" rows="4" aria-describedby="trusted-hint" autocomplete="off" spellcheck="false">{{ trusted_text }}</textarea>
+    </div>
+    <button class="button">Save trusted senders</button>
+  </form>
+  </div>
+</details>
+
+{% set sharepoint = status_info.sharepoint %}
+<details class="card panel" id="sharepoint"{{ " open" if panels.sharepoint.open }}>
+  {{ header("sharepoint", "SharePoint") }}
+  <div class="panel-body">
+  {% if sharepoint_error %}<div class="banner bad" role="alert"><p>{{ sharepoint_error }}</p></div>{% endif %}
+  <p>Agents can read pages and files on the SharePoint sites and OneDrives you list here, and nowhere else.
+    They can never change, share or delete anything. {{ info("sharepoint-limits", "About these limits of SharePoint") }}</p>
+  <div popover class="note" id="sharepoint-limits">
+    <p>Read-only is this service's own limit, not Microsoft's: what it keeps could do whatever you can do in SharePoint.</p>
+    <p>It uses your own sign-in and not an app your company approved, so for a company account ask your IT department first.</p>
+    <p>Nothing checks the text inside a file before an agent reads it.</p>
+  </div>
+  {% if sharepoint.on %}
+  <ul class="states">
+    {% for host in sharepoint.hosts %}
+    <li><strong>{{ host.what }}</strong> <span class="muted">({{ host.host }})</span>: {{ host.state }}{% if host.why %}. {{ host.why }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+  {% if sharepoint.hosts|selectattr("state", "equalto", "connecting")|list %}
+  <p class="muted">Connecting takes up to a minute. Reload the page to see how it ended.</p>
+  {% elif not status_info.connected %}
+  <p class="muted">Sign in to Outlook above: SharePoint opens right after it.</p>
+  {% elif sharepoint.hosts|selectattr("state", "equalto", "not connected")|list and signin.available and not signin.signing_in %}
+  <form method="post" action="{{ base }}/sharepoint/signin">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="button">Sign in to SharePoint</button>
+  </form>
+  {% endif %}
+  {% endif %}
+
+  {% if sharepoint.on and sharepoint.refused_sites %}
+  <h3 id="asked-sites">Sites an agent asked for</h3>
+  <p class="muted">Agents can't read these. A link in anyone's email can make a site appear here, so add only one you know.</p>
+  <ul class="hosts">
+    {% for site in sharepoint.refused_sites %}
+    <li><code>{{ site }}</code>
+      <form method="post" action="{{ base }}/sharepoint/sites/add" class="inline">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="site" value="{{ site }}">
+        <button class="button small" aria-label="Add {{ site }}">Add</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+
+  <form method="post" action="{{ base }}/sharepoint">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {# Whose sites the list holds, so that none is kept for another address. #}
+    <input type="hidden" name="sharepoint_shown" value="{{ sharepoint_form.shown }}">
+    <input type="hidden" name="sharepoint_shown_for" value="{{ sharepoint_form.shown_for }}">
+    <div class="field">
+      <label for="sharepoint_level">What agents may do</label>
+      <select id="sharepoint_level" name="sharepoint_level">
+        <option value="">off</option>
+        <option value="readonly" {% if sharepoint_form.on %}selected{% endif %}>readonly</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="sharepoint_address">Your SharePoint address</label>
+      <p class="muted" id="sharepoint-address-hint">Open SharePoint and copy the address from your browser: only the name is kept, as
+        <code>example.sharepoint.com</code>. Your OneDrive's address follows from it. Changing it signs out of the earlier one
+        and empties the list below.</p>
+      <input id="sharepoint_address" name="sharepoint_address" type="text" value="{{ sharepoint_form.address }}" data-saved="{{ sharepoint_saved }}"
+        aria-describedby="sharepoint-address-hint" autocomplete="off" autocapitalize="off" spellcheck="false">
+      {# sharepoint.js says here what it made of a pasted link. #}
+      <p class="field-note" id="sharepoint-address-note" role="status"></p>
+    </div>
+    <div class="field">
+      <label for="sharepoint_sites">Sites agents may read</label>
+      <p class="muted" id="sharepoint-sites-hint">One per line, at most {{ max_sites }}: the site's address from your browser, or only
+        <code>/sites/name</code>, <code>/teams/name</code>, or a person's OneDrive as <code>/personal/name</code>. Each covers
+        everything in it and the sites below it. An empty list means none.</p>
+      <textarea id="sharepoint_sites" name="sharepoint_sites" rows="4" aria-describedby="sharepoint-sites-hint" autocomplete="off" spellcheck="false">{{ sharepoint_form.sites }}</textarea>
+      <p class="field-note" id="sharepoint-sites-note" role="status"></p>
+    </div>
+    <button class="button">Save SharePoint</button>
+  </form>
+  </div>
+</details>
+
+{% set teams = status_info.teams %}
+<details class="card panel" id="teams"{{ " open" if panels.teams.open }}>
+  {{ header("teams", "Teams chats") }}
+  <div class="panel-body">
+  {% if teams_error %}<div class="banner bad" role="alert"><p>{{ teams_error }}</p></div>{% endif %}
+  {% set about_teams = info("teams-limits", "About these limits of Teams") %}
+  {% if not teams.on %}
+    <p>Agents can list, read and search your Teams chats once you connect them. {{ about_teams }}</p>
+    {{ teams_limits() }}
+    {% if status_info.connected %}
+    <h3>Before you connect</h3>
+    <ul class="points">
+      <li>Agents can read all your chats with colleagues from then on, new ones included, until you mark a chat private. What
+        an agent has already read stays in its conversation.</li>
+      <li>A chat with anyone from outside your organization stays closed until you allow it, one by one.</li>
+      <li>Your colleagues are not told that agents can read what they write to you.</li>
+      <li>Nothing checks chats for instructions meant for agents, also when screening is on. A colleague can paste text from
+        outside, and a colleague's account can be taken over.</li>
+      <li>For a company account, your IT department has to agree first.</li>
+    </ul>
+    <form method="post" action="{{ base }}/teams/connect">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="account" value="{{ teams_account }}">
+      <button class="button">Connect Teams</button>
+    </form>
+    {% else %}
+    <p class="muted">Sign in to Outlook above first.</p>
+    {% endif %}
+  {% else %}
+    <div class="banner{{ " good" if teams.state == "connected" }}" role="status">
+      <p>Teams is <strong>{{ teams.state }}</strong>{% if teams.why %}. {{ teams.why }}{% endif %}{% if teams.state != "connected" %} {{ about_teams }}{% endif %}</p>
+    </div>
+    {% if teams.state != "connected" %}{{ teams_limits() }}{% endif %}
+    {% if teams.state == "connecting" %}
+    <p class="muted">Connecting takes up to a minute. Reload the page to see how it ended.</p>
+    {% elif teams.state == "connected" %}
+    <p>{% if teams.allowed %}Agents can read your chats with colleagues. You keep {{ teams.private }} chat{{ "s" if teams.private != 1 }}
+      private and allow {{ teams.outside }} with people from outside.
+      {% else %}Agents <strong>can't read</strong> any chat: you connected Teams when that alone did not let them. To let them,
+      turn Teams off and connect it again.{% endif %} {{ about_teams }}</p>
+    {{ teams_limits() }}
+    <p class="actions"><a class="button" href="{{ base }}/teams">Choose chats</a></p>
+    {% elif not status_info.connected %}
+    <p class="muted">Sign in to Outlook above: Teams connects right after it.</p>
+    {% elif signin.available and not signin.signing_in %}
+    <form method="post" action="{{ base }}/teams/connect" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="account" value="{{ teams_account }}">
+      <button class="button">Try again</button>
+    </form>
+    <form method="post" action="{{ base }}/signin/start" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button ghost">Sign in to Outlook and Teams</button>
+    </form>
+    {% endif %}
+    {% if teams.allowed %}
+    <form method="post" action="{{ base }}/teams/level">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="account" value="{{ teams_level_mark }}">
+      <fieldset class="choices">
+        <legend>What agents may do</legend>
+        {% for level in levels.teams %}
+        <div class="choice">
+          <label class="check"><input type="radio" name="teams_level" value="{{ level }}"{{ " checked" if teams.level == level }}{% if level == "self-messages" %} aria-describedby="self-messages-points"{% endif %}>
+            <span><strong>{{ level }}</strong>: {{ teams_level(level) }}</span></label>
+          {% if level == "self-messages" %}{{ info("self-messages-points", "About self-messages") }}{% endif %}
+        </div>
+        {% endfor %}
+      </fieldset>
+      <div popover class="note" id="self-messages-points">
+        <p>Agents can write in that chat and to nobody else, and can't read it.</p>
+        <p>Your organization keeps or reviews these messages as yours, where it does that.</p>
+        <p>Each starts with a line such as <em>from Lucius:</em> with the name the agent gives itself; nothing checks that name.</p>
+        <p>The chat shows as unread, but don't count on a notification from Teams.</p>
+      </div>
+      {% if teams.only_reads %}
+      <div class="banner{{ " bad" if teams.level == "self-messages" }}" role="status"><p>This account gives no access to write in Teams, so agents can only read
+        chats, whatever the level.</p></div>
+      {% endif %}
+      <button class="button">Save level</button>
+    </form>
+    {% endif %}
+    <form method="post" action="{{ base }}/teams/off">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button ghost">Turn Teams off</button>
+    </form>
+  {% endif %}
+  </div>
+</details>
+
+{% set planner = status_info.planner %}
+<details class="card panel" id="planner"{{ " open" if panels.planner.open }}>
+  {{ header("planner", "Planner") }}
+  <div class="panel-body">
+  {% if planner_error %}<div class="banner bad" role="alert"><p>{{ planner_error }}</p></div>{% endif %}
+  {% set about_planner = info("planner-limits", "About these limits of Planner") %}
+  {% if not planner.on %}
+    <p>Agents can work with your Microsoft Planner plans, as far as the level you set. {{ about_planner }}</p>
+    {{ planner_limits() }}
+    {% if status_info.connected %}
+    <form method="post" action="{{ base }}/planner/connect">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button">Connect Planner</button>
+    </form>
+    <p class="muted">Connecting lets no agent do anything yet: you set the level next.</p>
+    {% else %}
+    <p class="muted">Sign in to Outlook above first.</p>
+    {% endif %}
+  {% else %}
+    <div class="banner{{ " good" if planner.state == "connected" }}" role="status">
+      <p>Planner is <strong>{{ planner.state }}</strong>{% if planner.why %}. {{ planner.why }}{% endif %}</p>
+    </div>
+    {% if planner.state == "connecting" %}
+    <p class="muted">Connecting takes up to a minute. Reload the page to see how it ended.</p>
+    {% elif planner.state == "not connected" and not status_info.connected %}
+    <p class="muted">Sign in to Outlook above: Planner connects right after it.</p>
+    {% elif planner.state == "not connected" and signin.available and not signin.signing_in %}
+    <form method="post" action="{{ base }}/planner/connect" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button">Try again</button>
+    </form>
+    <form method="post" action="{{ base }}/signin/start" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button ghost">Sign in to Outlook and Planner</button>
+    </form>
+    {% endif %}
+
+    <form method="post" action="{{ base }}/planner/settings">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="account" value="{{ planner_account }}">
+      <fieldset class="choices">
+        <legend>What agents may do {{ about_planner }}</legend>
+        {{ planner_limits() }}
+        <label class="check"><input type="radio" name="planner_level" value=""{{ " checked" if not planner_form.level }}>
+          <span><strong>off</strong>: nothing</span></label>
+        {% for level in levels.planner %}
+        <label class="check"><input type="radio" name="planner_level" value="{{ level }}"{{ " checked" if planner_form.level == level }}>
+          <span><strong>{{ level }}</strong>: {{ planner_level(level) }}{% if level == "full" %} <span class="danger">Can't be undone</span>{% endif %}</span></label>
+        {% endfor %}
+      </fieldset>
+      <p class="muted">Each level includes the ones above it. From <code>create</code> on, agents write only in the plans you list.</p>
+      <div class="field">
+        <label for="planner_assignees">People agents may assign tasks to</label>
+        <p class="muted" id="planner-assignees-hint">One address or <code>@domain</code> per line, used from <code>manage</code> on. <strong>Leave empty for nobody but you.</strong>
+          This is not the allowed recipients list for mail, where empty means no restriction, and neither changes the other.</p>
+        <textarea id="planner_assignees" name="planner_assignees" rows="3" aria-describedby="planner-assignees-hint" autocomplete="off" autocapitalize="off" spellcheck="false">{{ planner_form.assignees }}</textarea>
+      </div>
+      <button class="button">Save Planner</button>
+    </form>
+
+    <h3>Plans agents may write in</h3>
+    <p>{% if planner.plans %}You list {{ planner.plans }} plan{{ "s" if planner.plans != 1 }}.{% else %}You list no plan, so agents can't write in any, whatever the level.{% endif %}</p>
+    {% if planner.state == "connected" %}
+    <p class="actions"><a class="button ghost" href="{{ base }}/planner">Choose plans</a></p>
+    {% endif %}
+    <form method="post" action="{{ base }}/planner/off">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="button ghost">Turn Planner off</button>
+    </form>
+  {% endif %}
+  </div>
+</details>
+{% endblock %}

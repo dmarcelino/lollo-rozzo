@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Planner plans{% endblock %}
+{% block content %}
+<section class="card review">
+  <p><a href="{{ base }}/#planner">Back to Outlook</a></p>
+  <h1>Plans agents may write in</h1>
+  {% if planner_error %}<div class="banner bad" role="alert"><p>{{ planner_error }}</p></div>{% endif %}
+  {% if saved %}<div class="banner good" role="status"><p>Your list of plans was saved.</p></div>{% endif %}
+  <p>Tick the plans agents may write in, as far as Planner's level goes; at most {{ max_plans }}. The list is about writing only: agents can
+    read every plan your account can open.</p>
+
+  <form method="post" action="{{ base }}/planner/plans">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="account" value="{{ account }}">
+    {% if plans %}
+    <fieldset class="chats">
+      <legend>{{ "More of your plans" if further else "Your plans" }}</legend>
+      <ul class="items">
+        {% for plan in plans %}
+        <li class="item">
+          <input type="hidden" name="shown" value="{{ plan.id }}">
+          <label class="check"><input type="checkbox" name="listed" value="{{ plan.id }}"{{ " checked" if plan.listed }}>
+            <span><span class="visually-hidden">Agents may write in: </span><span class="item-subject">{{ plan.title }}</span></span></label>
+        </li>
+        {% endfor %}
+      </ul>
+    </fieldset>
+    <button class="button">Save plans</button>
+    {% elif loaded %}
+    <p class="muted">Microsoft lists no {{ "more " if further }}plans for your account.</p>
+    {% endif %}
+    {% if more %}
+    <p><a href="{{ base }}/planner?further={{ more }}">Show more plans</a> <span class="muted">Save first: ticks you did not save are lost.</span></p>
+    {% endif %}
+    {% if further %}<p><a href="{{ base }}/planner">Back to the start of the list</a></p>{% endif %}
+  </form>
+
+  <h2>Add a plan by its link</h2>
+  <form method="post" action="{{ base }}/planner/plans/add">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="account" value="{{ account }}">
+    <div class="field">
+      <label for="plan-link">The plan's link</label>
+      <p class="muted" id="plan-link-hint">For a plan that is not in the list above. Open it in Planner and copy the address, which starts with
+        <code>https://planner.cloud.microsoft/</code> or <code>https://tasks.office.com/</code>.</p>
+      <input id="plan-link" name="link" type="text" inputmode="url" value="{{ link }}" aria-describedby="plan-link-hint"
+        autocomplete="off" autocapitalize="off" spellcheck="false">
+    </div>
+    <button class="button">Add plan</button>
+  </form>
+</section>
+{% endblock %}

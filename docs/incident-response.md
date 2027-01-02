@@ -62,6 +62,7 @@ Run `lolloctl audit alfred` again until it reports only what you accept, then lo
 Rotate what the agents could read: anything in the app-server or the folders it mounts (`state/letta-home`, `state/letta-data`, the workspaces, the agents' tools and `state/task-logs`, the background commands' output).
 - **Model-provider keys** (Lettuce's **Settings -> Providers & models**, kept in `letta-data`): revoke them at the provider and enter new ones.
 - **Logins in the app-server**: Claude Code, Codex and gh (`letta-home`), and any token an agent was given or wrote into its workspace or tools. Revoke them where they were issued.
+- **The ChatGPT sign-in Codex workers use** (Settings -> Codex workers, since Lettuce v0.69.0): agents can't read it, but while it is on they can spend the plan's allowance. Sign out there, which ends it at OpenAI too.
 - **The lollo executor's token** (`LOLLO_EXECUTOR_TOKEN`), which agents can read by design: delete its line in `stacks/alfred/stack.env`, then `lolloctl up alfred`, which makes a new one and gives it to the executor, Gmail triggers, News Radar and the landing page.
 - **Vault values** released to an agent since the suspected start (the vault's audit page lists them): change those passwords, cards or codes at their sites. Values never released stayed encrypted in the vault, out of the agents' reach.
 - **The browser's kept sign-ins**, if an agent may have used them to change something on a site: forget them on the browser's **Sites** page and sign out of that site's other sessions there.

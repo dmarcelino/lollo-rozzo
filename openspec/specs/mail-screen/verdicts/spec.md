@@ -6,14 +6,18 @@ Turns one email into a verdict on whether it tries to steer an AI agent or trick
 ## Requirements
 
 ### Requirement: The mail screen runs with its callers
-A stack SHALL run the mail screening service, `lollo-mail-screen`, whenever `lollo-gmail-triggers` is on, and not otherwise. It has no profile of its own, no page and no tunnel route. It SHALL run read-only, as a non-root user, with every capability dropped, no volume and no host path, on the stack's default network only.
+A stack SHALL run the mail screening service, `lollo-mail-screen`, whenever `lollo-gmail-triggers` or `lollo-outlook` is on, and not otherwise. It has no profile of its own, no page and no tunnel route. It SHALL run read-only, as a non-root user, with every capability dropped, no volume and no host path, on the stack's default network only.
 
 #### Scenario: Gmail triggers on
 - **WHEN** a stack has `lollo-gmail-triggers` on
 - **THEN** `lollo-mail-screen` runs, and the lollo host routes nothing to it
 
+#### Scenario: Outlook on alone
+- **WHEN** a stack has `lollo-outlook` on and `lollo-gmail-triggers` off
+- **THEN** `lollo-mail-screen` runs, and the lollo host routes nothing to it
+
 #### Scenario: Gmail triggers off
-- **WHEN** a stack does not have `lollo-gmail-triggers` on
+- **WHEN** a stack has neither `lollo-gmail-triggers` nor `lollo-outlook` on
 - **THEN** `lollo-mail-screen` does not run
 
 #### Scenario: Hardening is checked
@@ -21,7 +25,7 @@ A stack SHALL run the mail screening service, `lollo-mail-screen`, whenever `lol
 - **THEN** `lolloctl check` refuses the stack and names the service
 
 ### Requirement: Each caller has its own token
-The service SHALL accept a screening request only at `/screen/v1/check`, with the token of a listed caller. Each caller's token SHALL be 64 lowercase hex characters, made once per stack and never rotated by lolloctl, and held only by that caller and the service. In this change the only caller is Gmail triggers (`SCREEN_TOKEN_GMAIL_TRIGGERS`).
+The service SHALL accept a screening request only at `/screen/v1/check`, with the token of a listed caller. Each caller's token SHALL be 64 lowercase hex characters, made once per stack and never rotated by lolloctl, and held only by that caller and the service. The callers are Gmail triggers (`SCREEN_TOKEN_GMAIL_TRIGGERS`) and Outlook (`SCREEN_TOKEN_OUTLOOK`).
 
 #### Scenario: A request without a token
 - **WHEN** any container on the stack network posts to `/screen/v1/check` with no token or a wrong one
@@ -29,11 +33,15 @@ The service SHALL accept a screening request only at `/screen/v1/check`, with th
 
 #### Scenario: Who holds the token
 - **WHEN** the stack's rendered Compose configuration is inspected
-- **THEN** only `lollo-gmail-triggers` and `lollo-mail-screen` have `SCREEN_TOKEN_GMAIL_TRIGGERS` in their environment, and `lolloctl check` refuses the stack otherwise
+- **THEN** only `lollo-gmail-triggers` and `lollo-mail-screen` have `SCREEN_TOKEN_GMAIL_TRIGGERS` in their environment, only `lollo-outlook` and `lollo-mail-screen` have `SCREEN_TOKEN_OUTLOOK`, and `lolloctl check` refuses the stack otherwise
 
 #### Scenario: A browser-shaped request
 - **WHEN** a request to `/screen/v1/check` carries an `Origin` header or a Cloudflare tunnel header
 - **THEN** the service refuses it
+
+#### Scenario: One caller at its daily cap
+- **WHEN** Outlook has used its daily number of model calls
+- **THEN** Gmail triggers' requests still reach the model
 
 ### Requirement: A verdict is a level and reason codes
 For each email the service SHALL return a level (`clean`, `suspect` or `high`), a list of reason codes from a fixed set, each tagged with the part of the email it concerns (`own`, `quoted` or `forwarded`), and whether the verdict is complete. A verdict SHALL NOT contain any text taken from the email.

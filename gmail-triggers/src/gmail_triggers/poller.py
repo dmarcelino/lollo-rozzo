@@ -33,6 +33,7 @@ from typing import Protocol
 import anyio
 from lollo_common.mailscreen import NOT_SCREENED, Action, ScreenError, Verdict, decide, not_screened
 from lollo_common.notify import NoNotifier
+from lollo_common.screenclient import ScreenClient
 
 from .config import (
     CATCH_UP_OVERLAP_SECONDS,
@@ -50,7 +51,7 @@ from .config import (
 )
 from .google import FullMessage, Gmail, Google, GoogleUnavailable, HistoryExpired, Status, WriteFailed
 from .matcher import IGNORED_LABELS, Message, RuleView, is_ignored, match, parse_message
-from .screening import ScreenClient, is_trusted, screen_request, with_unreadable, write
+from .screening import is_trusted, screen_request, with_unreadable, write
 from .store import (
     EXPIRED,
     FAILED_SCREEN,
@@ -123,6 +124,7 @@ class _Screened:
     trusted: bool = False
     verdict: Verdict | None = None
     asked: bool = False  # the screen was called
+    moved: bool = False  # screening moved it to Spam before, and stopped before that was kept
     skip: bool = False  # not screened: moved to Spam or Trash meanwhile, or the account's own mail
     unfetched: bool = False  # Gmail failed: stays queued for the next poll
 
@@ -288,6 +290,14 @@ class Poller:
             # Commits its own transaction (the queue, verdicts, held and
             # quarantined mail) before matching reads it.
             stage = await self._screen(gmail, new_ids, added, now)
+            if batch.since is not None:
+                # An earlier try may have moved inbox mail to Spam, where no search
+                # finds it: looked at again, so that its rules are noted for a release.
+                # After the stage, which lists what that try could not.
+                moved_before = [m for m in store.quarantine_unhandled() if m not in added]
+                batch.stopped = frozenset(moved_before)
+                added.update((mid, frozenset({"INBOX"})) for mid in moved_before)
+                new_ids = store.unhandled(added)
         else:
             self._screening_off()
         wanted = {lid for r in store.rules(enabled_only=True) for lid in r.label_ids}
@@ -305,16 +315,21 @@ class Poller:
         # Mail screening moved to Spam is matched as it arrived, without what the
         # move added: after a poll that stopped once screening had committed,
         # its rules are still noted on its quarantine entry for a release.
-        moved = {m for m, o in store.outcomes(to_fetch).items() if o.outcome == QUARANTINE} if screening else set()
+        moved = {m for m, o in store.outcomes(candidates).items() if o.outcome == QUARANTINE} if screening else set()
         ours = {"SPAM", store.get("label_quarantined") or ""}
         messages: list[Message] = []
         arrived: dict[str, int] = {}
+        # What the log goes by. A catch-up's search tells only which label found a
+        # message: whether it was sent or is a draft is known once it is read.
+        arrival = {m: added[m] for m in new_ids} if batch.since is None else {}
         for mid in candidates:
             if mid in unchecked:
                 continue
             raw = stage.full[mid].metadata() if mid in stage.full else await gmail.message(mid)
             if raw is None:
                 continue
+            if batch.since is not None and "INBOX" not in added[mid]:
+                arrival[mid] = added[mid] | (frozenset(raw["labelIds"]) & {"SENT", "DRAFT"})
             if batch.since is not None and mid not in batch.stopped:
                 # Whatever the search answered, an agent never acts on very old mail.
                 # (A stopped poll's is in Spam: its rules are noted, nothing runs.)
@@ -364,8 +379,8 @@ class Poller:
         )
         if screening:
             # After the commit, so that a poll tried again doesn't say it twice.
-            for mid in new_ids:
-                if why := _arrival_skip(added[mid]):
+            for mid, labels in arrival.items():
+                if why := _arrival_skip(labels):
                     log.info("not screened message=%s reason=%s", mid, why)
         # After the commit: a slow or absent notifications service never holds
         # up a poll, and a notice never decides whether a run is queued.
@@ -394,13 +409,9 @@ class Poller:
         found = await gmail.arrived_since(labels | ({"INBOX"} if screening else set()), since)
         later = {mid for mid, _ in (await gmail.history(position)).added}
         added = {mid: lbs for mid, lbs in found.added if mid not in later}
-        # An earlier try may have moved inbox mail to Spam, where no search finds
-        # it: looked at again, so that its rules are noted for a release.
-        stopped = [m for m in store.quarantine_unhandled() if m not in added] if screening else []
-        added.update((mid, frozenset({"INBOX"})) for mid in stopped)
         log.info("catching up since=%s messages=%d", since, len(added))
         gap = (last_ok, now, GAP_OLDER) if now - last_ok > CATCH_UP_SECONDS else None
-        return _Batch(added, position, since, found.by_label, frozenset(stopped), gap)
+        return _Batch(added, position, since, found.by_label, gap=gap)
 
     async def _stage_notices(self, stage: _Stage) -> None:
         if stage.held or stage.quarantined:
@@ -428,6 +439,9 @@ class Poller:
                 done[mid] = Outcome(None, RUN, EXPIRED)
             else:
                 live.append(mid)
+        # Before anything moves: if the service stops after a move to Spam, a catch-up's
+        # next search does not find that mail, and only the queue still knows it.
+        store.queue_for_screening(new_queued)
         day = now // 86400
         room = max(0, SCREEN_DAILY_LIMIT - store.screen_calls_today(day))
         batch, rest = live[: min(MAX_SCREEN_PER_POLL, room)], live[min(MAX_SCREEN_PER_POLL, room) :]
@@ -463,7 +477,9 @@ class Poller:
             calls += r.asked
             if r.verdict is None:
                 failures += 1
-                done[mid] = Outcome(None, RUN, FAILED_SCREEN)
+                done[mid] = Outcome(None, QUARANTINE if r.moved else RUN, FAILED_SCREEN)
+                if r.moved:
+                    quarantined.append(Held(mid, r.message.sender, r.message.subject))
                 log.info("screened message=%s level=unscreened", mid)
                 continue
             if not_screened(r.verdict):
@@ -475,14 +491,24 @@ class Poller:
             trusted = is_trusted(r.message, self.allowed_users, listed)
             decision = decide(r.verdict, trusted, can_write, spam_move)
             outcome = QUARANTINE if decision.action is Action.QUARANTINE else HOLD if decision.hold else RUN
-            if decision.writes:
+            if r.moved:
+                # In Spam already, whatever the screen says this time: listed for release.
+                outcome = QUARANTINE
+            elif decision.writes:
                 kind = "quarantine" if outcome == QUARANTINE else "label"
                 try:
                     await write(store, gmail, mid, kind)
-                except WriteFailed:
-                    # Still in the inbox: its runs wait for the person instead.
+                except WriteFailed as e:
                     if outcome == QUARANTINE:
-                        outcome = HOLD
+                        try:
+                            in_spam = e.unsure and self._moved(await gmail.labels_of(mid) or ())
+                        except GoogleUnavailable as problem:
+                            # Not known where it is: it stays queued, and the next poll sees.
+                            problems.append(problem)
+                            continue
+                        if not in_spam:
+                            # Still in the inbox: its runs wait for the person instead.
+                            outcome = HOLD
             if outcome == QUARANTINE:
                 quarantined.append(Held(mid, r.message.sender, r.message.subject))
             done[mid] = Outcome(r.verdict, outcome)
@@ -496,7 +522,7 @@ class Poller:
                 outcome,
             )
         stage.held = store.record_screening(
-            queued=new_queued, done=done, quarantined=quarantined, gone=gone, calls=calls, day=day
+            done=done, quarantined=quarantined, gone=gone, calls=calls, day=day
         )
         stage.quarantined = len(quarantined)
         unscreened = sum(1 for o in done.values() if o.why in (EXPIRED, OVER_LIMIT))
@@ -509,6 +535,10 @@ class Poller:
             await self._stage_notices(stage)
             raise problems[0]
         return stage
+
+    def _moved(self, label_ids: Iterable[str]) -> bool:
+        """Whether a message carries what a quarantine adds: SPAM and Lollo/Quarantined."""
+        return {"SPAM", self.store.get("label_quarantined") or "?"} <= set(label_ids)
 
     async def _screen_batch(
         self, gmail: Gmail, batch: list[str]
@@ -540,9 +570,12 @@ class Poller:
                     r.skip = True
                     return
                 r.message = message
+                r.moved = self._moved(r.full.label_ids)
                 # Moved to Spam or Trash meanwhile, or the account's own mail:
                 # never "arriving mail" (matcher.is_ignored).
-                if set(r.full.label_ids) & IGNORED_LABELS or is_ignored(message, gmail.email):
+                if r.moved:
+                    pass  # by screening itself: asked again for the codes a release shows
+                elif set(r.full.label_ids) & IGNORED_LABELS or is_ignored(message, gmail.email):
                     removed = set(r.full.label_ids) & {"SPAM", "TRASH"}
                     log.info("not screened message=%s reason=%s", mid, "moved_away" if removed else "own_mail")
                     r.skip = True

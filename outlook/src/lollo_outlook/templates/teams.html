@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Teams chats{% endblock %}
+{% block content %}
+<section class="card review">
+  <p><a href="{{ base }}/#teams">Back to Outlook</a></p>
+  <h1>Your Teams chats</h1>
+  {% if teams_error %}<div class="banner bad" role="alert"><p>{{ teams_error }}</p></div>{% endif %}
+  {% if saved %}<div class="banner good" role="status"><p>Your choices were saved.</p></div>{% endif %}
+  {% if teams.allowed %}
+  <p>Agents can read your chats with people inside your organization, new ones included. Mark the ones to keep private, if any.</p>
+  {% else %}
+  <p>Agents <strong>can't read</strong> any chat: you connected Teams when that alone did not let them. To let them, turn Teams
+    off and connect it again on the Outlook page. What you choose here is kept.</p>
+  {% endif %}
+  <p>A chat with anyone from outside stays closed until you allow it. Nothing checks what people from outside write there, and
+    it could be meant to mislead an agent. Whoever joins an allowed chat later is covered too.</p>
+
+  <form method="post" action="{{ base }}/teams/chats">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="account" value="{{ account }}">
+    {% if chats %}
+    <fieldset class="chats">
+      <legend>{{ "Older chats" if older else "Recent chats" }}, the latest first</legend>
+      <ul class="items">
+        {% for chat in chats %}
+        <li class="item">
+          <p class="item-subject">{{ chat.name }}</p>
+          <p class="muted">{{ chat.kind }}{% if chat.last %}, last message {{ chat.last }} UTC{% endif %}</p>
+          {% if chat.offered and not chat.why %}<p>Agents can read it: only colleagues are in it now. To close it, keep it private.</p>{% endif %}
+          {% if chat.why %}<p>{{ "Allowed by you, although" if chat.allowed else "Closed to agents:" }} {{ chat.why }}.</p>{% endif %}
+          {% if chat.offered %}
+          <input type="hidden" name="offered" value="{{ chat.id }}">
+          <label class="check"><input type="checkbox" name="allowed" value="{{ chat.id }}"{{ " checked" if chat.allowed }}>
+            <span>{{ "Let agents read this chat" if chat.why else "Keep it open if someone from outside joins" }}<span class="visually-hidden">: {{ chat.name }}</span>. Nothing checks what people from
+              outside write in it.</span></label>
+          {% endif %}
+          {% if chat.markable %}
+          <input type="hidden" name="shown" value="{{ chat.id }}">
+          <label class="check"><input type="checkbox" name="private" value="{{ chat.id }}"{{ " checked" if chat.private }}>
+            <span>Keep private<span class="visually-hidden">: {{ chat.name }}</span></span></label>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </fieldset>
+    <p class="muted">No agent can list, read or search a private chat, also when you allowed it. What an agent has already read
+      stays in its conversation.</p>
+    <button class="button">Save</button>
+    {% elif loaded %}
+    <p class="muted">There are no {{ "older " if older }}chats.</p>
+    {% endif %}
+    {% if more %}
+    <p><a href="{{ base }}/teams?older={{ more }}">Show older chats</a> <span class="muted">Save first: ticks you did not save are lost.</span></p>
+    {% endif %}
+    {% if older %}<p><a href="{{ base }}/teams">Back to recent chats</a></p>{% endif %}
+  </form>
+</section>
+{% endblock %}

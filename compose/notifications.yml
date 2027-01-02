@@ -4,8 +4,8 @@
 # (LOLLO_VAPID_*) and every device's subscription, and serves the page where a
 # person turns notifications on, https://<name>-lollo.<domain>/notifications/,
 # and the service worker that shows them. On whenever a sender is: the vault,
-# the browser, Gmail triggers or News Radar (Compose starts a service when any
-# of its profiles is on); it has no profile of its own, and without any of them
+# the browser, Gmail triggers, News Radar or Mini Apps (Compose starts a service
+# when any of its profiles is on); it has no profile of its own, and without any of them
 # this file adds nothing.
 #
 # The tunnel forwards /notifications/ on the lollo host to it
@@ -26,7 +26,7 @@
 # Relative paths resolve against --project-directory (upstream/docker).
 services:
   lollo-notifications:
-    profiles: ["lollo-vault", "lollo-browser", "lollo-gmail-triggers", "lollo-news-radar"]
+    profiles: ["lollo-vault", "lollo-browser", "lollo-gmail-triggers", "lollo-news-radar", "lollo-mini-apps"]
     build:
       context: ${LOLLO_HOME:?LOLLO_HOME is not set}/notifications
       additional_contexts:
@@ -49,6 +49,7 @@ services:
       NOTIFY_TOKEN_BROWSER: ${NOTIFY_TOKEN_BROWSER:-}
       NOTIFY_TOKEN_GMAIL_TRIGGERS: ${NOTIFY_TOKEN_GMAIL_TRIGGERS:-}
       NOTIFY_TOKEN_NEWS_RADAR: ${NOTIFY_TOKEN_NEWS_RADAR:-}
+      NOTIFY_TOKEN_MINI_APPS: ${NOTIFY_TOKEN_MINI_APPS:-}
       TZ: ${TZ:-UTC}
     networks:
       - default

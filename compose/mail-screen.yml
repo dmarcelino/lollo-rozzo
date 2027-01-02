@@ -2,9 +2,9 @@
 # The mail screen (mail-screen/): turns one email into a verdict, a level and
 # reason codes, never text from the email, on whether it tries to steer an AI
 # agent or trick the person. Detection, not a boundary: mail written to pass
-# its checks passes. On whenever a caller is: Gmail triggers today (Compose
-# starts a service when any of its profiles is on); it has no profile of its
-# own, no page and no tunnel route, and without a caller this file adds
+# its checks passes. On whenever a caller is: Gmail triggers or Outlook
+# (Compose starts a service when any of its profiles is on); it has no profile
+# of its own, no page and no tunnel route, and without a caller this file adds
 # nothing.
 #
 # A caller posts to /screen/v1/check over the stack network with its own token
@@ -26,7 +26,7 @@
 # Relative paths resolve against --project-directory (upstream/docker).
 services:
   lollo-mail-screen:
-    profiles: ["lollo-gmail-triggers"]
+    profiles: ["lollo-gmail-triggers", "lollo-outlook"]
     build:
       context: ${LOLLO_HOME:?LOLLO_HOME is not set}/mail-screen
       additional_contexts:
@@ -35,6 +35,7 @@ services:
     environment:
       # One token per caller; each caller gets only its own, as SCREEN_TOKEN.
       SCREEN_TOKEN_GMAIL_TRIGGERS: ${SCREEN_TOKEN_GMAIL_TRIGGERS:-}
+      SCREEN_TOKEN_OUTLOOK: ${SCREEN_TOKEN_OUTLOOK:-}
       # The operator's model: lolloctl's values, never stack.env's directly.
       MAIL_SCREEN_URL: ${MAIL_SCREEN_URL:-}
       MAIL_SCREEN_MODEL: ${MAIL_SCREEN_MODEL:-}

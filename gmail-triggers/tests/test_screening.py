@@ -19,13 +19,14 @@ from lollo_common.mailscreen import (
     response_json,
 )
 from lollo_common.notify import check_payload
+from lollo_common.screenclient import ScreenClient
 from starlette.testclient import TestClient
 
 from gmail_triggers.app import create_app
 from gmail_triggers.config import Settings
 from gmail_triggers.google import FORWARD_HTML_START, FORWARD_TEXT, QUARANTINE_LABEL, SUSPECT_LABEL
 from gmail_triggers.matcher import MAX_ADDRESS_HEADER
-from gmail_triggers.screening import ScreenClient, read_reply_to
+from gmail_triggers.screening import read_reply_to
 from gmail_triggers.store import EXPIRED, HOLD, OVER_LIMIT, QUARANTINE, Store
 from gmail_triggers.triggers import SCREEN_NOTE, SCREEN_REVIEW_TAG, SCREEN_STATUS_TAG
 
@@ -486,6 +487,119 @@ async def test_a_failed_spam_move_holds_the_run_instead(env):
     assert [f.id for f in env.store.held_for_review()] == [mid] and env.store.quarantined() == []
 
 
+def loses_the_answer(env, then=lambda: None):
+    """Gmail makes the change, and its answer never comes."""
+    real = env.fake._post
+
+    def post(path, body):
+        answer = real(path, body)
+        if path.endswith("/modify"):
+            then()
+            raise httpx.ReadTimeout("slow")
+        return answer
+
+    env.fake._post = post
+    return real
+
+
+async def test_a_spam_move_whose_answer_was_lost_is_listed_for_release(env):
+    rule = add_rule(env)
+    await screening(env)
+    mid = env.fake.add()
+    env.screen.verdicts[mid] = HIGH
+    loses_the_answer(env)
+    await env.poller.run_once()
+    assert "SPAM" in env.fake.labels_of(mid) and env.requests() == []
+    assert env.store.held_for_review() == []
+    [entry] = env.store.quarantined()
+    assert (entry.id, entry.rule_ids) == (mid, [rule.id]) and same(entry.verdict, HIGH)
+
+
+async def test_a_spam_move_gmail_never_got_still_holds(env):
+    add_rule(env)
+    await screening(env)
+    mid = env.fake.add()
+    env.screen.verdicts[mid] = HIGH
+    real = env.fake._post
+
+    def unreached(path, body):
+        if path.endswith("/modify"):
+            raise httpx.ConnectError("down")
+        return real(path, body)
+
+    env.fake._post = unreached
+    await env.poller.run_once()
+    assert "INBOX" in env.fake.labels_of(mid) and env.requests() == [] and env.store.quarantined() == []
+    assert [f.id for f in env.store.held_for_review()] == [mid]
+
+
+async def test_a_spam_move_that_cannot_be_checked_is_settled_by_the_next_poll(env):
+    """The answer is lost and Gmail can't be asked either: the message waits, and the
+    next poll finds it in Spam. Its verdict is asked again, so a release still tells
+    the agent what was found."""
+    rule = add_rule(env)
+    await screening(env)
+    mid = env.fake.add()
+    env.screen.verdicts[mid] = HIGH
+
+    def down(message_id):
+        raise httpx.ConnectError("Gmail down")
+
+    real = loses_the_answer(env, lambda: setattr(env.fake, "on_message", down))
+    await env.poller.run_once()
+    assert env.store.outcomes([mid]) == {} and [m for m, _ in env.store.queued()] == [mid]
+    assert env.requests() == []
+    env.fake._post, env.fake.on_message = real, None
+    env.clock.t += 120
+    await env.poller.run_once()
+    [entry] = env.store.quarantined()
+    assert (entry.id, entry.rule_ids) == (mid, [rule.id]) and same(entry.verdict, HIGH)
+    assert env.requests() == [] and env.store.held_for_review() == [] and env.store.queued() == []
+
+
+@pytest.mark.parametrize("again", ["high", "clean", "down"])
+async def test_mail_moved_just_before_a_stop_is_listed_by_the_next_poll(env, monkeypatch, again):
+    """The service stops after Gmail's move and before the commit. Whatever the screen
+    says the second time, the mail is in Spam, so it is listed for release."""
+    rule = add_rule(env)
+    await screening(env)
+    mid = env.fake.add()
+    env.screen.verdicts[mid] = HIGH
+    real = env.store.record_screening
+
+    def stopped(**kwargs):
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(env.store, "record_screening", stopped)
+    with pytest.raises(RuntimeError):
+        await env.poller.run_once()
+    assert "SPAM" in env.fake.labels_of(mid) and env.store.quarantined() == []
+    monkeypatch.setattr(env.store, "record_screening", real)
+    if again == "clean":
+        env.screen.verdicts[mid] = verdict("clean")
+    if again == "down":
+        env.screen.verdicts[mid] = None
+    writes = len(env.fake.writes)
+    env.clock.t += 120
+    await env.poller.run_once()
+    assert [(f.id, f.rule_ids) for f in env.store.quarantined()] == [(mid, [rule.id])]
+    assert env.requests() == [] and len(env.fake.writes) == writes
+    assert env.store.released(mid)
+    env.clock.t += 120
+    await env.poller.run_once()
+    [req] = env.requests()
+    assert rows(req["prompt"])[0].startswith(f"{mid};")
+
+
+async def test_mail_the_person_moved_to_spam_is_not_ours(env):
+    add_rule(env)
+    await screening(env)
+    mid = env.fake.add()
+    env.fake.messages[mid]["labelIds"] = ["SPAM"]
+    await env.poller.run_once()
+    assert env.screen.checks == [] and env.store.quarantined() == [] and env.requests() == []
+
+
 async def test_a_renamed_or_deleted_label_is_found_again_or_made(env):
     await screening(env)
     first = env.fake.add()
@@ -711,7 +825,7 @@ async def test_the_client_reads_a_network_failure_or_timeout_as_unscreened(error
 
 def test_the_client_waits_longer_than_the_screens_own_budget():
     # The screen gives each email 20 s, queue and fallbacks included.
-    from gmail_triggers.config import SCREEN_TIMEOUT_SECONDS
+    from lollo_common.screenclient import SCREEN_TIMEOUT_SECONDS
 
     assert 25 <= SCREEN_TIMEOUT_SECONDS <= 30
 
@@ -1564,3 +1678,87 @@ async def test_mail_moved_to_spam_keeps_its_rules_when_the_retry_comes_late(env)
     assert env.store.released(high)
     await poll_after(env, 120)
     assert high in env.requests()[1]["prompt"]
+
+
+async def runs_after_release(env, high, rule):
+    """The mail is listed with its rule, started no run, and does once it is released."""
+    [entry] = env.store.quarantined()
+    assert (entry.id, entry.rule_ids) == (high, [rule.id]) and env.requests() == []
+    assert env.store.released(high)
+    await poll_after(env, 120)
+    [req] = env.requests()
+    assert high in req["prompt"]
+
+
+async def test_a_spam_move_that_cannot_be_checked_during_a_catch_up_keeps_its_rules(env):
+    """The next poll knows it from the queue only: no search finds mail in Spam."""
+    rule = add_rule(env, label_ids=["Label_1"])
+    await outage(env)
+    high = env.fake.add(labels=("INBOX", "Label_1"), at=env.clock.t - 3600)
+    env.screen.verdicts[high] = HIGH
+
+    def down(message_id):
+        raise httpx.ConnectError("Gmail down")
+
+    real = loses_the_answer(env, lambda: setattr(env.fake, "on_message", down))
+    await env.poller.run_once()
+    assert "SPAM" in env.fake.labels_of(high) and env.store.quarantined() == []
+    env.fake._post, env.fake.on_message = real, None
+    await poll_after(env, 120)
+    await runs_after_release(env, high, rule)
+
+
+async def test_mail_moved_just_before_a_stop_during_a_catch_up_is_listed(env, monkeypatch):
+    rule = add_rule(env, label_ids=["Label_1"])
+    await outage(env)
+    high = env.fake.add(labels=("INBOX", "Label_1"), at=env.clock.t - 3600)
+    env.screen.verdicts[high] = HIGH
+    real = env.store.record_screening
+
+    def stopped(**kwargs):
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(env.store, "record_screening", stopped)
+    with pytest.raises(RuntimeError):
+        await env.poller.run_once()
+    assert "SPAM" in env.fake.labels_of(high) and env.store.quarantined() == []
+    monkeypatch.setattr(env.store, "record_screening", real)
+    await poll_after(env, 120)
+    await runs_after_release(env, high, rule)
+
+
+async def test_the_log_says_why_caught_up_mail_is_not_screened(env, caplog):
+    """A search says only which label found a message: whether it was sent or is a
+    draft, and so not incoming, comes from the message itself."""
+    caplog.set_level(logging.DEBUG)
+    add_rule(env, label_ids=["Label_1"])
+    await outage(env)
+    at = env.clock.t - 3600
+    archived = env.fake.add(labels=("Label_1",), at=at)
+    env.fake.add(labels=("Label_1", "SENT"), at=at + 1)
+    env.fake.add(labels=("Label_1", "DRAFT"), at=at + 2)
+    screened = env.fake.add(labels=("INBOX", "Label_1"), at=at + 3)
+    high = env.fake.add(labels=("INBOX", "Label_1"), at=at + 4)
+    env.screen.verdicts[high] = HIGH
+    await env.poller.run_once()
+    assert [c["caller_ref"] for c in env.screen.checks] == [screened, high]
+    assert skip_lines(caplog) == [f"not screened message={archived} reason=not_in_inbox"]
+
+
+async def test_mail_screening_moved_is_not_logged_as_arrived_in_spam(env, caplog):
+    """A catch-up that stopped after the move looks at that mail again, in Spam."""
+    caplog.set_level(logging.DEBUG)
+    rule = add_rule(env, label_ids=["Label_1"])
+    await outage(env)
+    high = env.fake.add(labels=("INBOX", "Label_1"), at=env.clock.t - 3600)
+    env.screen.verdicts[high] = HIGH
+
+    def down(message_id):
+        raise httpx.ConnectError("Gmail down")
+
+    real = loses_the_answer(env, lambda: setattr(env.fake, "on_message", down))
+    await env.poller.run_once()
+    env.fake._post, env.fake.on_message = real, None
+    await poll_after(env, 120)
+    assert env.store.quarantine_entry(high).rule_ids == [rule.id]
+    assert skip_lines(caplog) == []
