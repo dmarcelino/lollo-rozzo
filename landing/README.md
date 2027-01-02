@@ -62,7 +62,7 @@ tests/run-sidecar.sh landing                      # the landing page and its exe
 node --test 'landing/executor/tests/*.test.mjs'   # the executor's tests on the host
 ```
 
-`lolloctl up` builds the image. Run `tests/run-sidecar.sh landing` before changing this folder or `lollo-common/`, and `tests/run.sh` before changing what lolloctl does with it.
+`lolloctl up` builds the image. Run `tests/run-sidecar.sh landing` once before you push a change to this folder, and `tests/run.sh landing` for a change to what lolloctl does with it.
 
 ## Upstream seams
 

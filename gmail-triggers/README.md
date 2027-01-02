@@ -104,7 +104,7 @@ tests/run-sidecar.sh gmail-triggers           # pytest in the image's test stage
 tests/run-sidecar.sh landing                   # the executor's tests run with landing
 node --test 'landing/executor/tests/*.test.mjs'  # the executor's tests on the host
 ```
-Run them before changing this directory, `lollo-common/` or the executor.
+Run the first once before you push a change to this directory, and the executor's too for a change to the protocol they share ([`lollo-common/`](../lollo-common/README.md#build-and-test) says which suites cover a change there).
 
 The tests never use the network: Google and the mail screen are `httpx.MockTransport`s (`FakeGoogle`, `FakeScreen` in `tests/conftest.py`), Access tokens follow the vault's `make_jwt` pattern, a fake clock drives time, a fake notifier keeps the notices, and a fake email body is asserted never to reach requests, pages or logs, screened or not. Every mail in them is synthetic, from the placeholder addresses.
 

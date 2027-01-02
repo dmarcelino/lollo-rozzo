@@ -53,7 +53,7 @@ tests/run-sidecar.sh notifications              # pytest in the image's test sta
 tests/run-sidecar.sh notifications -k page      # extra args go to pytest
 node --test 'notifications/tests/*.test.mjs'    # sw.js's tests on the host
 ```
-Run them before changing this directory or `lollo-common/`.
+Run them once before you push a change to this directory ([`lollo-common/`](../lollo-common/README.md#build-and-test) says which suites cover a change there).
 
 The tests never use the network: pushes go to `FakeSender` (which can also time out or hold a push on an endpoint), Access tokens come from `make_jwt` with a test RSA key, and a fake `Clock` drives the rate limits and the devices' dates. `Hub` in `tests/conftest.py` runs the app's lifespan; `stop()` leaves it, which waits for queued notifications, before a test looks at what was sent. Distinctive titles and bodies are asserted never to reach the logs. `sw.test.mjs` runs `sw.js` in a VM context with a fake `self`: what a tap opens for each kind of link, which open windows a tap may navigate (the same page's, the landing page, `/notifications/`) and which it never takes over, a window the worker does not control skipped, no fetch handler and no actions. A test in a real browser of a tap on a delivered notification is not automated.
 
