@@ -25,6 +25,8 @@
 # also runs, unless pytest arguments narrow the run; it needs the same. Then
 # outlook/tests/memory_downloads.py runs too: ten SharePoint downloads at once, in a
 # container with the service's own memory limit (compose/outlook.yml).
+# Outlook's pytest runs in four processes (pytest-xdist); `-n 0` after the folder's
+# name gives one, for a debugger or to compare.
 #   tests/run-sidecar.sh <dir> [pytest args...]
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -51,7 +53,10 @@ fi
 if [[ $dir == mini-apps ]]; then
   mounts+=(-v "$ROOT/agent-skills/mini-apps:/agent-skills/mini-apps:ro")
 fi
-docker run --rm --network none "${mounts[@]}" "$image" python -m pytest -q -p no:cacheprovider "$@"
+# Before the caller's arguments, so that a later -n wins.
+parallel=()
+[[ $dir != outlook ]] || parallel=(-n 4 --dist worksteal)
+docker run --rm --network none "${mounts[@]}" "$image" python -m pytest -q -p no:cacheprovider "${parallel[@]}" "$@"
 
 if [[ $dir == landing && $# -eq 0 ]]; then
   docker run --rm --network none -v "$ROOT/landing/executor:/executor:ro" \
