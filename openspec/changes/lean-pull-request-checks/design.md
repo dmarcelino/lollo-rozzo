@@ -73,3 +73,10 @@ The end-to-end scripts that CI does not run, and the Lettuce upgrade checklist, 
 - **The pointers of all 18 folders changed**, not only those of the folders named in task 3.2: the sentence is the same in each, and the task's check looks at all of them.
 - **`tests/README.md` asks for all of `tests/run.sh` after a change to how `run.sh` runs the tests.** That is the exception in decision 4 ("unless you changed that suite"), and this change is one.
 - **The wording "a pull request's dev build" stays in `lolloctl help` and `lib/operator-agents.md`.** It says what such a build is of, not what starts it, and it ships to hosts.
+
+## Measured
+
+The first push of this change (2 January 2027, pull request #140): **4 min 37 s** from the push to `ci-passed`, all jobs passed. Only `CI` started, once. One run, not a median.
+
+- `sidecar (browser)` set the time, with 4 min 27 s. The next ones were `cli (1)` with 2 min 46 s and `browser-acceptance` with 2 min 44 s; `cli (2)` took 1 min 48 s.
+- The two `cli` parts reported 446 tests each, together the 892 that `tests/run.sh` has.

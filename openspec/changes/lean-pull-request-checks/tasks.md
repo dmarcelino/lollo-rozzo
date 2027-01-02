@@ -23,7 +23,7 @@ The decisions are in `proposal.md` and `design.md`. While working, run the named
 ## 4. Together
 
 - [x] 4.1 Run `tests/run.sh test_publish_`, `tests/run.sh test_ci_`, the tests of `TEST_SHARD`, shellcheck on `tests/run.sh`, `node scripts/check-doc-links.mjs` and `openspec validate lean-pull-request-checks --strict`. Verify that all pass.
-- [ ] 4.2 Once the maintainer has agreed to the push, look at this change's own pull request. Verify that only `CI` starts, that the two `cli` parts together report as many tests as `tests/run.sh` has, and write the time from the push to `ci-passed` in `design.md`. Above 5 minutes, name the job that sets it.
+- [x] 4.2 Once the maintainer has agreed to the push, look at this change's own pull request. Verify that only `CI` starts, that the two `cli` parts together report as many tests as `tests/run.sh` has, and write the time from the push to `ci-passed` in `design.md`. Above 5 minutes, name the job that sets it.
 - [ ] 4.3 Once the maintainer has agreed, start a dev build by hand on this branch while its CI runs. Verify that both end, and that the build publishes its tag.
 
 ## Workflow follow-up
