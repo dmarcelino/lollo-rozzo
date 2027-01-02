@@ -14,8 +14,8 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
-      # The commit to check: publish.yml passes a PR's head, not the merge
-      # commit GitHub would check out. Empty is checkout's default.
+      # The commit to check: publish.yml passes the one it publishes. Empty is
+      # checkout's default.
       ref:
         type: string
         default: ''
@@ -23,8 +23,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to a branch ends the checks of the one before. The group names
+# the workflow because publish.yml calls this one: github.workflow is then
+# "Publish", so a dev build's checks and a push's on the same branch never
+# cancel each other.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -51,16 +55,24 @@ jobs:
       - run: shellcheck --version
       - run: shellcheck -x lolloctl lib/*.sh scripts/*.sh pipelock/entrypoint.sh tests/run.sh tests/run-sidecar.sh tests/run-pipelock.sh tests/run-browser-acceptance.sh tests/run-egress-acceptance.sh tests/stubs/* doc-tools/bin/* doc-tools/lib/launch.sh code-server/editor/bin/* code-server/editor/entrypoint.sh code-server/editor/tests/test.sh release/content-tag release/dev-tag release/lolloctl-wrapper.sh
 
+  # The CLI's tests, in two parts side by side (TEST_SHARD, tests/README.md).
+  # The number of parts in the command is the matrix's size
+  # (test_ci_runs_every_part_of_the_cli_tests).
   cli:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - run: tests/run.sh
-      - run: node --test tests/mcp-servers.test.mjs
+      - run: TEST_SHARD=${{ matrix.shard }}/2 tests/run.sh
+      - if: matrix.shard == 1
+        run: node --test tests/mcp-servers.test.mjs
 
   sidecar:
     runs-on: ubuntu-24.04

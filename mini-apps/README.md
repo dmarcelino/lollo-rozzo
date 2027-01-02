@@ -138,7 +138,7 @@ node --test 'mini-apps/tests/*.test.mjs' # the shell's and SDK's tests on the ho
 tests/run.sh mini_apps                   # the CLI's checks, the apps host, routes, backup (stubbed docker)
 node --test tests/mcp-servers.test.mjs   # the Mini Apps group in Settings -> MCP
 ```
-Run them before changing this directory; a change to `lollo-common/` runs the suites listed in [its Build and test](../lollo-common/README.md#build-and-test).
+Run the first once before you push a change to this directory, and the others for a change to what they cover ([`lollo-common/`](../lollo-common/README.md#build-and-test) says which suites cover a change there).
 
 ### Browser check
 The isolation holds only in a real browser, which no CI job runs. Repeat this check after a change to the document's policy (`document.py`), the shell (`shell.js`, `shell.html`), the SDK or the libraries, and update the notes below. Run both listeners in the service's `test` image, on two hosts (cookies ignore the port, so `localhost` and `127.0.0.1`), each behind a stub Access edge: a small ASGI wrapper that turns a `CF_Authorization` cookie into the `Cf-Access-Jwt-Assertion` header, as Cloudflare does, and tokens signed with a key made for the run. Then open it in Chrome, through its DevTools protocol, with a probe app (Preact and Chart.js) that tries each way out, and a second app that navigates its own frame.

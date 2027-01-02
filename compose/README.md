@@ -70,13 +70,14 @@ The code editor and Gotenberg define their whole check in `code-server.yml` and 
 - **Checks.** `check_stack` holds the overlays to what they set: no published port; `DISABLE_AUTOUPDATER=1`; no `NET_RAW` in the app-server's namespace nor in cloudflared, searxng, ddg-mcp and google-mcp; each sidecar hardened (`check_hardened`, `check_sidecar`) with only the mounts and networks its overlay gives it; volumes mounted only by their owner (`volume_users`); every lollo service on the lollo's own Access audience and origin (`check_lollo_audience`), Mini Apps on the apps host's (`check_mini_apps`); with `lollo-pipelock`, the app-server's networks, who joins `agents` and `lettuce-ingress`, the proxy variables on the namespace's containers, the SSH drop-in and `NO_PROXY` (`check_pipelock`); the browser's services, its pipelock's role, its network and seccomp profile (`check_browser`); the notifications service (`check_notifications`), and each sender's token held only by it and that service (`check_notify_secrets`); the mail screen (`check_mail_screen`), each caller's token held only by it and that service, and the model key by the service alone (`check_screen_secrets`); the doc-tools mount and network (`check_doc_tools`); and, before Gotenberg starts, its hardening and deny flags (`check_gotenberg`). The full list: [CONTRIBUTING.md](../CONTRIBUTING.md#what-check_stack-enforces). An overlay change that one of these refuses needs the check, and its tests, changed with it; new safety rules go in `check_stack` and in that list.
 
 ## Build and test
-From a clone, the services' images are built by `lolloctl up` (`build_local_images`); in release mode they are pulled. The overlays have no build step of their own. Before changing an overlay:
+From a clone, the services' images are built by `lolloctl up` (`build_local_images`); in release mode they are pulled. The overlays have no build step of their own. What covers an overlay, of which you run the tests around your change and CI runs the rest:
 ```bash
-tests/run.sh                 # all offline tests; the check_* rules are test_check_*
+tests/run.sh                 # all offline tests
+tests/run.sh test_check_     # the check_* rules
 tests/run.sh test_compose_   # the wrapper's file order and env -i
 tests/run.sh test_healthchecks_   # every health check's timing
 ```
-Run shellcheck too ([CONTRIBUTING.md](../CONTRIBUTING.md#building-and-testing) has the line). A change to a sidecar's service also runs that sidecar's `tests/run-sidecar.sh <dir>`. `scripts/doc-tools-e2e.sh` and `scripts/code-server-e2e.sh` exercise `doc-tools.yml`, `shared/gotenberg.yml` and `code-server.yml` against the real images.
+Run shellcheck too ([CONTRIBUTING.md](../CONTRIBUTING.md#building-and-testing) has the line). For a change to a sidecar's service, run that sidecar's `tests/run-sidecar.sh <dir>` too. `scripts/doc-tools-e2e.sh` and `scripts/code-server-e2e.sh` exercise `doc-tools.yml`, `shared/gotenberg.yml` and `code-server.yml` against the real images.
 
 ## Upstream seams
 - `upstream/docker/compose.yml`: its service names (`app-server`, `bff`, `cloudflared`, `searxng`, `ddg-mcp`, `google-mcp`, `channel-gateway`), its volumes `google-creds` and `google-policy`, and the BFF's and channel-gateway's `network_mode: service:app-server`. `hardening.yml`, `multi.yml`, `healthchecks.yml` and the proxy and doc-tools overlays address services by those names. `healthchecks.yml` also relies on the app-server and the BFF having a health check of their own: it gives them no `test`.

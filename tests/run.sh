@@ -4,6 +4,7 @@
 #   tests/run.sh            run everything
 #   tests/run.sh <pattern>  run the tests whose name contains <pattern>
 # Tests run in parallel, TEST_JOBS at a time (default: one per CPU).
+# TEST_SHARD=<part>/<parts> runs one part of them: 1/2 and 2/2 together are all.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 FILTER=${1:-}
@@ -10901,10 +10902,15 @@ test_publish_dev_builds_never_write_to_the_repository() {
   grep -qF "if: needs.plan.outputs.kind == 'release'" "$p" || fail "the release job runs for dev builds too"
 }
 
-test_publish_builds_only_this_repositorys_pull_requests_but_renovates() {
+test_publish_never_starts_for_a_pull_request() {
+  # A dev build starts by hand: no push to a pull request publishes, whether it
+  # comes from this repository, a fork or Renovate.
   local p="$ROOT/.github/workflows/publish.yml"
-  grep -qF 'github.event.pull_request.head.repo.full_name == github.repository' "$p" || fail "publish.yml builds forks' pull requests"
-  grep -qF "!startsWith(github.head_ref, 'renovate/')" "$p" || fail "publish.yml builds Renovate's pull requests"
+  ! grep -nE 'pull_request|head_ref' "$p" || fail "publish.yml handles pull requests"
+  # Its only triggers: a v* tag, and a person.
+  eq "$(awk '/^on:$/ { on = 1; next } /^[^ #]/ { on = 0 } on && NF' "$p")" "  push:
+    tags: ['v*']
+  workflow_dispatch:"
 }
 
 test_publish_never_cancels_a_started_run() {
@@ -10932,11 +10938,12 @@ test_publish_creates_the_release_with_its_assets_in_one_call() {
 
 # shellcheck disable=SC2016 # GitHub's expressions, not bash's
 test_publish_checks_and_builds_the_commit_it_publishes() {
-  # A pull request's default checkout is GitHub's merge commit, not its head.
+  # Every checkout names the commit, so a push while a build runs changes nothing.
   local p="$ROOT/.github/workflows/publish.yml" c="$ROOT/.github/workflows/ci.yml"
   eq "$(grep -c 'ref: ${{ env.SHA }}' "$p")" "$(grep -c 'uses: actions/checkout@' "$p")"
   eq "$(grep -c 'ref: ${{ inputs.ref }}' "$c")" "$(grep -c 'uses: actions/checkout@' "$c")"
-  grep -qF 'ref: ${{ github.event.pull_request.head.sha || github.sha }}' "$p" || fail "publish.yml checks the merge commit"
+  grep -qx '  SHA: ${{ github.sha }}' "$p" || fail "publish.yml publishes another commit than the run's"
+  grep -qx '      ref: ${{ github.sha }}' "$p" || fail "publish.yml checks another commit than it publishes"
 }
 
 test_publish_the_lolloctl_image_carries_the_wrapper_template() {
@@ -12115,6 +12122,66 @@ test_ci_gate_runs_whatever_the_jobs_did() {
   out_has "ci-passed does not run if: always()"
 }
 
+# ── CI's concurrency and the parts of these tests ─────────────────────────────
+# shellcheck disable=SC2016 # GitHub's expressions, not bash's
+test_ci_concurrency_names_the_workflow_and_the_branch() {
+  # publish.yml calls ci.yml, and github.workflow is then the caller's: without
+  # it a dev build and a push to its branch would cancel each other's checks.
+  local group
+  group=$(awk '/^concurrency:$/ { on = 1; next } /^[^ #]/ { on = 0 } on && $1 == "group:"' "$ROOT/.github/workflows/ci.yml")
+  [[ $group == *'${{ github.workflow }}'* ]] || fail "ci.yml's concurrency group does not name the workflow: $group"
+  [[ $group == *'${{ github.ref }}'* ]] || fail "ci.yml's concurrency group does not name the branch: $group"
+}
+
+test_ci_runs_every_part_of_the_cli_tests() {
+  local cli parts shards
+  cli=$(awk '/^  cli:$/ { on = 1; next } on && /^  [a-z-]+:$/ { exit } on' "$ROOT/.github/workflows/ci.yml")
+  # shellcheck disable=SC2016 # GitHub's expression, not bash's
+  parts=$(sed -n 's|^      - run: TEST_SHARD=${{ matrix.shard }}/\([0-9]*\) tests/run.sh$|\1|p' <<<"$cli")
+  [[ -n $parts ]] || fail "ci.yml's cli job does not run tests/run.sh by part"
+  shards=$(sed -n 's/^        shard: \[\(.*\)\]$/\1/p' <<<"$cli" | tr -d ' ' | tr ',' '\n')
+  eq "$shards" "$(seq "$parts")"
+}
+
+test_shard_parts_together_are_every_test_once() {
+  local all parts i
+  all=$(pick_tests "" 1 1)
+  eq "$all" "$(declare -F | awk '$3 ~ /^test_/ { print $3 }')"
+  for parts in 2 3; do
+    for ((i = 1; i <= parts; i++)); do
+      pick_tests "" "$i" "$parts" >"$T/part.$parts.$i"
+      [[ -s $T/part.$parts.$i ]] || fail "part $i of $parts is empty"
+    done
+    # A test in two parts would be there twice.
+    eq "$(sort "$T/part.$parts".*)" "$(sort <<<"$all")"
+  done
+}
+
+test_shard_applies_to_the_tests_a_pattern_names() {
+  eq "$(pick_tests test_ci_gate_ 1 1 | wc -l | tr -d ' ')" 4
+  eq "$(pick_tests test_ci_gate_ 1 2 && pick_tests test_ci_gate_ 2 2)" "test_ci_gate_names_a_job_missing_from_needs
+test_ci_gate_needs_every_job
+test_ci_gate_names_a_need_that_is_no_job
+test_ci_gate_runs_whatever_the_jobs_did"
+  # And through the runner itself.
+  RC=0
+  TEST_SHARD=2/2 "$ROOT/tests/run.sh" test_ci_gate_ >"$OUT" 2>&1 || RC=$?
+  ok_rc
+  out_has "2 passed, 0 failed"
+}
+
+test_shard_refuses_a_part_that_does_not_exist() {
+  local shard
+  for shard in 3/2 0/2 1/0 1 a/b /2 1/2/3; do
+    RC=0
+    TEST_SHARD=$shard "$ROOT/tests/run.sh" test_ci_gate_ >"$OUT" 2>&1 || RC=$?
+    eq "$RC" 2
+    out_has "TEST_SHARD must be"
+    out_lacks "test_ci_gate_"
+    out_lacks "passed"
+  done
+}
+
 # ── the recorded GitHub settings ─────────────────────────────────────────────
 # scripts/check-github-settings.sh against the gh stub, which answers `gh api
 # PATH` from $T/gh-api/. GH_REPO is a placeholder, never the real repository.
@@ -12270,6 +12337,14 @@ test_pages_opt_out_of_email_obfuscation() {
 }
 
 # ── run ──────────────────────────────────────────────────────────────────────
+# pick_tests PATTERN PART PARTS -> the tests whose name contains PATTERN, every
+# PARTS-th one from the PART-th on. The tests are evenly quick, so equal counts
+# take equal time.
+pick_tests() {
+  declare -F | awk -v f="$1" -v part="$2" -v parts="$3" \
+    '$3 ~ /^test_/ && (f == "" || index($3, f)) && n++ % parts == part - 1 { print $3 }'
+}
+
 # Every test has its own $T, so they run side by side. Each prints its block
 # (failure details, then its result) when it ends; the failures are listed
 # again at the end.
@@ -12278,6 +12353,12 @@ JOBS=${TEST_JOBS:-$(nproc)}
   echo "TEST_JOBS must be a positive whole number" >&2
   exit 2
 }
+SHARD=${TEST_SHARD:-1/1}
+if [[ ! $SHARD =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || ((BASH_REMATCH[1] > BASH_REMATCH[2])); then
+  echo "TEST_SHARD must be <part>/<parts>, such as 1/2, with a part from 1 to <parts>" >&2
+  exit 2
+fi
+PART=${SHARD%/*} PARTS=${SHARD#*/}
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 ADDED_CACHE=$WORK/added
@@ -12285,7 +12366,7 @@ ADDED_CACHE=$WORK/added
 # run leaves nothing behind, also when a test makes a second fixture.
 export TMPDIR=$WORK/tmp
 mkdir "$ADDED_CACHE" "$TMPDIR"
-mapfile -t TESTS < <(declare -F | awk -v f="$FILTER" '$3 ~ /^test_/ && (f == "" || index($3, f)) { print $3 }')
+mapfile -t TESTS < <(pick_tests "$FILTER" "$PART" "$PARTS")
 for t in "${TESTS[@]}"; do
   while (($(jobs -rp | wc -l) >= JOBS)); do
     wait -n
