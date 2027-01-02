@@ -2,7 +2,7 @@
 
 What a lollo-rozzo release is made of, and how `publish.yml` makes one. A release is the `lolloctl` image (the CLI and every file it reads at run time), the lollo's published images, and a wrapper script pinned to the `lolloctl` image's digest, which admins put in their data directory. Installing and upgrading, for admins: [docs/operations.md](../docs/operations.md#installing-and-upgrading). Why it is built this way: [lib/DESIGN.md](../lib/DESIGN.md).
 
-![Release and dev builds, from a tag or a pull request to an admin's self-upgrade](../docs/diagrams/release-workflow.svg)
+![Release and dev builds, from a tag or a run by hand to an admin's self-upgrade](../docs/diagrams/release-workflow.svg)
 
 An interactive version, [release-workflow.html](../docs/diagrams/release-workflow.html), opens in a browser from a clone of this repo.
 
@@ -23,7 +23,7 @@ An interactive version, [release-workflow.html](../docs/diagrams/release-workflo
 ## How it plugs in
 - **Release mode.** lolloctl runs in release mode when `RELEASE` exists ([lib/README.md](../lib/README.md#release-mode-is-a-file-not-a-setting)): it names the published images from it, builds only the two it cannot pull (the document tools and the code editor's shell), and checks that every host path is mounted at the same path in its container.
 - **The overlays** name each published image `${LOLLO_IMAGE_<IMAGE>:-lollo-<image>:local}`, so a clone builds and runs its own ([compose/README.md](../compose/README.md)).
-- **`publish.yml`** runs on a `vX.Y.Z` or `vX.Y.Z-rc.N` tag on a commit of `main` or of a `hotfix/*` branch, and for a pull request's dev build ([Dev builds](#dev-builds)), after every job of `ci.yml` on the commit it publishes. Each image whose content tag is not in the registry yet is built once per platform, each on a runner of that architecture (`ubuntu-24.04` for `linux/amd64`, `ubuntu-24.04-arm` for `linux/arm64`, never under emulation) and pushed by digest with an SBOM and BuildKit provenance; one job per image then puts the content tag on both digests and adds a GitHub attestation. Then `RELEASE`, the `lolloctl` image (built the same way), the wrapper, `SHA256SUMS`, the notes (`NOTES.md`'s highlights, when it has any, then which images changed since the last release) and the GitHub release.
+- **`publish.yml`** runs on a `vX.Y.Z` or `vX.Y.Z-rc.N` tag on a commit of `main` or of a `hotfix/*` branch, and by hand for a branch's dev build ([Dev builds](#dev-builds)), after every job of `ci.yml` on the commit it publishes. Each image whose content tag is not in the registry yet is built once per platform, each on a runner of that architecture (`ubuntu-24.04` for `linux/amd64`, `ubuntu-24.04-arm` for `linux/arm64`, never under emulation) and pushed by digest with an SBOM and BuildKit provenance; one job per image then puts the content tag on both digests and adds a GitHub attestation. Then `RELEASE`, the `lolloctl` image (built the same way), the wrapper, `SHA256SUMS`, the notes (`NOTES.md`'s highlights, when it has any, then which images changed since the last release) and the GitHub release.
 - **The `release` skill** ([.agents/skills/release/SKILL.md](../.agents/skills/release/SKILL.md), for Claude Code through `.claude/skills/release`, and for Codex) writes `NOTES.md` from the PRs merged since the last full release, commits it, pushes the tag, and after a final release starts the next version.
 
 ## Rules
@@ -50,7 +50,7 @@ Four settings, recorded in `github-settings.json`, hold what the workflow can't:
 The admin role bypasses the rulesets, so the `release` skill can push to `main` and push the tag; review on `main` stays off, as the repository has one maintainer. `scripts/check-github-settings.sh` compares the live settings with the file and names each difference; it needs the network and a token, so CI does not run it: the `release` skill runs it before tagging, and a person after changing a setting (`test_github_settings_` checks the script against the `gh` stub).
 
 ### A dev build never writes to the repository
-Its last job, `dev`, has no `contents: write`: only `release` does, and only for a tag. A fork's pull requests are not built (their token cannot publish anyway), nor Renovate's, which would publish one build per dependency update; a Renovate branch can be built by hand. `test_publish_` checks all three.
+Its last job, `dev`, has no `contents: write`: only `release` does, and only for a tag. It starts by hand only: no push to a branch and no pull request, a fork's or Renovate's included, starts `publish.yml`. `test_publish_` checks both.
 
 ### Base images get fixes through `REBUILD`
 Reused images keep their base images. To pick up their security fixes, change `REBUILD` to the day's date in a release of its own: every content tag changes, every sidecar restarts and every vault locks, and the release notes say so.
@@ -71,7 +71,11 @@ The `release` skill does steps 2 to 4 (`/release rc`, `/release final`); without
 5. Check that hosts can pull without credentials: logged out of `ghcr.io`, `docker manifest inspect` each image `RELEASE` names and the wrapper's `lolloctl` image. The packages `publish.yml` creates from this public repository come out public (as for `v0.1.0-rc.1`); one that does not is made public in its package settings.
 
 ## Dev builds
-A dev build lets people try a pull request before it is released. `publish.yml` makes one for every pull request from a branch of this repository but Renovate's, when it opens and on every push to it, and for any branch but `main` by hand (Actions, "Publish", "Run workflow"). A branch's builds run one at a time: a new push waits for the running one, and replaces any build still waiting.
+A dev build lets people try a branch before it is released. It starts by hand only, on any branch but `main`: Actions, "Publish", "Run workflow", or
+```bash
+gh workflow run publish.yml --ref <branch>
+```
+It first runs every check of `ci.yml` on the branch's commit, beside the branch's own CI, and publishes only when all pass. Later pushes change nothing in it. A branch's builds run one at a time: a second one waits for the first, and replaces any build still waiting. Nothing else builds the published images before a release, so make one before merging a change to a Dockerfile, `release/` or `publish.yml` ([which tests to run](../CONTRIBUTING.md#building-and-testing)).
 
 - **What is published.** The same images as a release (an unchanged one reused by its content tag), and one more tag: `ghcr.io/<owner>/lolloctl:vX.Y.Z-dev.<slug>.<N>`. `X.Y.Z` is the branch's `VERSION`, `<slug>` comes from the branch's name (`dev-tag`), and `<N>` is the first number not yet published. The image carries `RELEASE` with that version, and is attested like a release's. No git tag, no GitHub release, no wrapper download: the history and the Releases page stay clean.
 - **How it is installed.** `lolloctl self-upgrade vX.Y.Z-dev.<slug>.<N>`, the command the run's summary prints. The current `lolloctl` image pulls the dev build's image from this release's own repository, pins its digest, checks that its `RELEASE` is that build's, and fills in the wrapper template the image carries, as `publish.yml` fills a release's (`fetch_dev_wrapper`). The rest is a release's `self-upgrade`: the new wrapper pulls its image, replaces the old one (kept as `bin/lolloctl.previous`), and runs `up all` and `skills all`, moving Lettuce forward to the build's tested tag. `self-upgrade vX.Y.Z` goes back to a release.
@@ -86,4 +90,4 @@ tests/run.sh test_wrapper_            # the wrapper, with docker stubbed
 tests/run.sh test_release_            # lolloctl in release mode
 shellcheck -x release/content-tag release/dev-tag release/lolloctl-wrapper.sh
 ```
-To try the image itself, write a `RELEASE` at the repo root (it is gitignored), `docker build -f release/lolloctl.Dockerfile -t <name> .`, delete `RELEASE`, and run a wrapper filled in with `<name>` from a data directory's `bin/`. `publish.yml` is checked by an `-rc` tag on a fork, and its dev path by a pull request there.
+To try the image itself, write a `RELEASE` at the repo root (it is gitignored), `docker build -f release/lolloctl.Dockerfile -t <name> .`, delete `RELEASE`, and run a wrapper filled in with `<name>` from a data directory's `bin/`. `publish.yml` is checked by an `-rc` tag on a fork, and its dev path by a dev build of the branch that changes it.

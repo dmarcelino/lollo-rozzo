@@ -2,7 +2,7 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "Release and dev builds: from a tag or a pull request to self-upgrade",
+    "title": "Release and dev builds: from a tag or a run by hand to self-upgrade",
     "output": "docs/diagrams/release-workflow.html",
     "locale": "en",
     "quality_profile": "showcase",
@@ -115,18 +115,17 @@
       ]
     },
     {
-      "id": "pr",
+      "id": "by-hand",
       "lane": "contributor",
       "col": 0,
       "type": "external",
-      "label": "push to a PR",
-      "sublabel": "or run by hand",
+      "label": "run by hand",
+      "sublabel": "for a dev build",
       "sources": [
         {
           "path": ".github/workflows/publish.yml",
-          "line": 39,
-          "end_line": 44,
-          "label": "on: pull_request, workflow_dispatch"
+          "line": 44,
+          "label": "on: workflow_dispatch"
         }
       ]
     },
@@ -140,9 +139,9 @@
       "sources": [
         {
           "path": ".github/workflows/publish.yml",
-          "line": 64,
+          "line": 74,
           "end_line": 76,
-          "label": "ci.yml on the commit; no forks, no renovate/"
+          "label": "ci.yml on the commit"
         },
         {
           "path": ".github/workflows/ci.yml",
@@ -421,10 +420,10 @@
       "variant": "emphasis"
     },
     {
-      "id": "pr-checks",
-      "from": "pr",
+      "id": "by-hand-checks",
+      "from": "by-hand",
       "to": "checks",
-      "label": "same repo, not renovate/*",
+      "label": "any branch but main",
       "role": "branch"
     },
     {
@@ -566,7 +565,7 @@
       "dot": "violet",
       "title": "Dev builds",
       "items": [
-        "a pull request from this repository, Renovate's excepted, or a run by hand on any branch but main",
+        "by hand only, on any branch but main: no push or pull request starts one",
         "the same images, plus one lolloctl tag vX.Y.Z-dev.<slug>.<N>: no git tag, no GitHub release",
         "self-upgrade pulls that image, pins its digest and fills in the wrapper template it carries"
       ]

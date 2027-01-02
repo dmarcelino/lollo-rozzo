@@ -73,7 +73,7 @@ It keeps the zero-width non-joiner and joiner (U+200C, U+200D) and the left-to-r
 The mail screen hands its verdict to Gmail triggers, which puts it in requests to agents, on its page and in its store. So a verdict is a level, reason codes from a fixed set, each tagged with a part (`own`, `quoted`, `forwarded`), whether the judge answered, and the model's name, and nothing else: no excerpt, no explanation, no judge's sentence. `parse_verdict` and `parse_response` refuse an unknown level, code or part and any extra field, on both sides, so a code added on one side fails the other's tests instead of being misread. `Verdict` also refuses what the level rules make impossible: an incomplete verdict with a judge's code or at `high`, and a `high` one without a fixed signal. A `ScreenError` names the field, never its value. `decide` never asks for a Gmail write when the caller cannot write, never quarantines or holds a trusted sender's mail, and reads no verdict (`None`) as unscreened, which changes nothing. Tests: `gmail-triggers/tests/test_mailscreen.py`.
 
 ## Build and test
-The package has no tests or image of its own: the sidecars' tests cover it. Before changing it, run all ten:
+The package has no tests or image of its own: the tests of the ten sidecars that use it cover it. Before you push, run the two closest to the change; CI runs them all:
 ```bash
 tests/run-sidecar.sh landing
 tests/run-sidecar.sh vault

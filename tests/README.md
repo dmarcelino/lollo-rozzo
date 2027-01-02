@@ -1,9 +1,9 @@
 # tests
 
-The CLI's offline tests and the scripts that run every other test suite. Each folder's own tests (the sidecars' pytest, the executor's `node --test`, the editor image's `test.sh`) are described in that folder's README. What to run before changing what: [CONTRIBUTING.md](../CONTRIBUTING.md#building-and-testing).
+The CLI's offline tests and the scripts that run every other test suite. Each folder's own tests (the sidecars' pytest, the executor's `node --test`, the editor image's `test.sh`) are described in that folder's README. Which to run, and when: [CONTRIBUTING.md](../CONTRIBUTING.md#building-and-testing).
 
 ## Build and test
-No build step. Before changing a file here, run what it runs: `tests/run.sh` for `run.sh` or a stub, the folder's suite for `run-sidecar.sh` (every folder it takes, for a change to the script itself), `tests/run-pipelock.sh`, `tests/run-egress-acceptance.sh` and `tests/run-browser-acceptance.sh` for themselves, and `node --test tests/<name>.test.mjs` for a `*.test.mjs`. Shellcheck covers `run*.sh` and `stubs/*` ([CONTRIBUTING.md](../CONTRIBUTING.md#building-and-testing) has the line).
+No build step. What a file here runs covers it: `tests/run.sh <pattern>` for the tests you changed or that use a changed stub (all of it for a change to how `run.sh` runs them), one folder's suite for `run-sidecar.sh` (CI runs every folder), `tests/run-pipelock.sh`, `tests/run-egress-acceptance.sh` and `tests/run-browser-acceptance.sh` for themselves, and `node --test tests/<name>.test.mjs` for a `*.test.mjs`. Shellcheck covers `run*.sh` and `stubs/*` ([CONTRIBUTING.md](../CONTRIBUTING.md#building-and-testing) has the line).
 
 ## Files
 | File | What it does |
@@ -21,6 +21,7 @@ No build step. Before changing a file here, run what it runs: `tests/run.sh` for
 ## How `run.sh` works
 - Each test gets a copy of the repo in a temp dir: the code in `$H` (`$T/home`, `LOLLO_HOME`), its data in `$D` (`$H/data`, a clone's default `LOLLO_DATA`) and Lettuce's source at `config.env.example`'s tag in `$U` (`$D/upstream/$REF`). It runs under `set -e`, so a failing assert ends it.
 - Tests run in parallel, `TEST_JOBS` at a time (default: one per CPU; `TEST_JOBS=1` runs them one by one). Each prints its block, failure details then `ok` or `FAIL`, when it ends, so the order varies; the failures are listed again at the end. A test therefore keeps everything it writes under its own `$T` and never relies on another test's files or on timing. `TMPDIR` points into the run's own folder, removed when it ends, so every temp dir (the tests' and lolloctl's) goes with it.
+- `TEST_SHARD=<part>/<parts>` runs one part of the tests: every `<parts>`-th one of the list, after the pattern, so `TEST_SHARD=1/2` and `TEST_SHARD=2/2` together run each test once. CI's `cli` job runs the two side by side. A part that does not exist (`3/2`) or a malformed value exits 2 and runs nothing.
 - `ctl` runs `lolloctl` with `LOLLO_DATA` set to `$CTL_DATA`, empty by default, so the tester's own environment never reaches it. `release_on` turns the copy into a released lolloctl: a `$H/RELEASE`, `CTL_DATA=$D`, and its container's mounts (`mounts PATH...`, in `$T/mounts.json`). `wrapper_in DIR` and `wctl DIR ARGS...` run the release wrapper from `DIR/bin`.
 - `tests/stubs/{docker,curl,dig,gh,secret-tool,security,uname,colima,ssh}` come first on `PATH`. Nothing reaches the network, Docker or the real home.
 - `lolloctl` runs docker under `env -i`, so the stubs read their settings from `$T/stub.env`, not the environment. Write one with `stub KEY=value`. Stub values can't hold spaces, since `stub.env` is sourced.
