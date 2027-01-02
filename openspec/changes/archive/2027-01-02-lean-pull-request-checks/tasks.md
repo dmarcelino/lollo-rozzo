@@ -24,9 +24,8 @@ The decisions are in `proposal.md` and `design.md`. While working, run the named
 
 - [x] 4.1 Run `tests/run.sh test_publish_`, `tests/run.sh test_ci_`, the tests of `TEST_SHARD`, shellcheck on `tests/run.sh`, `node scripts/check-doc-links.mjs` and `openspec validate lean-pull-request-checks --strict`. Verify that all pass.
 - [x] 4.2 Once the maintainer has agreed to the push, look at this change's own pull request. Verify that only `CI` starts, that the two `cli` parts together report as many tests as `tests/run.sh` has, and write the time from the push to `ci-passed` in `design.md`. Above 5 minutes, name the job that sets it.
-- [ ] 4.3 Once the maintainer has agreed, start a dev build by hand on this branch while its CI runs. Verify that both end, and that the build publishes its tag.
+- [x] 4.3 Once the maintainer has agreed, start a dev build by hand on this branch while its CI runs. Verify that both end, and that the build publishes its tag.
 
 ## Workflow follow-up
 
-- After ten pushes to pull requests, compare their median with the 4.4 minutes expected.
-- The next release tag is the first release without the trigger: look at its run.
+None: the maintainer decided on 2 January 2027 not to compare later pushes with the expected time, nor to look at the next release's run.

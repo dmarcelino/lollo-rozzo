@@ -80,3 +80,5 @@ The first push of this change (2 January 2027, pull request #140): **4 min 37 s*
 
 - `sidecar (browser)` set the time, with 4 min 27 s. The next ones were `cli (1)` with 2 min 46 s and `browser-acceptance` with 2 min 44 s; `cli (2)` took 1 min 48 s.
 - The two `cli` parts reported 446 tests each, together the 892 that `tests/run.sh` has.
+
+The second push, with a dev build started by hand 8 seconds later on the same commit: `CI` took 4 min 40 s and the build 9 min 11 s. Both passed, neither cancelled the other, and the build published `v0.6.0-dev.lean-ci.1` for both platforms.
