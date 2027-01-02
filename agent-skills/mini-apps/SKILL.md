@@ -77,8 +77,9 @@ the person the URL.
 
 ```js
 const me = await lollo.whoami();       // {email, role: "owner"|"editor"|"viewer", version, draft, preview}
-const shared = lollo.store("shared");  // one copy, everyone with access sees it
+const shared = lollo.store("shared");  // one copy: everyone with access reads it, editors and the owner write it
 const mine = lollo.store("mine");      // each person's own, private to them (the owner's too)
+const each = lollo.store("each");      // each person's own, everyone with access reads it, only its author writes it
 
 const items = await shared.list("items");                  // [{id, rev, value}]
 const added = await shared.add("items", {name: "milk", done: false});
@@ -86,30 +87,48 @@ const saved = await shared.put("items", added.id, {...added.value, done: true}, 
 await shared.delete("items", saved.id, saved.rev);
 const one = await mine.get("settings", "prefs");          // null when missing
 await mine.put("settings", "prefs", {theme: "dark"}, one ? one.rev : null);
+
+const answers = await each.list("answers");                // everyone's: [{id, rev, value, by}]
+const own = await each.get("answers", "me");               // always the caller's own, or null
+await each.put("answers", "me", {answer: "yes"}, own ? own.rev : null);
 lollo.onRefresh(reload);                                    // the person came back to the tab
 ```
 
-- **Tell people apart by `me.email`** (from `whoami`, checked when they signed in), never by a
-  name they type. For one record per person, make its id from their email, as the example does.
-  A record in `shared` that holds an email shows it to everyone with access.
+- **Choose the scope by who writes**: when every person gives their own answer (a poll, an RSVP, a
+  sign-up sheet, a vote), use **`each`**: viewers can answer, and nobody, the owner included, can
+  change or delete another person's. Use `shared` for one thing people edit together (a shopping
+  list), and `mine` for what nobody else should see.
+- **`each`**: `list` returns every person's records, each with **`by`**, its author's email, which
+  the service sets and your code can't. `get`, `add`, `put` and `delete` act only on the caller's
+  own. For one answer per person, use the same fixed id for everyone, such as `"me"`, and count
+  only that id, as the example does. One person can have 1,000 `each` records and
+  256 KiB of them per app: keep a list of choices in one record, not a record per choice.
+- **`each` shows its authors' emails** to everyone with access, even when your page doesn't: tell the
+  person before they share the app.
+- **Text from data is untrusted**: any viewer can write any text to `each`, from outside your page too,
+  and everyone's browser shows it. Put it in the page with `textContent` or Preact's `${value}`, never
+  with `innerHTML`, `insertAdjacentHTML` or `dangerouslySetInnerHTML`: a script hidden in it would run
+  with the rights of whoever has the app open, the owner's included.
+- **Tell people apart by `me.email`** (from `whoami`, checked when they signed in) **or `by`**, never
+  by a name they type. A record in `shared` that holds an email shows it to everyone with access.
 - A **collection** is a name like `items`; an **id** is letters, digits, `_` and `-`, up to 64.
   A value is any JSON (an object is best: migrations work on its top-level fields).
-- **`list` returns at most 5,000 records** of a collection, the first by id, and does not say when
-  it left some out. If a collection can grow past that, split it (one per year, for example), or
-  totals and lists will be wrong.
+- **`list` returns at most 5,000 records** of a collection, the first by id (in `each`, each
+  person's first ones), and does not say when it left some out. If a collection can grow past
+  that, split it (one per year, for example), or totals and lists will be wrong.
 - **`put` replaces the whole value**, it does not merge: to change one field, spread the old
   value (`{...rec.value, done: true}`), or the fields you leave out are lost.
 - **Every write passes the `rev` it read** (`null` to create). If someone changed the record
   since, it fails with `err.kind === "conflict"` and `err.current` (the record now, or `null`):
   show the change, merge or ask, then write again with `err.current.rev`. Never retry blindly.
-- **Roles**: viewers read `shared` and write only `mine`; editors and the owner also write
-  `shared`, **every record in it, other people's too**: an editor can change or delete anything
-  there, and hiding a button does not stop them. A refused write fails with `kind === "denied"`:
-  hide editing for viewers (`me.role`). Other kinds: `missing`, `limit` (record 256 KiB, app
-  20 MiB), `invalid`.
+- **Roles**: viewers read `shared` and write only `mine` and their own `each`; editors and the owner
+  also write `shared`, **every record in it, other people's too**: an editor can change or delete
+  anything there, and hiding a button does not stop them. A refused write fails with `kind === "denied"`:
+  hide editing of `shared` for viewers (`me.role`). Other kinds: `missing`, `limit` (record
+  256 KiB, app 20 MiB, one person's `each` 256 KiB and 1,000 records), `invalid`.
 - **There is no live sync**: others' changes show when the person comes back to the tab or
   reloads. Reload on `onRefresh` and after your own writes, and never promise "real time".
-- Never store secrets: anyone the app is shared with may see `shared`.
+- Never store secrets: anyone the app is shared with may see `shared` and `each`.
 - `me.preview` true means a **test copy** of the data (a draft with migrations): say so in the app
   if it matters.
 
@@ -120,7 +139,7 @@ once. A **shared** app's new version is a **draft**: the person sees it, the oth
 published one until the person publishes it on the Manage page. Tell them that.
 
 When a version changes the **shape** of stored data, declare `steps`; the service applies them
-to every record (shared, and everyone's own) after keeping a copy, when the version goes live:
+to every record (`shared`, and everyone's `mine` and `each`) after keeping a copy, when the version goes live:
 
 ```json
 [
@@ -138,14 +157,23 @@ new code **read both shapes** and write only the new one, and say so in your `no
 field your code treats as optional needs no step. Write a short `note` with every version: the
 person reads it in the history.
 
+**No step moves records between `shared`, `mine` and `each`.** If a new version keeps in `each` what an
+older one kept in `shared`, such as a poll's answers, the old records stay in `shared` and the app looks
+empty. Make the new code read both, show each person once (their `each` record wins), and tell the person
+that old answers can be changed only by answering again. Or leave an app that is already in use on
+`shared`.
+
 ## Telling the person
 
 - After creating: the URL, that it is private until they share it on **Manage** (`manage_url`),
   and that people they share with sign in with Google or a code sent to their email. Anyone else
   who opens the URL can ask for access; the person answers on their Mini Apps pages.
-- When other people should write to the app (each answer a poll, tick a shared list), they
-  need **edit** access, and edit access lets them change or delete everyone's `shared` data, not
-  only theirs. Say so before they share it.
+- When each person gives their own answer (`each`), **view** access is enough: say so, and say that
+  everyone they share it with will see each other's email addresses. The person can remove
+  someone's entries on **Manage**.
+- When people should change the same data (tick a shared list), they need **edit** access, and edit
+  access lets them change or delete everyone's `shared` data, not only theirs. Say so before they
+  share it.
 - After a version of a shared app: it is a draft for them; they publish it on **Manage**, which
   lists any data changes first.
 - Restoring an older version, sharing, exporting the data and deleting are on **Manage** too.

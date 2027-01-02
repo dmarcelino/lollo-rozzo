@@ -124,9 +124,13 @@ class Version:
 
 @dataclass(frozen=True)
 class Record:
+    """`by` is the author's email, set on `each` records only, from the row's
+    person: never from the app."""
+
     id: str
     rev: int
     value: Any
+    by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -378,6 +382,19 @@ class Store:
         )
         return [Record(r["id"], r["rev"], json.loads(r["value"])) for r in rows]
 
+    def records_across(self, app_id: str, space: str, scope: str, collection: str, limit: int) -> list[Record]:
+        """Every person's records in the collection, each with `by`, its person, by id,
+        then person. Past `limit`, each person's first records go in before anyone's
+        later ones, so nobody can push the others' off the list by adding many."""
+        rows = self._q(
+            "SELECT person, id, rev, value FROM (SELECT person, id, rev, value, "
+            "row_number() OVER (PARTITION BY person ORDER BY id) AS nth FROM records "
+            "WHERE app = ? AND space = ? AND scope = ? AND collection = ? ORDER BY nth, id, person LIMIT ?) "
+            "ORDER BY id, person",
+            (app_id, space, scope, collection, limit),
+        )
+        return [Record(r["id"], r["rev"], json.loads(r["value"]), r["person"]) for r in rows]
+
     def record(self, app_id: str, space: str, scope: str, person: str, collection: str, rid: str) -> Record | None:
         rows = self._q(
             "SELECT id, rev, value FROM records WHERE app = ? AND space = ? AND scope = ? AND person = ? "
@@ -407,6 +424,33 @@ class Store:
             0
         ]["n"]
 
+    def person_size(self, app_id: str, space: str, scope: str, person: str) -> int:
+        """The stored size of one person's records in the scope, in every collection."""
+        return self._q(
+            "SELECT coalesce(sum(size), 0) AS n FROM records WHERE app = ? AND space = ? AND scope = ? AND person = ?",
+            (app_id, space, scope, person),
+        )[0]["n"]
+
+    def person_count(self, app_id: str, space: str, scope: str, person: str) -> int:
+        """How many records the person has in the scope, in every collection."""
+        return self._q(
+            "SELECT count(*) AS n FROM records WHERE app = ? AND space = ? AND scope = ? AND person = ?",
+            (app_id, space, scope, person),
+        )[0]["n"]
+
+    def people_in(self, app_id: str, scope: str) -> list[tuple[str, int]]:
+        """Who has live records in the scope, and how many, by email."""
+        rows = self._q(
+            "SELECT person, count(*) AS n FROM records WHERE app = ? AND space = ? AND scope = ? "
+            "GROUP BY person ORDER BY person",
+            (app_id, LIVE, scope),
+        )
+        return [(r["person"], r["n"]) for r in rows]
+
+    def delete_person(self, app_id: str, scope: str, person: str) -> None:
+        """Removes the person's records in the scope, from every space."""
+        self._x("DELETE FROM records WHERE app = ? AND scope = ? AND person = ?", (app_id, scope, person))
+
     def record_size(self, app_id: str, space: str, scope: str, person: str, collection: str, rid: str) -> int:
         rows = self._q(
             "SELECT size FROM records WHERE app = ? AND space = ? AND scope = ? AND person = ? AND collection = ? "
@@ -416,8 +460,8 @@ class Store:
         return rows[0]["size"] if rows else 0
 
     def rows(self, app_id: str, space: str, people: frozenset[str] | None = None) -> list[Row]:
-        """Every record of the space; with `people`, shared ones and only those
-        people's own."""
+        """Every record of the space; with `people`, `shared` and `each`, which
+        everyone with access reads, and only those people's `mine`."""
         rows = self._q(
             "SELECT scope, person, collection, id, value FROM records WHERE app = ? AND space = ? "
             "ORDER BY scope, person, collection, id",
@@ -425,7 +469,7 @@ class Store:
         )
         out = [Row(r["scope"], r["person"], r["collection"], r["id"], json.loads(r["value"])) for r in rows]
         if people is not None:
-            out = [r for r in out if r.scope == "shared" or r.person in people]
+            out = [r for r in out if r.scope != "mine" or r.person in people]
         return out
 
     def replace_space(self, app_id: str, space: str, rows: list[Row], keep_revs: dict[tuple[str, ...], int] | None = None) -> None:
@@ -447,9 +491,9 @@ class Store:
         return {(r["scope"], r["person"], r["collection"], r["id"]): r["rev"] for r in rows}
 
     def people_with_data(self, app_id: str) -> int:
-        """How many people have personal data in the app's live records."""
+        """How many people have records of their own (`mine` or `each`) in the app's live data."""
         return self._q(
-            "SELECT count(DISTINCT person) AS n FROM records WHERE app = ? AND space = ? AND scope = 'mine'",
+            "SELECT count(DISTINCT person) AS n FROM records WHERE app = ? AND space = ? AND scope IN ('mine', 'each')",
             (app_id, LIVE),
         )[0]["n"]
 
@@ -462,7 +506,7 @@ class Store:
             data = zlib.compress(
                 json.dumps([[r.scope, r.person, r.collection, r.id, r.value] for r in rows], ensure_ascii=False).encode()
             )
-            people = len({r.person for r in rows if r.scope == "mine"})
+            people = len({r.person for r in rows if r.scope != "shared"})
             with self._lock:
                 cur = self._db.execute(
                     "INSERT INTO snapshots (app, created, position, reason, people, data) VALUES (?, ?, ?, ?, ?, ?)",

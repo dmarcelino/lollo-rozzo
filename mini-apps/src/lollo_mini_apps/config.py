@@ -28,6 +28,13 @@ MAX_APPS = 50
 MAX_GRANTS = 50
 # Every live record of one app, counted as stored JSON.
 MAX_APP_DATA_BYTES = 20 * 1024 * 1024
+# One person's `each` records in one app, counted the same way: viewers write
+# them, so one person must not be able to use up the app's limit for everyone.
+MAX_EACH_PER_PERSON = 256 * 1024
+# And how many they may have there, in every collection together: the size alone
+# would let one person store hundreds of thousands of tiny records, all of which
+# a preview, a migration, a snapshot and an export load.
+MAX_EACH_RECORDS = 1000
 MAX_RECORD_BYTES = 256 * 1024
 MAX_RECORD_DEPTH = 32
 SNAPSHOTS_KEPT = 10

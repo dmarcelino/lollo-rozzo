@@ -21,13 +21,19 @@ MAX_MAP = 200
 
 
 class StepError(Exception):
-    pass
+    """A step that is malformed or cannot apply. `author` is whose `each` record
+    stopped it, for the owner's pages only: never in the message, which agents
+    get too, and never for a `mine` record, which is private."""
+
+    def __init__(self, message: str, row: Row | None = None):
+        super().__init__(message)
+        self.author = row.person if row is not None and row.scope == "each" else None
 
 
 @dataclass
 class Row:
-    """One record as migrations see it. `scope` is shared or mine, `person` the
-    email of a mine record ('' for shared)."""
+    """One record as migrations see it. `scope` is shared, mine or each, `person`
+    the email of a mine or each record ('' for shared)."""
 
     scope: str
     person: str
@@ -153,8 +159,9 @@ def apply(steps: Iterable[dict[str, Any]], rows: list[Row]) -> list[Row]:
         op = step["op"]
         if op == "rename_collection":
             taken = {(r.scope, r.person) for r in rows if r.collection == step["to"]}
-            if any(r.collection == step["from"] and (r.scope, r.person) in taken for r in rows):
-                raise StepError(f"step {i + 1}: the collection {step['to']} already has records")
+            clash = next((r for r in rows if r.collection == step["from"] and (r.scope, r.person) in taken), None)
+            if clash is not None:
+                raise StepError(f"step {i + 1}: the collection {step['to']} already has records", clash)
             for r in rows:
                 if r.collection == step["from"]:
                     r.collection, r.changed = step["to"], True
@@ -170,7 +177,8 @@ def apply(steps: Iterable[dict[str, Any]], rows: list[Row]) -> list[Row]:
                         if step["to"] in v:
                             raise StepError(
                                 f"step {i + 1}: a record of {step['collection']} has both {step['from']} and "
-                                f"{step['to']}"
+                                f"{step['to']}",
+                                r,
                             )
                         v[step["to"]] = v.pop(step["from"])
                         r.changed = True
@@ -188,5 +196,7 @@ def apply(steps: Iterable[dict[str, Any]], rows: list[Row]) -> list[Row]:
                         del v[step["field"]]
                         r.changed = True
                 if r.changed and len(json.dumps(v, ensure_ascii=False).encode()) > MAX_RECORD_BYTES:
-                    raise StepError(f"step {i + 1}: a record of {step['collection']} would pass the record size limit")
+                    raise StepError(
+                        f"step {i + 1}: a record of {step['collection']} would pass the record size limit", r
+                    )
     return rows

@@ -27,7 +27,8 @@
 {% endif %}
 
 <h2>Sharing</h2>
-<p class="muted">People sign in at this app's address with their Google account, or with a code sent to their email. Viewers can use the app and keep their own data in it; editors can also change its shared data. Only you can change the app, its sharing and its versions.</p>
+<p class="muted">People sign in at this app's address with their Google account, or with a code sent to their email. Viewers can use the app, keep private data in it and add entries of their own, which everyone with access sees; editors can also change its shared data. Only you can change the app, its sharing and its versions.</p>
+<p class="muted">Anyone you share it with may see the email address of every person who writes to it.</p>
 {% if grants %}
 <ul class="grants">
   {% for who, role in grants %}
@@ -53,6 +54,18 @@
   <div class="form-actions"><button class="button" type="submit">Share</button></div>
 </form>
 {% endif %}
+{% if entries %}
+<h2>Entries</h2>
+<p class="muted">What each person added for everyone to see, such as an answer to a poll. Only they can change it. Removing someone's access keeps their entries until you remove them here.</p>
+<ul class="grants">
+  {% for who, n in entries %}
+  <li class="grant-row entry-row">
+    <span>{{ who }}</span><span class="pill">{{ n }} {{ "entry" if n == 1 else "entries" }}</span>
+    <a class="button ghost" href="{{ root }}/a/{{ app.id }}/entries?person={{ who|urlencode }}">Remove entries</a>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
 
 <h2>Versions</h2>
 <table class="versions">
@@ -74,9 +87,9 @@
 <h2>Data</h2>
 <form method="post" action="{{ root }}/a/{{ app.id }}/export">
   <input type="hidden" name="csrf" value="{{ csrf }}">
-  <button class="button ghost" type="submit">Export the shared data and yours (JSON)</button>
+  <button class="button ghost" type="submit">Export data (JSON)</button>
 </form>
-<p class="muted small">Other people's own data stays theirs and is not in the export.</p>
+<p class="muted small">The export holds the shared data, everyone's entries with their author's email, and your own private data. Other people's private data stays theirs and is not in it.</p>
 
 <h2>Delete</h2>
 <p><a class="button danger outline" href="{{ root }}/a/{{ app.id }}/delete">Delete this app</a></p>

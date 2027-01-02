@@ -65,8 +65,16 @@ The `by` of an `each` record SHALL be the signed-in email that wrote it, set by 
 - **THEN** `list` returns the value unchanged, and the record's own `by` is the writer's email
 
 ### Requirement: A limit per person
-The service SHALL refuse a write that would take one person's `each` records in an app past a per-person limit (256 KiB by default), with an error naming the limit, in addition to the app's data limit.
+The service SHALL refuse a write that would take one person's `each` records in an app past a per-person limit (256 KiB by default), and one that would add an `each` record for a person who already has the most one person may have in an app (1,000 by default, in all collections together), with an error naming the limit, in addition to the app's data limit. A write that makes one of the person's records smaller, and a delete, SHALL stay possible past either limit.
 
 #### Scenario: One person fills their share
 - **WHEN** a viewer's write would take their `each` records past the per-person limit
 - **THEN** the write fails with `limit` naming the per-person limit, and every other person can still write theirs
+
+#### Scenario: One person adds too many entries
+- **WHEN** a viewer with 1,000 `each` records in an app adds another, however small
+- **THEN** the write fails with `limit` naming the most entries per person, the viewer can still change or delete the ones they have, and every other person can still write theirs
+
+#### Scenario: A migration takes a person past the size limit
+- **WHEN** a published step has taken a person's `each` records past the per-person size limit, and they save one of them shorter
+- **THEN** the record is saved

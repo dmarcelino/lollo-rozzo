@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from lollo_common.text import one_line
@@ -25,6 +25,8 @@ from .config import (
     MAX_APP_NAME,
     MAX_APPS,
     MAX_DESCRIPTION,
+    MAX_EACH_PER_PERSON,
+    MAX_EACH_RECORDS,
     MAX_GRANTS,
     MAX_LIST,
     MAX_NOTE,
@@ -44,7 +46,9 @@ from .store import LIVE, PREVIEW, App, Record, Request, Store, Version
 APP_ID = re.compile(r"[a-z0-9]{12}")
 RECORD_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 EMAIL = re.compile(r"[^@\s,;<>\"']{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,63}")
-SCOPES = ("shared", "mine")
+# shared: one set for the app. mine: each person's own, private to them. each:
+# each person's own, read by everyone with access and written only by its author.
+SCOPES = ("shared", "mine", "each")
 ROLES = ("viewer", "editor")
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -360,6 +364,17 @@ class Service:
         ]
 
     # -- going live ----------------------------------------------------------------
+    @staticmethod
+    def _why(err: StepError) -> str:
+        """Why steps cannot apply, for the owner: with whose entry stopped them,
+        since any viewer can add one, and the way out."""
+        if err.author is None:
+            return str(err)
+        return (
+            f"{err}. It is an entry of {err.author}: ask your agent for a version that allows for it, or use "
+            "Remove entries on the app's Manage page"
+        )
+
     def _go_live(self, app_id: str, n: int, reason: str | None = None) -> None:
         """Version n becomes the published one: every step of the versions since
         the published one applies to all live data, after a snapshot, all or
@@ -386,8 +401,8 @@ class Service:
             self.store.drop_preview(app_id)
 
     def _ensure_preview(self, a: App) -> None:
-        """The owner's migrated copy for the draft `a.current`: shared data and the
-        owners' own, with every step since the published version applied."""
+        """The owner's migrated copy for the draft `a.current`: shared data, every
+        person's `each` and the owners' own `mine`, with every step since the published version applied."""
         if self.store.preview(a.id) == a.current:
             return
         with self.store.tx():
@@ -397,7 +412,7 @@ class Service:
             try:
                 new = apply(steps, rows)
             except StepError as e:
-                raise Conflict(f"this draft's migration steps cannot apply to the app's data: {e}") from e
+                raise Conflict(f"this draft's migration steps cannot apply to the app's data: {self._why(e)}") from e
             for r in new:
                 r.changed = True
             self.store.replace_space(a.id, PREVIEW, new)
@@ -426,7 +441,8 @@ class Service:
         try:
             self._go_live(a.id, version)
         except StepError as e:
-            raise Conflict(f"nothing changed: the migration steps cannot apply to the app's data: {e}") from e
+            why = self._why(e)
+            raise Conflict(f"nothing changed: the migration steps cannot apply to the app's data: {why}") from e
 
     # -- restore -------------------------------------------------------------------
     def restore_plan(self, app_id: str, email: str, n: int) -> dict[str, Any]:
@@ -575,11 +591,37 @@ class Service:
         a = self._owner(app_id, email)
         self.store.delete_app(a.id)
 
-    def export(self, app_id: str, email: str) -> dict[str, Any]:
+    # -- one person's entries (`each`) ------------------------------------------------
+    def entries(self, app_id: str, email: str) -> list[tuple[str, int]]:
+        """Who has `each` records in the app's live data, and how many."""
         a = self._owner(app_id, email)
-        out: dict[str, Any] = {"app": a.name, "app_id": a.id, "shared": {}, "mine": {}}
+        return self.store.people_in(a.id, "each")
+
+    def entries_of(self, app_id: str, email: str, target: Any) -> tuple[str, int]:
+        """One person of that list: their email and how many `each` records they
+        have. Missing when they have none, so the confirmation never offers to
+        remove nothing."""
+        who = target.strip().lower() if isinstance(target, str) else ""
+        n = dict(self.entries(app_id, email)).get(who)
+        if n is None:
+            raise Missing("this person has no entries in the app")
+        return who, n
+
+    def remove_entries(self, app_id: str, email: str, target: Any) -> None:
+        """Removes every `each` record of one person, from the live data and a
+        draft's preview copy. No snapshot is taken: the page confirms first."""
+        with self.store.tx():
+            who, _ = self.entries_of(app_id, email, target)
+            self.store.delete_person(app_id, "each", who)
+
+    def export(self, app_id: str, email: str) -> dict[str, Any]:
+        """The live data an owner may read: `shared`, every person's `each` with
+        its author, and the owner's own `mine`."""
+        a = self._owner(app_id, email)
+        out: dict[str, Any] = {"app": a.name, "app_id": a.id, "shared": {}, "each": {}, "mine": {}}
         for r in self.store.rows(a.id, LIVE, people=frozenset({email})):
-            out[r.scope].setdefault(r.collection, []).append({"id": r.id, "value": r.value})
+            by = {"by": r.person} if r.scope == "each" else {}
+            out[r.scope].setdefault(r.collection, []).append({"id": r.id, **by, "value": r.value})
         return out
 
     # -- data (the SDK, through the shell) --------------------------------------------
@@ -592,19 +634,28 @@ class Service:
         return scope, collection
 
     def _writable(self, view: View, scope: str) -> None:
+        """Only `shared` depends on the role: `mine` and `each` are always the caller's
+        own records, since the row's person is the caller's email (put, delete_record)."""
         if scope == "shared" and view.role == "viewer":
             raise Denied("viewers cannot change this app's shared data")
 
     def list(self, view: View, email: str, scope: Any, collection: Any) -> list[Record]:
         s, c = self._where(scope, collection)
+        if s == "each":  # the one read across people
+            return self.store.records_across(view.app.id, view.space, s, c, MAX_LIST)
         recs = self.store.records(view.app.id, view.space, s, "" if s == "shared" else email, c)
         return recs[:MAX_LIST]
+
+    @staticmethod
+    def _by(scope: str, email: str, r: Record | None) -> Record | None:
+        """The caller's own record, with its author when the scope shows one."""
+        return replace(r, by=email) if r is not None and scope == "each" else r
 
     def get(self, view: View, email: str, scope: Any, collection: Any, rid: Any) -> Record | None:
         s, c = self._where(scope, collection)
         if not isinstance(rid, str) or not RECORD_ID.fullmatch(rid):
             raise Problem("a record id is 1 to 64 letters, digits, _ and -")
-        return self.store.record(view.app.id, view.space, s, "" if s == "shared" else email, c, rid)
+        return self._by(s, email, self.store.record(view.app.id, view.space, s, "" if s == "shared" else email, c, rid))
 
     def put(self, view: View, email: str, scope: Any, collection: Any, rid: Any, value: Any, rev: Any) -> Record:
         s, c = self._where(scope, collection)
@@ -634,13 +685,28 @@ class Service:
                     rid = _new_id()
             current = self.store.record(app_id, space, s, person, c, rid)
             if (current.rev if current else None) != rev:
-                raise Conflict("this record changed since it was read", current)
-            used = self.store.data_size(app_id, space) - self.store.record_size(app_id, space, s, person, c, rid)
-            if used + size > MAX_APP_DATA_BYTES:
+                raise Conflict("this record changed since it was read", self._by(s, email, current))
+            old = self.store.record_size(app_id, space, s, person, c, rid)
+            if self.store.data_size(app_id, space) - old + size > MAX_APP_DATA_BYTES:
                 raise Limit(f"this app has reached its data limit of {MAX_APP_DATA_BYTES // (1024 * 1024)} MiB")
+            if (
+                s == "each"
+                and current is None
+                and self.store.person_count(app_id, space, s, person) >= MAX_EACH_RECORDS
+            ):
+                raise Limit(f"you have reached this app's limit of {MAX_EACH_RECORDS} entries per person")
+            # A migration may have taken the person past the limit: shortening an entry stays possible.
+            grows = size > old
+            if (
+                s == "each"
+                and grows
+                and self.store.person_size(app_id, space, s, person) - old + size > MAX_EACH_PER_PERSON
+            ):
+                kib = MAX_EACH_PER_PERSON // 1024
+                raise Limit(f"you have reached this app's limit of {kib} KiB of entries per person")
             new_rev = self.store.next_rev(app_id)
             self.store.write_record(app_id, space, s, person, c, rid, text, new_rev)
-        return Record(rid, new_rev, json.loads(text))
+        return Record(rid, new_rev, json.loads(text), email if s == "each" else None)
 
     def delete_record(self, view: View, email: str, scope: Any, collection: Any, rid: Any, rev: Any) -> None:
         s, c = self._where(scope, collection)
@@ -651,7 +717,7 @@ class Service:
         with self.store.tx():
             current = self.store.record(view.app.id, view.space, s, person, c, rid)
             if current is None or current.rev != rev:
-                raise Conflict("this record changed since it was read", current)
+                raise Conflict("this record changed since it was read", self._by(s, email, current))
             self.store.delete_record(view.app.id, view.space, s, person, c, rid)
 
     def version_info(self, app_id: str) -> list[Version]:

@@ -18,7 +18,7 @@ The app also has to work out which record is whose. In that test the agent got t
   - `get`, `put`, `add` and `delete` act only on the caller's own records, so `each.get("answers", "me")` is always the caller's own answer.
 - **Everyone with access writes their own `each` records**: viewers, editors and the owner alike. Nobody writes or deletes another person's through the SDK, the owner included.
 - **The owner removes one person's entries on the app's page**, for example a stranger's spam after an access request. Revoking a grant keeps that person's entries until the owner removes them.
-- **Each person's `each` records have a size limit of their own**, so one viewer cannot fill the app's data limit and stop everyone else from answering.
+- **Each person's `each` records have limits of their own**, in size and in number, so one viewer cannot fill the app's data limit and stop everyone else from answering, or slow the service down with a great many tiny records.
 - **Migrations, previews, snapshots, restore, export and delete cover `each`** as they cover `mine`:
   - steps apply to every person's `each`;
   - a preview copies every person's `each`;

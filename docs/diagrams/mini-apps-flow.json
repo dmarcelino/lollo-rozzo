@@ -199,7 +199,7 @@
       "y": 475,
       "label": "checked call, with your rights",
       "variant": "security",
-      "note": "viewers can't write shared data"
+      "note": "viewers write only their own"
     },
     {
       "id": "saved",
@@ -310,6 +310,7 @@
         "Who sees each app, and whether they may change its shared data",
         "Who gets in when they ask, and in which role",
         "When people you share with get a new version",
+        "Removing one person's entries, such as a stranger's answers to a poll",
         "Going back to an older version, exporting the data, deleting the app"
       ]
     },

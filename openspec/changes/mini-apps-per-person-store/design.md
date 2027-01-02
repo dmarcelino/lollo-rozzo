@@ -97,3 +97,18 @@ Alternative: let the owner delete others' `each` records through the SDK. Reject
 ## Migration Plan
 
 Nothing to migrate: no existing row has `scope = 'each'`. Deploy with the image. Update the skill with `lolloctl skills all`. Rollback: see Risks. Archive after `mini-apps-agent-feedback` so the `agent-tools` delta applies on top of that one's.
+
+## Decisions during implementation
+
+- **`get`, `put` and a conflict's `current` carry `by` too, not only `list`.** Decision 2 puts `by` on every `each` record; an app can then handle one record shape whatever call it came from.
+- **`list` on `each` shares its cap out between people** (`records_across(..., limit)`). Decision 1 orders by id then person and cuts at `MAX_LIST` (5,000), but 256 KiB holds far more tiny records than that, so one viewer could have pushed everyone else's answers off the list. Past the cap, each person's first records now go in before anyone's later ones; the order of the result is still by id then person. The cut is in SQL, so the service never loads more than the cap.
+- **`lint.py` knows `each`.** The tasks did not name it, but the save warning for an unknown scope would otherwise have told agents that `each` does not exist.
+- **Snapshots count people with only `each` data** (`add_snapshot`'s `people`), as `people_with_data` does, so the restore page's number is right.
+- **The confirmation is a page of its own, `entries?person=<email>`, and refuses (404) a person with no entries**, so it never offers to remove nothing. The address is in the query string of a page only owners can open; the service logs paths without queries.
+- **The confirmation says that older snapshots may still hold the entries.** Decision 5 takes no snapshot at the removal, but one kept by an earlier migration still has them, and restoring that version brings them back. Purging snapshots would break "a restore puts the data back as it was", so the page, the guide and the README say it instead.
+- **The export button now says "Export data (JSON)"**, with what it holds in the text below: naming all three scopes in the button made the page wider than a phone's screen (seen in the browser check).
+- **The requests page's description of a viewer** now names entries too, since approving a stranger as a viewer lets them add some.
+- **The example counts only records with the id `me`** and shows `by` to the owner only. A person can store other ids from the developer tools, so counting every record would let one person answer many times; and the owner needs to know who is behind a typed name.
+- **The flow diagram keeps its pinned source revision**: only a note and a card line changed, and neither cites a source.
+- **After a code review:** a step stopped by an `each` record names its author to the owner, never to the agent; someone a migration took past the per-person limit can still shorten entries; migrations don't check that limit; the skill now says that text from data is untrusted and that no step moves records between scopes. `mine` stays without a per-person limit (a non-goal here), now written down as a known limit in the README and the guide.
+- **At most 1,000 `each` records per person and app** (`MAX_EACH_RECORDS`), decided by the user after the code review; the spec says so. Decision 4 limits only the size of the values, and 256 KiB holds 262,144 one-byte records: opening a draft with them took 1.4 s, during which the service answers no one, and 239 MiB of the container's 384. Counting a fixed overhead per record instead was rejected as harder to explain.

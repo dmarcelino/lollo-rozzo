@@ -39,7 +39,7 @@ PREACT = re.compile(r"\bhtmPreact\b")
 CHART = re.compile(r"\bnew\s+Chart\s*\(|\bChart\s*\.\s*(?:register|defaults|getChart|registry)\b")
 SCOPE = re.compile(r"\blollo\s*\.\s*store\s*\(\s*([\"'`])(.*?)\1", re.DOTALL)
 
-SCOPES = ("shared", "mine")
+SCOPES = ("shared", "mine", "each")
 MAX_SCOPE_NAME = 32
 MAX_SCOPES_NAMED = 3
 
@@ -140,7 +140,7 @@ def _scope_warning(code: str) -> str | None:
         return None
     named = ", ".join(f'lollo.store("{n}")' for n in unknown[:MAX_SCOPES_NAMED])
     more = " and others" if len(unknown) > MAX_SCOPES_NAMED else ""
-    return f'{named}{more} names a scope that does not exist: the scopes are "shared" and "mine".'
+    return f'{named}{more} names a scope that does not exist: the scopes are "shared", "mine" and "each".'
 
 
 def warnings(html: str, libraries: Sequence[str]) -> list[str]:

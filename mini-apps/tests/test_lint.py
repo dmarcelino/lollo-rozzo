@@ -28,7 +28,7 @@ def script(code: str) -> str:
 
 def test_a_clean_file_gives_no_warnings():
     html = script(
-        'const s = lollo.store("shared"); const m = lollo.store(\'mine\');'
+        'const s = lollo.store("shared"); const m = lollo.store(\'mine\'); const e = lollo.store("each");'
         "document.getElementById('x').textContent = 'ok';"
         "function confirm (x) { return x; } store.confirm(1); myalert(); this.prompt(); async function fetch(){}"
         "obj.fetch(); const url = 'data:image/png;base64,AA'; const svg = 'http://www.w3.org/2000/svg';"
@@ -125,7 +125,9 @@ def test_libraries_used_without_being_named():
 
 def test_an_unknown_scope_is_named():
     out = lint.warnings(script('lollo.store("everyone").list("a"); lollo.store(`everyone`);'), [])
-    assert out == ['lollo.store("everyone") names a scope that does not exist: the scopes are "shared" and "mine".']
+    assert out == [
+        'lollo.store("everyone") names a scope that does not exist: the scopes are "shared", "mine" and "each".'
+    ]
 
 
 def test_a_computed_scope_is_not_checked():

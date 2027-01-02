@@ -5,13 +5,20 @@
    shell checks every call and makes it with the signed-in person's rights.
 
      lollo.whoami()                         -> {email, role, version, draft, preview}
-     lollo.store("shared" | "mine")         -> a store:
+     lollo.store("shared" | "mine" | "each")  -> a store:
        .list(collection)                    -> [{id, rev, value}]
        .get(collection, id)                 -> {id, rev, value} or null
        .add(collection, value)              -> {id, rev, value}  (a new id)
        .put(collection, id, value, rev)     -> {id, rev, value}  (rev: null to create)
        .delete(collection, id, rev)
      lollo.onRefresh(fn)                    -> fn() when the person comes back to the tab
+
+   "shared" is one set for the app; "mine" is each person's own, private to
+   them; "each" is each person's own, read by everyone who can open the app and
+   written only by its author. Every "each" record also carries .by, its
+   author's email, set by the service: an app can't choose or change it. On
+   "each", list returns every person's records; get, add, put and delete act on
+   the caller's own only.
 
    A failed call rejects with an Error whose .kind is denied, missing,
    conflict, limit or invalid; a conflict carries .current, the record as it
